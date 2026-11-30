@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""mkmra.py <out dir>: a set of .mra files for each build of the core (SETS: the DV1 build's in <out dir>/_DV1/,
+its <rbf> AtomiswaveDV1), each with an .mra for the 28 games (and the six clones in
+_alternatives/_<the parent's name>/; the eleven preliminary games in _preliminary/, a clone of one in
+_preliminary/_alternatives/), so that Main_MiSTer loads them from your MAME 0.289 zips
+(games/mame/<game>.zip and awbios.zip, merged or split) with no converted image.
+
+Main_MiSTer (support/arcade/mra_loader.cpp, get_rbf) starts the core _Arcade/cores/<rbf>.rbf or <rbf>_<anything>.rbf
+(any case; of several, the alphabetically last): AtomiswaveDV1_<date>.rbf. The HDMI build, later, gets its own name
+(AtomiswaveHDMI) and set (_HDMI), so both can be installed; their sets share each game's .nvm and settings file.
+
+What Main_MiSTer does with it (support/arcade/mra_loader.cpp): each <rom> is assembled from the zips (every part's CRC
+checked), written straight into DDR3 at its `address`, and freed before the next one, so no more than 32 MB is held
+at a time. The layout is mkgame.py's: the BIOS at 0x24020000, the cartridge region from 0x24040000 (each part at its
+offset in MAME's driver, the gaps filled as the driver fills them), each <rom> as download index 2; then the header
+(0x24000000: "AWG1", the key, the region's size, the name) as index 1, last: the core starts when it is in.
+Before it the backup SRAM's file, <nvram index="4" size="131072"/> (Main_MiSTer's config/nvram/<name>.nvm: the core
+clears the SRAM when a load begins and takes the file, if there is one, through aw_nvram.sv).
+
+mkmra.py --check <MAME ROM dir> <game> <image.aw>: loads the game's .mra as Main_MiSTer would (in Python) and compares
+every byte written with an image mkgame.py made.
+"""
+import os
+import struct
+import sys
+import xml.etree.ElementTree as ET
+import zipfile
+import zlib
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from mkgame import GAMES, BIOS, PARENT  # noqa: E402
+
+NAMES = {
+    'anmlbskt': 'Animal Basket', 'ggisuka': 'Guilty Gear Isuka', 'kofnw': 'The King of Fighters NeoWave',
+    'kofxi': 'The King of Fighters XI', 'mslug6': 'Metal Slug 6', 'salmankt': 'Salaryman Kintaro',
+    'samsptk': 'Samurai Shodown VI', 'sushibar': 'Sushi Bar', 'vfurlong': 'Victory Furlong',
+    'waidrive': 'WaiWai Drive',
+    'basschal': 'Sega Bass Fishing Challenge Version A', 'blokpong': 'Block Pong-Pong',
+    'claychal': 'Sega Clay Challenge', 'demofist': 'Demolish Fist', 'dirtypig': 'Dirty Pigskin Football',
+    'dolphin': 'Dolphin Blue', 'fotns': 'Fist Of The North Star', 'ftspeed': 'Faster Than Speed',
+    'ggx15': 'Guilty Gear X ver. 1.5', 'kov7sprt': 'Knights of Valour - The Seven Spirits',
+    'maxspeed': 'Maximum Speed', 'ngbc': 'NeoGeo Battle Coliseum', 'rangrmsn': 'Ranger Mission',
+    'rumblef': 'The Rumble Fish', 'rumblef2': 'The Rumble Fish 2', 'sprtshot': 'Sports Shooting USA',
+    'xtrmhnt2': 'Extreme Hunting 2', 'xtrmhunt': 'Extreme Hunting',
+    # the clones, in _alternatives/_<the parent's name>/
+    'kofnwj': 'The King of Fighters NeoWave (Japan)', 'ngbcj': 'NeoGeo Battle Coliseum (Japan)',
+    'rumblefp': 'The Rumble Fish (prototype)', 'rumblf2p': 'The Rumble Fish 2 (prototype)',
+    'anmlbskta': 'Animal Basket (19 Jan 2005)', 'basschalo': 'Sega Bass Fishing Challenge',
+}
+# Preliminary (in _preliminary/, their clones in _preliminary/_alternatives/_<the parent's name>/): games not tested
+# for play yet, most of them made for a controller the core does not have yet (a gun, a wheel, a fishing reel), and
+# Block Pong-Pong (planes wrong, play slowish: 2026-11-30); they boot and run their attract.
+PRELIM = {'dirtypig', 'basschal', 'xtrmhunt', 'xtrmhnt2', 'rangrmsn', 'claychal', 'sprtshot', 'ftspeed', 'maxspeed',
+          'vfurlong', 'blokpong'}
+
+
+# each build's set: its folder under <out dir> and its core's name (the rbf's name up to "_<date>")
+SETS = {'_DV1': 'AtomiswaveDV1'}
+
+
+def folder(out, game):
+    """where the game's .mra goes under out: _preliminary/ for PRELIM's, a clone in _alternatives/_<parent's name>/"""
+    parent = PARENT.get(game, game)
+    d = os.path.join(out, '_preliminary') if parent in PRELIM else out
+    return os.path.join(d, '_alternatives', '_' + NAMES[parent]) if game in PARENT else d
+# Each game's buttons, cabinet button 1 to 5 (the core's A to E: Atomiswave SHOT1-3 and SHOT4-5), with a default
+# place on a pad for each (MiSTer's names: A right, B bottom, X top, Y left). The MRA's <buttons> names them in the
+# OSD and hides the others ("-"): only what the game uses can be mapped. From flycast's per-game input names,
+# the publishers' panel pictures and manuals (docs/core.md lists the sources).
+# Not listed: no reliable source (the core's A to E stay). A game with no buttons has only Start and Coin (its
+# controller, a wheel, gun, trackball or touch panel, is not in the core yet).
+FIGHT5 = ('Y', 'X', 'R', 'B', 'A')      # top row punches, bottom row kicks, the fifth on R
+BUTTONS = {
+    'demofist': (('Guard', 'Attack', 'Jump'), ('Y', 'B', 'A')),
+    'dirtypig': (('Snap/Pass Red/Tackle', 'Pass Blue/Switch', 'Turbo'), ('B', 'Y', 'A')),
+    'dolphin':  (('Shoot', 'Jump', 'Special'), ('Y', 'B', 'X')),
+    'fotns':    (('Light Punch', 'Heavy Punch', 'Boost', 'Light Kick', 'Heavy Kick'), FIGHT5),
+    'ggisuka':  (('Kick', 'Slash', 'Heavy Slash', 'Punch', 'Turn'), ('B', 'X', 'A', 'Y', 'R')),
+    'ggx15':    (('Kick', 'Slash', 'Heavy Slash', 'Punch'), ('B', 'X', 'A', 'Y')),
+    'kov7sprt': (('Light Attack', 'Heavy Attack', 'Jump'), ('Y', 'X', 'B')),
+    'kofnw':    (('Light Punch', 'Strong Punch', 'Heat Mode', 'Light Kick', 'Strong Kick'), FIGHT5),
+    'kofxi':    (('Light Punch', 'Strong Punch', 'Blow-off', 'Light Kick', 'Strong Kick'), FIGHT5),
+    'mslug6':   (('Shoot', 'Jump', 'Grenade', 'Slug Attack', 'Switch Weapon'), ('Y', 'B', 'X', 'A', 'R')),
+    'ngbc':     (('Light Punch', 'Strong Punch', 'Tag', 'Light Kick', 'Strong Kick'), FIGHT5),
+    'rumblef':  (('Light Punch', 'Strong Punch', 'Dodge', 'Light Kick', 'Strong Kick'), FIGHT5),
+    'rumblef2': (('Light Punch', 'Strong Punch', 'Dodge', 'Light Kick', 'Strong Kick'), FIGHT5),
+    'samsptk':  (('Light Slash', 'Medium Slash', 'Heavy Slash', 'Kick', 'Special'), ('Y', 'X', 'A', 'B', 'R')),
+    'basschal': (('Rotate Left', 'Rotate Right'), ('Y', 'A')),
+    'xtrmhunt': (('Pump',), ('A',)), 'xtrmhnt2': (('Pump',), ('A',)), 'rangrmsn': (('Pump',), ('A',)),
+    'claychal': (('Pump',), ('A',)), 'sprtshot': (('Pump',), ('A',)), 'ftspeed': (('Boost',), ('A',)),
+    'blokpong': ((), ()), 'maxspeed': ((), ()), 'salmankt': ((), ()), 'vfurlong': ((), ()),
+    # no reliable description of their controls: the core's own names and places, so that Test and Service have no
+    # default place here either (as in every other game's MRA)
+    'anmlbskt': (('A', 'B', 'C', 'D', 'E'), ('A', 'B', 'X', 'Y', 'R')),
+    'sushibar': (('A', 'B', 'C', 'D', 'E'), ('A', 'B', 'X', 'Y', 'R')),
+    'waidrive': (('A', 'B', 'C', 'D', 'E'), ('A', 'B', 'X', 'Y', 'R')),
+}
+
+
+def buttons(game):
+    """The MRA's <buttons> line, or None (the core's own names). A clone has its parent's."""
+    game = PARENT.get(game, game)
+    if game not in BUTTONS:
+        return None
+    names, pad = BUTTONS[game]
+    shown = list(names) + ['-'] * (5 - len(names)) + ['Start', 'Coin', 'Test', 'Service']
+    default = list(pad) + ['Start', 'Select', '-', '-']
+    return '  <buttons names="%s" default="%s" count="%d"/>' % (','.join(shown), ','.join(default), len(names))
+
+
+BASE = 0x24000000
+CART = BASE + 0x40000
+PIECE = 0x2000000                       # at most 32 MB in one <rom>
+FILL_UNIT = 256                         # a filled gap: this many literal bytes, repeated
+
+
+def segments(game):
+    """the cartridge region as (offset, length, part or None for a gap): what MAME's region holds after loading the
+    parts in order. A later part at the same offset replaces an earlier one (Victory Furlong's two program ROMs); one
+    that starts inside an earlier part hides the rest of it (Guilty Gear Isuka's ic10, half covered by ic11; Sega Clay
+    Challenge's files of 16 MB + 256 bytes at every 16 MB, the region ending with the last one's 256), so only the
+    earlier part's first bytes are read (the part's `length`)"""
+    size, fill, key, parts = GAMES[game]
+    at = {}
+    for name, off, ln, crc in parts:
+        at[off] = (name, off, ln, crc)
+    offs = sorted(at)
+    segs, pos = [], 0
+    for i, off in enumerate(offs):
+        name, off, ln, crc = at[off]
+        if i + 1 < len(offs) and offs[i + 1] < off + ln:
+            nxt = at[offs[i + 1]]
+            assert nxt[1] + nxt[2] >= off + ln, game          # the later part covers the earlier one's tail
+            ln = offs[i + 1] - off
+        if off > pos:
+            segs.append((pos, off - pos, None))
+        segs.append((off, ln, (name, crc)))
+        pos = off + ln
+    if pos < size:
+        segs.append((pos, size - pos, None))
+    return segs
+
+
+def pieces(game):
+    """the segments grouped into <rom>s of at most PIECE bytes (gaps split as needed)"""
+    out, cur, cur_len = [], [], 0
+    for off, ln, part in segments(game):
+        while ln:
+            room = PIECE - cur_len
+            if room == 0 or (part and ln > room):
+                out.append(cur)
+                cur, cur_len, room = [], 0, PIECE
+            take = ln if part else min(ln, room)
+            cur.append((off, take, part))
+            cur_len += take
+            off += take
+            ln -= take
+    if cur:
+        out.append(cur)
+    return out
+
+
+def hexbytes(b):
+    return ' '.join('%02X' % x for x in b)
+
+
+def mra(game, core='AtomiswaveDV1'):
+    size, fill, key, parts = GAMES[game]
+    name = NAMES[game]
+    zips = '|'.join(g + '.zip' for g in [game] + ([PARENT[game]] if game in PARENT else []))
+    hdr = struct.pack('<4I', 0x31475741, key, size, 0) + game.encode().ljust(32, b'\0')
+    L = ['<misterromdescription>',
+         '  <name>%s</name>' % name,
+         '  <setname>%s</setname>' % game,
+         '  <rbf>%s</rbf>' % core,
+         '  <mameversion>0289</mameversion>'] + ([buttons(game)] if buttons(game) else []) + [
+         '  <!-- made by tools/aw_rom/mkmra.py: the BIOS and the cartridge into DDR3, then the header, which starts the',
+         '       machine; your own ROM sets in games/mame (%s and awbios.zip) -->' % zips.replace('|', ', '),
+         '  <rom index="2" zip="awbios.zip|%s" md5="none" address="0x%08X">' % (zips, BASE + 0x20000),
+         '    <part name="%s" crc="%08x"/>' % (BIOS[0], BIOS[2]),
+         '  </rom>']
+    fill_hex = hexbytes(bytes([fill]) * FILL_UNIT)
+    for pc in pieces(game):
+        start = pc[0][0]
+        L.append('  <rom index="2" zip="%s" md5="none" address="0x%08X">' % (zips, CART + start))
+        for off, ln, part in pc:
+            if part:
+                full = next(p[2] for p in parts if p[0] == part[0])
+                if ln < full:
+                    L.append('    <part name="%s" crc="%08x" length="0x%X"/>' % (part[0], part[1], ln))
+                else:
+                    L.append('    <part name="%s" crc="%08x"/>' % part)
+            else:
+                L.append('    <part repeat="0x%X">%s</part>' % (ln // FILL_UNIT, fill_hex))
+        L.append('  </rom>')
+    L += ['  <!-- the backup SRAM (settings, scores) from and to config/nvram/<this file name>.nvm, before the header -->',
+          '  <nvram index="4" size="131072"/>',
+          '  <rom index="1" md5="none" address="0x%08X">' % BASE,
+          '    <part>%s</part>' % hexbytes(hdr),
+          '  </rom>',
+          '</misterromdescription>', '']
+    return '\n'.join(L)
+
+
+def check(romdir, game, image):
+    """the .mra loaded as Main_MiSTer would, byte for byte against mkgame.py's image"""
+    zips = {}
+
+    def zf(n):
+        p = os.path.join(romdir, n)
+        if n not in zips:
+            zips[n] = zipfile.ZipFile(p) if os.path.exists(p) else None
+        return zips[n]
+
+    def part_data(zipnames, pname, crc):
+        for zn in zipnames.split('|'):
+            z = zf(zn)
+            if not z:
+                continue
+            for i in z.infolist():
+                if i.CRC == crc or os.path.basename(i.filename) == pname:
+                    d = z.read(i)
+                    if zlib.crc32(d) & 0xffffffff != crc:
+                        sys.exit('%s: CRC mismatch' % pname)
+                    return d
+        sys.exit('%s not found in %s' % (pname, zipnames))
+
+    img = open(image, 'rb').read()
+    root = ET.fromstring(mra(game))
+    written = 0
+    for rom in root.findall('rom'):
+        addr = int(rom.get('address'), 0)
+        buf = bytearray()
+        for p in rom.findall('part'):
+            if p.get('name'):
+                d = part_data(rom.get('zip'), p.get('name'), int(p.get('crc'), 16))
+                n = int(p.get('length', '-1'), 0)
+                buf += d[:n] if n > 0 else d
+            else:
+                buf += bytes.fromhex(p.text.replace(' ', '')) * int(p.get('repeat', '1'), 0)
+        o = addr - BASE
+        want = img[o:o + len(buf)]
+        if bytes(buf) != want:
+            bad = next(i for i in range(len(buf)) if i >= len(want) or buf[i] != want[i])
+            sys.exit('%s: <rom> at %08X differs from the image at byte %X' % (game, addr, bad))
+        print('  <rom index="%s"> at %08X: %6.2f MB, equal' % (rom.get('index'), addr, len(buf) / 1048576))
+        written += len(buf)
+    hdr_len = 48
+    if written != len(img) - 0x20000 + hdr_len:
+        sys.exit('%s: %d bytes written, the image has %d (less its header padding)' % (game, written, len(img)))
+    print('%s: every byte of the image written, equal' % game)
+
+
+def main():
+    if len(sys.argv) == 5 and sys.argv[1] == '--check':
+        check(sys.argv[2], sys.argv[3], sys.argv[4])
+        return
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    out = sys.argv[1]
+    for sub, core in SETS.items():
+        for game in sorted(GAMES):
+            d = folder(os.path.join(out, sub), game)
+            os.makedirs(d, exist_ok=True)
+            path = os.path.join(d, NAMES[game] + '.mra')
+            with open(path, 'w', newline='\n') as f:
+                f.write(mra(game, core))
+            print('%s: %d <rom>s' % (path, len(pieces(game)) + 2))
+
+
+if __name__ == '__main__':
+    main()

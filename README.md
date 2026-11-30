@@ -1,0 +1,181 @@
+# Sammy Atomiswave for MiSTer
+
+> **Work in progress.** This is an early release of a core that is still being developed: 17 games play, six of them
+> with known faults (below), and eleven more are only preliminary. **Only direct video (DV1) and the analogue output
+> to a 15 kHz CRT are supported at this point**: the core puts out 480i or 240p at 15 kHz and has no HDMI scaler. An
+> HDMI build is planned for later.
+
+Sammy's Atomiswave (2003-2009), the arcade board derived from Sega's Dreamcast (a Hitachi SH-4 CPU at 200 MHz, NEC /
+VideoLogic PowerVR2 graphics, Yamaha's AICA sound chip with its ARM7 and 64 voices, the games on ROM cartridges), for the
+MiSTer FPGA platform. The core runs the SH-4 at 73.6 MHz, or overclocked up to 115.7 MHz per game (the CPU clock page), and
+draws the PowerVR2's pictures with a lean renderer of its own; the AICA's ARM7 and voices are in (its DSP effects are not
+yet), and every memory of the board is in the DE10-Nano's DDR3, so **no SDRAM module is needed**.
+
+The SH-4 is built on [HS3](https://github.com/ika-musume/HS3) (ika-musume's SH-3 core for this FPGA), the renderer, the AICA
+and the rest of the machine are this core's own, checked against MAME 0.289 and Flycast. No ROMs are in this repository (the
+pictures below are the core's own frame buffer on a MiSTer); you supply your own MAME romset.
+
+| Game | Sets | State |
+|---|---|---|
+| Animal Basket | `anmlbskt`, `anmlbskta` (19 Jan 2005) | Works |
+| Demolish Fist | `demofist` | Slow gameplay, graphical glitches |
+| Dolphin Blue | `dolphin` | Slow gameplay |
+| Fist Of The North Star | `fotns` | Works |
+| Guilty Gear Isuka | `ggisuka` | Works |
+| Guilty Gear X ver. 1.5 | `ggx15` | Works |
+| Knights of Valour - The Seven Spirits | `kov7sprt` | Audio issues, graphical glitches |
+| Metal Slug 6 | `mslug6` | Works |
+| NeoGeo Battle Coliseum | `ngbc`, `ngbcj` (Japan) | Graphical glitches |
+| Salaryman Kintaro | `salmankt` | Works |
+| Samurai Shodown VI | `samsptk` | Works |
+| Sushi Bar | `sushibar` | Works |
+| The King of Fighters NeoWave | `kofnw`, `kofnwj` (Japan) | Works |
+| The King of Fighters XI | `kofxi` | Works |
+| The Rumble Fish | `rumblef`, `rumblefp` (prototype) | Slow gameplay |
+| The Rumble Fish 2 | `rumblef2`, `rumblf2p` (prototype) | Slow gameplay, distorted audio |
+| WaiWai Drive | `waidrive` | Works |
+
+**Preliminary** (in `_preliminary/`): Block Pong-Pong, Dirty Pigskin Football, Extreme Hunting 1 and 2, Faster Than Speed,
+Maximum Speed, Ranger Mission, Sega Bass Fishing Challenge (both versions), Sega Clay Challenge, Sports Shooting USA and
+Victory Furlong. They boot and run their attract loops, but most need a controller the core does not have yet (a gun, a
+wheel, a fishing reel) and none has been tested for play.
+
+The pictures are the core's own frame buffer on a MiSTer (480i): each game's title and a moment of its attract demo.
+
+| Game | Title | Gameplay |
+|---|---|---|
+| Animal Basket | ![Animal Basket title screen](docs/title_anmlbskt.png) | ![Animal Basket gameplay](docs/play_anmlbskt.png) |
+| Demolish Fist | ![Demolish Fist title screen](docs/title_demofist.png) | ![Demolish Fist gameplay](docs/play_demofist.png) |
+| Dolphin Blue | ![Dolphin Blue title screen](docs/title_dolphin.png) | ![Dolphin Blue gameplay](docs/play_dolphin.png) |
+| Fist Of The North Star | ![Fist Of The North Star title screen](docs/title_fotns.png) | ![Fist Of The North Star gameplay](docs/play_fotns.png) |
+| Guilty Gear Isuka | ![Guilty Gear Isuka title screen](docs/title_ggisuka.png) | ![Guilty Gear Isuka gameplay](docs/play_ggisuka.png) |
+| Guilty Gear X ver. 1.5 | ![Guilty Gear X ver. 1.5 title screen](docs/title_ggx15.png) | ![Guilty Gear X ver. 1.5 gameplay](docs/play_ggx15.png) |
+| Knights of Valour - The Seven Spirits | ![Knights of Valour - The Seven Spirits title screen](docs/title_kov7sprt.png) | ![Knights of Valour - The Seven Spirits gameplay](docs/play_kov7sprt.png) |
+| Metal Slug 6 | ![Metal Slug 6 title screen](docs/title_mslug6.png) | ![Metal Slug 6 gameplay](docs/play_mslug6.png) |
+| NeoGeo Battle Coliseum | ![NeoGeo Battle Coliseum title screen](docs/title_ngbc.png) | ![NeoGeo Battle Coliseum gameplay](docs/play_ngbc.png) |
+| Salaryman Kintaro | ![Salaryman Kintaro title screen](docs/title_salmankt.png) | ![Salaryman Kintaro gameplay](docs/play_salmankt.png) |
+| Samurai Shodown VI | ![Samurai Shodown VI title screen](docs/title_samsptk.png) | ![Samurai Shodown VI gameplay](docs/play_samsptk.png) |
+| Sushi Bar | ![Sushi Bar title screen](docs/title_sushibar.png) | ![Sushi Bar gameplay](docs/play_sushibar.png) |
+| The King of Fighters NeoWave | ![The King of Fighters NeoWave title screen](docs/title_kofnw.png) | ![The King of Fighters NeoWave gameplay](docs/play_kofnw.png) |
+| The King of Fighters XI | ![The King of Fighters XI title screen](docs/title_kofxi.png) | ![The King of Fighters XI gameplay](docs/play_kofxi.png) |
+| The Rumble Fish | ![The Rumble Fish title screen](docs/title_rumblef.png) | ![The Rumble Fish gameplay](docs/play_rumblef.png) |
+| The Rumble Fish 2 | ![The Rumble Fish 2 title screen](docs/title_rumblef2.png) | ![The Rumble Fish 2 gameplay](docs/play_rumblef2.png) |
+| WaiWai Drive | ![WaiWai Drive title screen](docs/title_waidrive.png) | ![WaiWai Drive gameplay](docs/play_waidrive.png) |
+
+## Status
+
+**Tested on a real MiSTer** by the repository owner (a MiSTer Multisystem 2, a 15 kHz CRT): the games' states above are
+from those tests, in 480i, most games at the 115.7 MHz CPU clock. **Works** means works perfectly as far as tested; otherwise
+the state names what is wrong:
+
+| Game | What is wrong |
+|---|---|
+| Demolish Fist | Play at about 50% speed; a black plane flashes at the bottom of the picture in the intro's scene with the helicopter seen from above |
+| Dolphin Blue | The 3D intro and play slowish (the 2D parts at full speed) |
+| Knights of Valour - The Seven Spirits | The IGS logo's sound cuts out; black areas in the tower intro; at 115.7 MHz the game's own check can stop it now and then |
+| NeoGeo Battle Coliseum | Lines tear down from the fighters in the demo fight |
+| The Rumble Fish | The fighters move at about 60% speed |
+| The Rumble Fish 2 | The fighters move at about 60% speed; the music is distorted in the first demo fight |
+
+Known in every game for now:
+
+* **Settings and high scores are not kept between starts yet.** The `.nvm` file is loaded, but the BIOS clears its backup
+  memory about five seconds into every start (sometimes with an "ALL BACKUP DATA WAS CLEARED" notice).
+* The sound lacks the AICA's DSP effects (reverb, echo).
+* Animal Basket, Block Pong-Pong and WaiWai Drive are made for an upright monitor: the core does not rotate the picture.
+* Starting a game takes a while: Main_MiSTer unpacks up to 320 MB of ROM, then the BIOS shows its own screens.
+
+Every release is first run at 115.7 MHz on the owner's MiSTer in all 27 games that boot (each watched for two and a half
+minutes), and all 28 games' MRAs load byte for byte what MAME's driver loads (`tools/aw_rom/mkmra.py --check`).
+
+## Install
+
+1. Unzip `Atomiswave_MiSTer_<date>.zip` (from the GitHub release) over the root of the SD card: it puts the core in
+   `_Arcade/cores/AtomiswaveDV1_<date>.rbf` and the MRAs in `_Arcade/_Atomiswave/_DV1/` (with `_alternatives/` and
+   `_preliminary/`). From the repository instead: `releases/AtomiswaveDV1_<date>.rbf` to `/media/fat/_Arcade/cores/`, the
+   folder `mra/_DV1/` to a folder of `/media/fat/_Arcade/` whose name starts with `_`. Keep the RBF's `AtomiswaveDV1_` name
+   and date: MiSTer finds the core by the MRA's `<rbf>` name plus the date. Use the MRAs of the same release as the RBF, and
+   delete older `AtomiswaveDV1_*.rbf` files.
+2. Your MAME 0.289 romsets in `/media/fat/games/mame/`: `awbios.zip` and the games' zips (merged or split sets).
+3. Connect the MiSTer by direct video (`direct_video=1` in `MiSTer.ini`, to a 15 kHz-capable display or a scaler such as a
+   RetroTINK) or by the analogue output of an I/O board to a 15 kHz CRT.
+4. Start a game from the Arcade menu.
+
+## Controls
+
+An 8-way joystick per player (players 1 and 2), up to five buttons, Start, Coin, and the board's Test and Service buttons.
+Each MRA names the buttons its game uses and maps only those, with a default place on a pad (fighting games: punches on Y
+and X, kicks on B and A, the fifth button on R). Test and Service have no default place: map them in the OSD's input
+mapping if you want the games' test menus (or use the OSD's **Service menu** line). Animal Basket, Sushi Bar and WaiWai
+Drive keep the core's own A to E (no reliable description of their controls was found). Guilty Gear Isuka's players 3 and
+4 and WaiWai Drive's trackballs are not connected yet.
+
+## Service menu (game settings)
+
+The **Service menu** line in the OSD holds the board's Test button for a quarter of a second: the BIOS opens its test
+menu (game settings, coin settings, input and screen tests, bookkeeping). The menu moves with Service and enters and leaves
+with Test, so map both in the OSD's input mapping to use it.
+
+## OSD
+
+* **Video**: 480i (the default) or 240p; **480i fields** (normal or swapped) and **480i flicker filter** (the games' own
+  vertical filter), greyed out in 240p.
+* **CPU clock (overclock)**, a page of its own: **Clock** 73.6 MHz (No OC, safe: the default), 90 MHz (Min OC), 101 MHz
+  (Avg OC) or 115.7 MHz (Max OC), kept per game; **Reset to apply**. Above 73.6 MHz the CPU runs faster than the FPGA
+  design is verified for: games may hang, restart or show glitches, and then the clock is lowered for that game.
+  Overclocking only raises the clock (no voltage) and should not harm the MiSTer, but it is at your own risk. **If a game
+  hangs or restarts at a raised clock, switch the MiSTer off and on** before playing on: a failure at 115.7 MHz can leave
+  the FPGA's way into memory stuck, and every core then stops at the BIOS's "MAIN MEMORY ERROR" until a power cycle.
+* **Autosave NVRAM**, **Save NVRAM**: the backup memory to the SD card (not kept between starts yet: above).
+* **Service menu**, **Reset**.
+
+## Timing
+
+The SH-4 on a clock of its own: 73.6 MHz (810 MHz / 11; what timing analysis signs off), 90, 101.25 or 115.7 MHz (810 MHz /
+9, 8 or 7), set while the machine is held in reset. The rest of the machine at 81 MHz. The video: 640 pixels a line at 13.5
+MHz, NTSC line timing (858 samples, 15.73 kHz): 480i at 59.94 fields a second, or 240p at 60.05 Hz (each line the average of
+the game's two). The Atomiswave draws 640 x 480 progressive frames for its own 31 kHz output; the core shows them as 480i or
+240p.
+
+## Build
+
+Quartus Prime Lite 17.0.2 (MiSTer's toolchain): open `Atomiswave.qpf` or `quartus_sh --flow compile Atomiswave`. The
+release is the DV1 build (`MISTER_DEBUG_NOHDMI`, set in `Atomiswave.qsf`). The core fills 93% of the FPGA's logic, so the
+fitter's seed matters: the release's seed is the one in the qsf, and a new placement is first tried at 115.7 MHz on a
+MiSTer (`tools/board/`) before it is released. The MRAs are written by `python tools/aw_rom/mkmra.py mra` from the set
+tables of `tools/aw_rom/mkgame.py` (taken from MAME 0.289's `src/mame/sega/dc_atomiswave.cpp`).
+
+## Simulation (Verilator 5 in WSL)
+
+Each block has a bench of its own under `sim/`, against MAME or Flycast, and the whole machine runs from power-on in
+`sim/sys/tb_aw.cpp` (the BIOS, a game's start-up and its first frames). The renderer: `sim/aw2d/regress.sh` (the tile core
+and the list builder against their models, every captured game frame). The SH-4: `sim/sh4/` (Flycast's recorded
+instruction traces replayed through the core). The AICA: `sim/aica/`. How each part works and what was measured is in
+`docs/`: `system.md`, `sh4.md`, `renderer2d.md`, `aica.md`, `core.md` (the builds' history), and the study that started the
+core, `architecture.md`, `workload.md` and `other_games.md`.
+
+## Release
+
+`python tools/release.py <build dir or RBF> <YYYYMMDDx>` copies a finished build into `releases/` with its fitter and
+timing summaries; `python tools/package.py` writes `dist/Atomiswave_MiSTer_<date>.zip` (the SD card structure:
+`_Arcade/_Atomiswave/_DV1/`, `_Arcade/cores/`; no ROMs) and the checksums for `dist/RELEASE_NOTES_<date>.md`. `dist/` keeps
+only the latest release and is not in the repository: attach the zip to the GitHub release.
+
+## Credits
+
+* **MAME** (the Atomiswave driver by Samuele Zannoli, R. Belmont, ElSemi, David Haywood, Angelo Salese, Olivier Galibert
+  and MetalliC; the PowerVR2 by Olivier Galibert; the AICA by ElSemi, Deunan Knute and R. Belmont; BSD-3-Clause): the
+  hardware knowledge, the ROM sets' layout and a reference for every comparison.
+* **Andreas Naive**: the cartridges' decryption (MAME's `awboard.cpp`), which the core's cartridge board follows.
+* **Flycast**: the reference the SH-4 (its recorded instruction traces, replayed through the core) and the AICA were
+  checked against.
+* **ika-musume**: [HS3](https://github.com/ika-musume/HS3), the SH-3 core the SH-4 is built on (BSD-2-Clause).
+* **Stefanos Kornilios Mitsis Poiitidis (skmp)**: his model of the SH-4's FIPR and FTRV, measured on a Dreamcast
+  (`sh4_fpu_approx.h`, MIT), which the core's vector unit computes bit for bit.
+* **The MiSTer framework** (Sorgelig and contributors); the DDR3 arbiter and the scan-out's line fetching follow the
+  owner's Gaelco 3D core.
+
+## Licence
+
+GPL-3.0-or-later (`LICENSE`); the SH-4's HS3-derived files BSD-2-Clause (`rtl/sh4/LICENSE.HS3`), the FIPR / FTRV model
+MIT.

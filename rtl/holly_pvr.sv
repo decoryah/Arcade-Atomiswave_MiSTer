@@ -1,0 +1,799 @@
+// holly_pvr.sv: the PowerVR2 as the game sees it, around the lean 2D renderer (aw2d_lb, aw2d_core, aw2d_fbw,
+// aw2d_scanout). After Flycast's pvr_regs.cpp, spg.cpp, ta.cpp and Renderer_if.cpp:
+//
+// Registers (aw_bus dev 2, 0x005F8000-0x005F9FFF): what is written reads back (a block RAM), but ID 0x17FD11DB,
+// REVISION 0x11, SPG_STATUS (made here), and the registers the logic needs in flip-flops (Flycast's reset values).
+// Palette writes go to the tile core's palette as well. TA_LIST_INIT (bit 31) starts a picture, STARTRENDER renders.
+//
+// The sync generator: a scanline counter as Flycast's: SPG_LOAD.vcount + 1 lines, each (hcount + 1) pixels at 13.5 MHz
+// (half that in interlace), kept in step with the scan-out (set to SPG_VBLANK.vstart at the scan-out's vertical blank).
+// On reaching SPG_VBLANK_INT's two lines it raises vblank-in and vblank-out (ISTNRM 3, 4); SPG_HBLANK_INT mode 0 the
+// hblank interrupt (5) at its line, mode 2 every line. SPG_STATUS: scanline, the field (toggled at line 0 in
+// interlace), bit 13 set from SPG_VBLANK.vstart to vbend.
+//
+// The tile accelerator: the words the CPU writes (aw_bus, in 32-byte blocks) and the CH2 DMA's stream go to the list
+// builder, a block at a time. Four list buffers: TA_LIST_INIT finishes the picture still being built (a game may render
+// it after the next one is begun) and builds into a buffer that is neither shown nor waiting to be shown, keyed by
+// TA_ISP_BASE[23:20] (Flycast's TA context); an end-of-list word raises its list's interrupt (ISTNRM 7,
+// 8, 9, 10, 21). STARTRENDER finds the buffer keyed by PARAM_BASE[23:20], finishes its lists if they are still being
+// built, reads the background's colour (ISP_BACKGND_T's polygon in video memory over the 32-bit path, as FillBGP), and
+// biases the background's depth as FillBGP (bg_bias.sv), and makes it the one to show from the next vertical blank; render done (ISTNRM 0, 1, 2) is raised after Flycast's delay
+// (450,000 SH-4 clocks plus 100 a byte of the lists, at most 1,500,000), whatever the drawing does.
+// Drawing: at each vertical blank of the scan-out the shown buffer is drawn into the frame buffer, one field (as the frame
+// player, aw2d_sys.sv): in 480i the rows of the field just shown, in 240p into the other row parity.
+//
+// Pictures the CPU draws itself (the BIOS's logo, test and error screens): while nothing has been rendered for four
+// fields and FB_R_CTRL's read-out is on, the frame buffer FB_R_SOF1/2 points at in video memory (FB_R_SIZE, FB_R_CTRL's
+// 0555, 565 or 0888) is copied into the scan-out's frame buffer at each vertical blank instead of drawing.
+//
+// DDR3 masters: 0 scan-out, 1 frame-buffer writes, 2 texture reads, 3 list writes, 4 list reads, 5 the background read
+// and the copy's reads, 6 the copy's writes.
+`default_nettype none
+module holly_pvr
+	import aw_pkg::*;
+#(
+	parameter logic [25:0] TEX_BASE = VRAM_BASE    // where the renderer reads textures: video memory, or its copy (vram_snap.sv)
+) (
+	input  logic        clk,
+	input  logic        rst,
+	input  logic        rst_video,      // the scan-out alone: sync and the frame buffer's picture go on while rst is held
+	input  logic        p240,
+	input  logic        swap,
+	input  logic        filt,
+	input  logic        spg_fast,       // simulation only: the sync generator's lines two pixels long (the BIOS's waits pass)
+
+	// registers
+	input  logic        r_req,
+	input  logic        r_we,
+	input  logic [12:0] r_addr,
+	input  logic [31:0] r_wdata,
+	output logic        r_ack,
+	output logic [31:0] r_rdata,
+
+	// the TA FIFO: the CPU's words (aw_bus), the CH2 DMA's stream
+	input  logic        tw_valid,
+	output logic        tw_ready,
+	input  logic [31:0] tw_data,
+	input  logic        tw_last,
+	input  logic        c2_valid,
+	output logic        c2_ready,
+	input  logic [31:0] c2_data,
+
+	output logic [21:0] nrm_ev,         // Holly's ISTNRM sources (pulses)
+	output logic        snap_req,       // a picture was handed over to be shown: the textures' copy is brought up to date
+	input  logic        snap_busy,      // ... and no drawing starts until it is
+	output logic        snap_hold,      // a drawing runs: the copy stays as it is
+
+	output logic        ce_pix,
+	output logic        hblank,
+	output logic        vblank,
+	output logic        hsync,
+	output logic        vsync,
+	output logic        field,
+	output logic [23:0] rgb,
+
+	output logic [6:0]        m_rd,
+	output logic [6:0]        m_we,
+	output logic [6:0][25:0]  m_addr,
+	output logic [6:0][7:0]   m_burst,
+	output logic [6:0][63:0]  m_wdata,
+	output logic [6:0][7:0]   m_be,
+	input  logic [6:0]        m_busy,
+	input  logic [6:0]        m_rvalid,
+	input  logic [63:0]       m_rdata,
+
+	output logic [127:0] dbg,
+	output logic [39:0]  dbg_ta         // simulation: {list start, end of list, its list, CPU word, CH2 word, sink, word}
+);
+	// ---------------------------------------------------------------- registers
+	localparam logic [10:0]
+		A_ID = 11'h000, A_REVISION = 11'h001, A_SOFTRESET = 11'h002, A_STARTRENDER = 11'h005, A_PARAM_BASE = 11'h008,
+		A_FB_R_CTRL = 11'h011, A_VO_CONTROL = 11'h03A, A_ISP_BACKGND_D = 11'h022, A_ISP_BACKGND_T = 11'h023, A_FPU_SHAD_SCALE = 11'h01D,
+		A_SPG_HBLANK_INT = 11'h032, A_SPG_VBLANK_INT = 11'h033, A_SPG_CONTROL = 11'h034, A_SPG_LOAD = 11'h036,
+		A_SPG_VBLANK = 11'h037, A_PAL_RAM_CTRL = 11'h042, A_SPG_STATUS = 11'h043, A_TA_ISP_BASE = 11'h04A,
+		A_TA_ITP_CURRENT = 11'h04E, A_TA_LIST_INIT = 11'h051, A_TA_NEXT_OPB = 11'h04D, A_TA_NEXT_OPB_INIT = 11'h059,
+		A_FB_R_SOF1 = 11'h014, A_FB_R_SOF2 = 11'h015, A_FB_R_SIZE = 11'h017, A_FB_W_SOF1 = 11'h018;
+	logic        copy_mode, fc_reading, fc_rd, bg_req, bg_out;   // the frame-buffer copy (below)
+	logic [25:0] fc_raddr;
+	logic [7:0]  fc_rburst;
+	logic [31:0] fb_r_ctrl, fb_r_sof1, fb_r_sof2, fb_r_size;
+	// VO_CONTROL.blank_video (set at reset, as the chip's 0x108): the picture is black while it is set. The games set
+	// it while they start and load, with FB_R_SOF left on memory they are filling: without it the board showed that
+	// (a grey and yellow garbage picture after the BIOS's notice, builds d to f)
+	logic        vo_blank;
+	logic [23:0] sc_rgb;
+	assign rgb = vo_blank ? 24'd0 : sc_rgb;
+	logic [22:0] fb_w_sof1;
+	logic [31:0] param_base, isp_backgnd_d, isp_backgnd_t, fpu_shad_scale, spg_hblank_int, spg_vblank_int, spg_control,
+		spg_load, spg_vblank, ta_isp_base;
+	logic [1:0]  pal_ctrl;
+	wire  [10:0] ri = r_addr[12:2];
+
+	(* ramstyle = "M10K, no_rw_check" *) logic [31:0] store [0:2047];
+	logic [31:0] store_q;
+	logic        rd_pend;
+	logic [10:0] rd_i;
+	logic        startrender, list_init;
+	logic        pal_we;                // to the tile core's palette: the copy made when a picture is handed over
+	logic [9:0]  pal_waddr;
+	logic [31:0] pal_wdata;
+	logic        plw_we;                // the CPU's write, into the palette as the CPU has it
+	logic [9:0]  plw_addr;
+	logic [31:0] plw_data;
+	logic [1:0]  pal_ctrl_r;
+	logic        pal_busy;
+	logic [9:0]  scanline;
+	logic        fieldnum, vflag;
+	logic [2:0]  ev_spg;                // vblank in, vblank out, hblank
+	logic [21:0] ev_ta;                 // render done, the list ends
+	assign nrm_ev = ev_ta | {16'd0, ev_spg, 3'd0};
+	always_ff @(posedge clk)
+	begin
+		r_ack <= 1'b0;
+		startrender <= 1'b0;
+		list_init <= 1'b0;
+		plw_we <= 1'b0;
+		rd_pend <= 1'b0;
+		store_q <= store[ri];
+		if (r_req && r_we)
+		begin
+			store[ri] <= r_wdata;
+			r_ack <= 1'b1;
+			case (ri)
+				A_STARTRENDER: startrender <= 1'b1;
+				A_PARAM_BASE: param_base <= r_wdata;
+				A_ISP_BACKGND_D: isp_backgnd_d <= r_wdata;
+				A_ISP_BACKGND_T: isp_backgnd_t <= r_wdata;
+				A_FPU_SHAD_SCALE: fpu_shad_scale <= r_wdata;
+				A_SPG_HBLANK_INT: spg_hblank_int <= r_wdata & 32'h03FF_33FF;
+				A_SPG_VBLANK_INT: spg_vblank_int <= r_wdata;
+				A_SPG_CONTROL: spg_control <= r_wdata;
+				A_SPG_LOAD: spg_load <= r_wdata;
+				A_SPG_VBLANK: spg_vblank <= r_wdata;
+				A_PAL_RAM_CTRL: pal_ctrl <= r_wdata[1:0];
+				A_TA_ISP_BASE: ta_isp_base <= r_wdata;
+				A_FB_R_CTRL: fb_r_ctrl <= r_wdata;
+				A_VO_CONTROL: vo_blank <= r_wdata[3];
+				A_FB_R_SOF1: fb_r_sof1 <= r_wdata;
+				A_FB_R_SOF2: fb_r_sof2 <= r_wdata;
+				A_FB_R_SIZE: fb_r_size <= r_wdata;
+				A_FB_W_SOF1: fb_w_sof1 <= r_wdata[22:0];
+				A_TA_LIST_INIT: list_init <= r_wdata[31];
+				default: ;
+			endcase
+			if (ri[10])                                     // the palette, 0x1000-0x1FFF
+			begin
+				plw_we <= 1'b1; plw_addr <= ri[9:0]; plw_data <= r_wdata;
+			end
+		end
+		else if (r_req)
+		begin
+			rd_pend <= 1'b1; rd_i <= ri;
+		end
+		if (rd_pend)
+		begin
+			r_ack <= 1'b1;
+			case (rd_i)
+				A_ID: r_rdata <= 32'h17FD_11DB;
+				A_REVISION: r_rdata <= 32'h0000_0011;
+				A_SPG_STATUS: r_rdata <= {18'd0, vflag, 1'b0, 1'b0, fieldnum, scanline};
+				A_PARAM_BASE: r_rdata <= param_base;
+				A_ISP_BACKGND_D: r_rdata <= isp_backgnd_d;
+				A_ISP_BACKGND_T: r_rdata <= isp_backgnd_t;
+				A_SPG_HBLANK_INT: r_rdata <= spg_hblank_int;
+				A_SPG_VBLANK_INT: r_rdata <= spg_vblank_int;
+				A_SPG_CONTROL: r_rdata <= spg_control;
+				A_SPG_LOAD: r_rdata <= spg_load;
+				A_SPG_VBLANK: r_rdata <= spg_vblank;
+				A_PAL_RAM_CTRL: r_rdata <= {30'd0, pal_ctrl};
+				A_TA_ISP_BASE: r_rdata <= ta_isp_base;
+				default: r_rdata <= store_q;
+			endcase
+		end
+		if (rst)
+		begin
+			// Flycast's Regs_Reset
+			param_base <= '0; isp_backgnd_d <= '0; isp_backgnd_t <= '0; fpu_shad_scale <= '0;
+			spg_hblank_int <= 32'h031D_0000; spg_vblank_int <= 32'h0015_0104; spg_control <= '0;
+			spg_load <= 32'h0106_0359; spg_vblank <= 32'h0150_0104; pal_ctrl <= '0; ta_isp_base <= '0;
+			vo_blank <= 1'b1;
+			fb_r_ctrl <= '0; fb_r_sof1 <= '0; fb_r_sof2 <= '0; fb_r_size <= '0;
+			r_ack <= 1'b0;
+		end
+	end
+
+	// ---------------------------------------------------------------- the scan-out and the sync generator
+	logic        vbl_start, fld, sc_late, sc_flt, dpar, wpar;
+	logic        built_p240;
+	logic [24:0] sc_addr;
+	aw2d_scanout u_scan (
+		.clk, .rst(rst_video), .fb_base(25'd0), .p240(built_p240), .swap, .filt, .dpar, .vbl_start, .fld, .late(sc_late),
+		.flt(sc_flt), .ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb(sc_rgb),
+		.mem_rd(m_rd[0]), .mem_addr(sc_addr), .mem_burst(m_burst[0]), .mem_busy(m_busy[0]), .mem_rvalid(m_rvalid[0]),
+		.mem_rdata(m_rdata)
+	);
+	assign m_addr[0] = FB_BASE + {1'b0, sc_addr};
+	assign m_we[0] = 1'b0; assign m_wdata[0] = '0; assign m_be[0] = 8'hFF;
+
+	logic [10:0] spx;                   // pixel ticks into the scanline
+	// a line is SPG_LOAD.hcount + 1 pixel clocks, the pixel clock 13.5 MHz (FB_R_CTRL.vclk_div 0) or 27 MHz (1: the
+	// Atomiswave's own 31 kHz mode, 525 lines a field), half that interlaced: in ce_pix (13.5 MHz) ticks
+	wire  [10:0] line_len = spg_fast ? 11'd2 : (spg_control[4] || fb_r_ctrl[23]) ? {1'b0, spg_load[9:1]} + 11'd1
+		: {1'b0, spg_load[9:0]} + 11'd1;
+	logic [9:0]  nxt, dvb;
+	always_comb nxt = (scanline == spg_load[25:16]) ? 10'd0 : scanline + 10'd1;
+	// how far the counter is past SPG_VBLANK.vstart (modulo the lines)
+	always_comb dvb = (scanline >= spg_vblank[9:0]) ? scanline - spg_vblank[9:0] : scanline + spg_load[25:16] + 10'd1 - spg_vblank[9:0];
+	wire in_step = (dvb <= 10'd4) || (dvb >= spg_load[25:16] - 10'd3);
+	always_ff @(posedge clk)
+	begin
+		ev_spg <= 3'd0;
+		// the scan-out's vertical blank: its fields are 263 and 262 lines, the counter's 262.5, so a field may be half a
+		// line off; more than four counts off (a game's other SPG_LOAD, or after reset) it is set to the line before
+		// SPG_VBLANK.vstart, so the next step reaches it and raises what is there
+		if (vbl_start && !in_step && !spg_fast)
+		begin
+			scanline <= (spg_vblank[9:0] == 10'd0) ? spg_load[25:16] : spg_vblank[9:0] - 10'd1;
+			spx <= line_len - 11'd1;
+		end
+		else if (ce_pix)
+		begin
+			if (spx + 11'd1 >= line_len)
+			begin
+				spx <= '0;
+				scanline <= nxt;
+				if (nxt == spg_vblank_int[9:0]) ev_spg[0] <= 1'b1;
+				if (nxt == spg_vblank_int[25:16]) ev_spg[1] <= 1'b1;
+				if (nxt == spg_vblank[9:0]) vflag <= 1'b1;
+				if (nxt == spg_vblank[25:16]) vflag <= 1'b0;
+				if (spg_hblank_int[13:12] == 2'd2 || (spg_hblank_int[13:12] == 2'd0 && nxt == spg_hblank_int[9:0]))
+					ev_spg[2] <= 1'b1;
+				if (nxt == 10'd0) fieldnum <= spg_control[4] ? !fieldnum : 1'b0;
+			end
+			else
+				spx <= spx + 11'd1;
+		end
+		if (rst) begin scanline <= '0; spx <= '0; fieldnum <= 1'b0; vflag <= 1'b0; end
+	end
+
+	// ---------------------------------------------------------------- the TA stream into the list builder
+	logic        lb_start, lb_finish, lb_done, lb_done_raw, ta_valid, ta_ready, lb_eol;
+	logic [2:0]  lb_eol_list;
+	logic [31:0] ta_data;
+	logic        lw_valid, lw_ready;
+	logic [23:0] lw_addr;
+	logic [63:0] lw_data;
+	logic [15:0] lb_dropped;
+	logic [1:0]  bb;                    // the buffer being built
+	logic        building;              // a picture is being built (lb started, not finished)
+	wire  [23:0] hb = {3'd0, bb, 19'd0};  // the buffer's first word: buffers 0x80000 words apart
+	aw2d_lb u_lb (
+		.clk, .rst, .start(lb_start), .p240(built_p240), .hdr_base(hb), .ent_base(hb + 24'd512),
+		.rec_base(hb + 24'd512 + 24'd307200), .rec_end(hb + 24'h080000), .ta_valid, .ta_ready, .ta_data, .finish(lb_finish), .done(lb_done_raw),
+		.lw_valid, .lw_addr, .lw_data, .lw_ready, .dropped(lb_dropped), .eol(lb_eol), .eol_list(lb_eol_list)
+	);
+	// its words go to DDR3 through aw2d_wcomb, gathered into bursts; the lists count as built (lb_done) when the
+	// last of them has gone
+	logic        lb_dpend, wc_idle;
+	logic [23:0] wc_addr;
+	always_ff @(posedge clk)
+		if (rst) lb_dpend <= 1'b0;
+		else if (lb_done_raw) lb_dpend <= 1'b1;
+		else if (wc_idle) lb_dpend <= 1'b0;
+	assign lb_done = lb_dpend && wc_idle;
+	aw2d_wcomb #(.AW(24)) u_wc (
+		.clk, .rst, .i_valid(lw_valid), .i_addr(lw_addr), .i_data(lw_data), .i_ready(lw_ready), .drain(lb_dpend),
+		.idle(wc_idle), .m_we(m_we[3]), .m_addr(wc_addr), .m_burst(m_burst[3]), .m_wdata(m_wdata[3]), .m_be(m_be[3]),
+		.m_busy(m_busy[3])
+	);
+	assign m_rd[3] = 1'b0;
+	assign m_addr[3] = LIST_BASE + {2'd0, wc_addr};
+
+	// a 32-byte block at a time from one source; with no picture being built the words are taken and dropped. From a
+	// TA_LIST_INIT until the list builder has started the new picture the words wait: they are the new picture's (the
+	// list builder may still be finishing the last one, and must not take them, nor may they be dropped)
+	logic        src_c2, locked;
+	logic [2:0]  c2n;                   // CH2 words of the block taken
+	logic [31:0] words;                 // words given to the current picture
+	logic        init_wait;             // a TA_LIST_INIT waits for the list builder to finish
+	wire  hold = list_init || init_wait || lb_start;
+	wire  sel_c2 = locked ? src_c2 : (!tw_valid && c2_valid);
+	wire  in_v = sel_c2 ? c2_valid : tw_valid;
+	wire  sink = building && !hold;
+	assign ta_valid = sink && in_v;
+	assign ta_data = sel_c2 ? c2_data : tw_data;
+	wire  take = in_v && !hold && (sink ? ta_ready : 1'b1);
+	assign tw_ready = !sel_c2 && !hold && (sink ? ta_ready : 1'b1);
+	assign c2_ready = sel_c2 && !hold && (sink ? ta_ready : 1'b1);
+	always_ff @(posedge clk)
+	begin
+		if (take)
+		begin
+			if (sink) words <= words + 32'd1;
+			if (sel_c2)
+			begin
+				c2n <= c2n + 3'd1;
+				locked <= (c2n != 3'd7);
+				src_c2 <= 1'b1;
+			end
+			else
+			begin
+				locked <= !tw_last;
+				src_c2 <= 1'b0;
+			end
+		end
+		if (lb_start) words <= '0;
+		if (rst) begin locked <= 1'b0; c2n <= '0; src_c2 <= 1'b0; end
+	end
+
+	// ---------------------------------------------------------------- buffers, STARTRENDER, render done
+	logic [3:0]  key [0:3];             // TA_ISP_BASE[23:20] of each buffer's picture
+	logic [3:0]  ready;                 // its lists are finished
+	logic [1:0]  shown, pend;           // drawn at each vertical blank; to be shown from the next
+	logic        have_shown, have_pend;
+	logic [31:0] bg_argb [0:3];
+	logic [31:0] bg_depth [0:3];
+	logic [31:0] bufwords [0:3];
+	// render done after Flycast's delay (at 81 MHz: 182,250 clocks plus 40.5 a byte, at most 607,500), worked out when a
+	// buffer's word count is kept (bufdel) and for the picture being built a clock late (wdel), so that STARTRENDER only
+	// picks one
+	function automatic [21:0] rdelay(input [31:0] w);
+		begin
+			rdelay = 22'd182250 + ((w > 32'd2600) ? 22'd425250 : 22'(w * 32'd162));
+		end
+	endfunction
+	logic [21:0] bufdel [0:3];
+	logic [21:0] wdel;
+	always_ff @(posedge clk) wdel <= rdelay(words);
+	logic        ifin;                  // a TA_LIST_INIT finishes the picture still being built before it starts its own
+	typedef enum logic [3:0] { T_IDLE, T_FIN, T_FINW, T_BG0, T_BG0W, T_BG1, T_BG1W, T_BIAS, T_SHOW } tst_t;
+	tst_t tst;
+	logic [1:0]  rb;                    // the buffer STARTRENDER asked for
+	logic        rb_ok;
+	logic [31:0] bg_isp;
+	logic [22:0] bg_a;                  // video memory over the 32-bit path
+	logic [21:0] rdcnt;                 // render done: clocks to go
+	logic        rd_run;
+	logic        sr_pend;               // a STARTRENDER waiting for the last to be done
+	wire  [22:0] bg_strip = {param_base[22:20], 20'd0} + {isp_backgnd_t[23:3], 2'd0};
+
+	logic        bias_done;
+	logic [31:0] bias_q;
+	bg_bias u_bias (.clk, .go(tst == T_BG1W && m_rvalid[5]), .d(isp_backgnd_d), .done(bias_done), .q(bias_q));
+	// the copy's reads go first; the background read waits while a copy burst is out
+	assign m_rd[5] = fc_reading ? fc_rd : bg_req;
+	assign m_we[5] = 1'b0;
+	assign m_addr[5] = fc_reading ? fc_raddr : VRAM_BASE + {6'd0, bg_a[21:2]};
+	assign m_burst[5] = fc_reading ? fc_rburst : 8'd1;
+	assign m_wdata[5] = '0;
+	assign m_be[5] = 8'hFF;
+	wire [31:0] bg_word = bg_a[22] ? m_rdata[63:32] : m_rdata[31:0];
+
+	always_ff @(posedge clk)
+	begin
+		logic [1:0] f;
+		lb_start <= 1'b0;
+		lb_finish <= 1'b0;
+		ev_ta <= '0;
+		snap_req <= 1'b0;
+		if (startrender && (tst != T_IDLE || ifin)) sr_pend <= 1'b1;
+		if (lb_eol)
+			case (lb_eol_list)
+				3'd0: ev_ta[7] <= 1'b1;
+				3'd1: ev_ta[8] <= 1'b1;
+				3'd2: ev_ta[9] <= 1'b1;
+				3'd3: ev_ta[10] <= 1'b1;
+				3'd4: ev_ta[21] <= 1'b1;
+				default: ;
+			endcase
+		// TA_LIST_INIT: a buffer neither shown nor waiting; while a STARTRENDER is being taken (the list builder
+		// finishing its picture, the background read, the buffer handed over to be shown) it waits, so as not to
+		// take the buffer that is about to be shown. A picture still being built is finished first and kept: Metal
+		// Slug 6 builds a picture a field ahead (LIST_INIT A, its lists, LIST_INIT B, its lists, STARTRENDER A,
+		// LIST_INIT A, ...), and its pictures were dropped when the next LIST_INIT threw them away. So four buffers:
+		// the shown one, the one waiting to be shown, a finished one waiting for its STARTRENDER, the one being built.
+		if (list_init) init_wait <= 1'b1;
+		if ((list_init || init_wait) && tst == T_IDLE && !startrender && !sr_pend && !ifin)
+		begin
+			if (building)
+			begin
+				lb_finish <= 1'b1;
+				bufwords[bb] <= words; bufdel[bb] <= rdelay(words);
+				ifin <= 1'b1;
+				init_wait <= 1'b1;
+			end
+			else
+			begin
+				// a buffer neither shown nor waiting to be shown; of those, one that holds no finished picture another
+				// STARTRENDER may still ask for (not finished, or keyed to this region or to none) if there is one
+				f = 2'd0;
+				for (int b = 3; b >= 0; b--)
+					if (!(have_shown && shown == 2'(b)) && !(have_pend && pend == 2'(b))) f = 2'(b);
+				for (int b = 3; b >= 0; b--)
+					if (!(have_shown && shown == 2'(b)) && !(have_pend && pend == 2'(b)) &&
+					    (!ready[b] || key[b] == ta_isp_base[23:20] || key[b] == 4'hF)) f = 2'(b);
+				bb <= f;
+				// the new picture takes TA_ISP_BASE's region: an older picture there is gone (the game overwrote it)
+				for (int b = 0; b < 4; b++) if (key[b] == ta_isp_base[23:20]) key[b] <= 4'hF;
+				key[f] <= ta_isp_base[23:20];
+				ready[f] <= 1'b0;
+				building <= 1'b1;
+				built_p240 <= p240;
+				lb_start <= 1'b1;
+				init_wait <= 1'b0;
+			end
+		end
+		if (ifin && lb_done)
+		begin
+			ifin <= 1'b0;
+			building <= 1'b0;
+			ready[bb] <= 1'b1;
+		end
+		// STARTRENDER
+		case (tst)
+			T_IDLE:
+				if ((startrender || sr_pend) && !ifin)
+				begin
+					logic [21:0] d;
+					sr_pend <= 1'b0;
+					rb_ok <= 1'b0;
+					d = wdel;
+					for (int b = 0; b < 4; b++)
+						if (key[b] == param_base[23:20] && (ready[b] || (building && bb == 2'(b))))
+						begin
+							rb <= 2'(b); rb_ok <= 1'b1;
+							d = (building && bb == 2'(b)) ? wdel : bufdel[b];
+						end
+					rd_run <= 1'b1;
+					rdcnt <= d;
+					tst <= T_FIN;
+				end
+			T_FIN:
+				if (!rb_ok) tst <= T_IDLE;
+				else if (building && bb == rb)
+				begin
+					lb_finish <= 1'b1;
+					bufwords[rb] <= words; bufdel[rb] <= rdelay(words);
+					tst <= T_FINW;
+				end
+				else begin bg_a <= bg_strip; tst <= T_BG0; end
+			T_FINW:
+				if (lb_done)
+				begin
+					building <= 1'b0;
+					ready[rb] <= 1'b1;
+					bg_a <= bg_strip;
+					tst <= T_BG0;
+				end
+			// the background: ISP word, then the colour of vertex tag_offset
+			T_BG0:
+				if (bg_req && !m_busy[5]) tst <= T_BG0W;
+			T_BG0W:
+				if (m_rvalid[5])
+				begin
+					logic [5:0] vs;
+					logic [7:0] vo;
+					logic [22:0] va;
+					bg_isp <= bg_word;
+					vs = 6'd3 + {3'd0, isp_backgnd_t[26:24]};
+					if (fpu_shad_scale[8] && isp_backgnd_t[27]) vs = vs + {3'd0, isp_backgnd_t[26:24]};
+					// vertex: x, y, z, [u, v | uv], colour
+					vo = 8'(isp_backgnd_t[2:0]) * 8'(vs) + 8'd3;
+					va = bg_a + {13'd0, vo, 2'd0} + 23'd12 + (bg_word[25] ? (bg_word[22] ? 23'd4 : 23'd8) : 23'd0);
+					bg_a <= va;
+					tst <= T_BG1;
+				end
+			T_BG1:
+				if (bg_req && !m_busy[5]) tst <= T_BG1W;
+			T_BG1W:
+				if (m_rvalid[5])
+				begin
+					bg_argb[rb] <= bg_word;
+					tst <= T_BIAS;
+				end
+			T_BIAS:                             // the depth, as FillBGP biases it
+				if (bias_done) begin bg_depth[rb] <= bias_q; tst <= T_SHOW; end
+			T_SHOW:
+			begin
+				pend <= rb; have_pend <= 1'b1;
+				snap_req <= 1'b1;
+				tst <= T_IDLE;
+			end
+			default: tst <= T_IDLE;
+		endcase
+		if (swap_now)
+		begin
+			shown <= pend; have_shown <= 1'b1; have_pend <= 1'b0;
+		end
+		if (rd_run)
+		begin
+			if (rdcnt == 22'd0) begin rd_run <= 1'b0; ev_ta[2:0] <= 3'b111; end
+			else rdcnt <= rdcnt - 22'd1;
+		end
+		if (rst)
+		begin
+			tst <= T_IDLE; building <= 1'b0; ready <= '0; rd_run <= 1'b0; init_wait <= 1'b0; have_pend <= 1'b0;
+			have_shown <= 1'b0; shown <= 2'd0; sr_pend <= 1'b0; ifin <= 1'b0;
+			bb <= 2'd0;
+			for (int b = 0; b < 4; b++) begin key[b] <= 4'hF; bg_argb[b] <= '0; bg_depth[b] <= '0; end
+			built_p240 <= p240;
+		end
+	end
+
+	// ---------------------------------------------------------------- drawing, a field at every vertical blank
+	logic        c_start, c_field, c_busy;
+	logic        lm_req, lm_ack, lm_valid;
+	logic [23:0] lm_addr;
+	logic [7:0]  lm_len;
+	logic        tx_req, tx_ack, tx_valid;
+	logic [19:0] tx_addr;
+	logic [8:0]  tx_beats;
+	logic        fb_valid, fb_ready, fbw_idle;
+	logic [9:0]  fb_x;
+	logic [8:0]  fb_y;
+	logic [23:0] fb_rgb;
+	logic        rendering;
+	assign snap_hold = rendering;
+	// The palette the pictures are drawn with is the one of the moment a picture is handed over, as the textures are
+	// (vram_snap.sv): a game fades by rewriting the palette every frame, and a drawing that takes a field came out in
+	// bands of two palettes (Sushi Bar's first logo on the board). The CPU writes its own copy; that is copied into the
+	// tile core's, 1024 entries, when a picture is handed over and no drawing runs.
+	(* ramstyle = "M10K, no_rw_check" *) logic [31:0] pal_live [0:1023];
+	logic [31:0] pl_q;
+	logic [10:0] pc_i;
+	logic [9:0]  pc_a;
+	logic        pc_owed, pc_run, pc_v;
+	assign pal_busy = pc_owed || pc_run || pc_v;
+	always_ff @(posedge clk)
+	begin
+		if (plw_we) pal_live[plw_addr] <= plw_data;
+		pl_q <= pal_live[pc_i[9:0]];
+	end
+	always_ff @(posedge clk)
+	begin
+		pal_we <= pc_v; pal_waddr <= pc_a; pal_wdata <= pl_q;
+		pc_v <= pc_run && !pc_i[10]; pc_a <= pc_i[9:0];
+		if (snap_req) pc_owed <= 1'b1;
+		if (pc_run)
+		begin
+			if (!pc_i[10]) pc_i <= pc_i + 11'd1;
+			else if (!pc_v) begin pc_run <= 1'b0; pal_ctrl_r <= pal_ctrl; end
+		end
+		else if (pc_owed && !rendering && !c_start) begin pc_run <= 1'b1; pc_owed <= snap_req; pc_i <= 11'd0; end
+		if (rst) begin pc_owed <= 1'b0; pc_run <= 1'b0; pc_v <= 1'b0; pal_ctrl_r <= '0; end
+	end
+	logic [7:0]  fields, lates;
+	logic [23:0] rclk, rclk_last;
+	wire  [23:0] sb24 = {3'd0, shown, 19'd0};
+	aw2d_core u_core (
+		.clk, .rst, .start(c_start), .field(c_field), .hdr_base(sb24), .bg_argb(bg_argb[shown]),
+		.bg_depth(bg_depth[shown]), .busy(c_busy),
+		.lm_req, .lm_addr, .lm_len, .lm_ack, .lm_valid, .lm_data(m_rdata),
+		.pal_ctrl(pal_ctrl_r), .pal_we, .pal_waddr, .pal_wdata,
+		.tx_req, .tx_addr, .tx_beats, .tx_ack, .tx_valid, .tx_data(m_rdata),
+		.fb_valid, .fb_ready, .fb_x, .fb_y, .fb_rgb
+	);
+	logic [24:0] fbw_addr;
+	aw2d_fbw u_fbw (
+		.clk, .rst, .fb_base(25'd0), .in_valid(fb_valid), .in_x(fb_x),
+		.in_row(built_p240 ? {fb_y[8:1], wpar} : {1'b0, fb_y}), .in_rgb(fb_rgb), .ready(fb_ready), .idle(fbw_idle),
+		.mem_we(m_we[1]), .mem_addr(fbw_addr), .mem_burst(m_burst[1]), .mem_wdata(m_wdata[1]), .mem_busy(m_busy[1])
+	);
+	assign m_addr[1] = FB_BASE + {1'b0, fbw_addr};
+	assign m_rd[1] = 1'b0;
+	assign m_be[1] = 8'hFF;
+	// textures: a codebook (256 beats) as four bursts
+	logic [1:0] tx_sub;
+	assign m_rd[2] = tx_req;
+	assign m_we[2] = 1'b0;
+	assign m_addr[2] = TEX_BASE + {6'd0, tx_addr} + {18'd0, tx_sub, 6'd0};
+	assign m_burst[2] = tx_beats[8] ? 8'd64 : 8'd4;
+	assign m_wdata[2] = '0;
+	assign m_be[2] = 8'hFF;
+	assign tx_ack = tx_req && !m_busy[2] && (!tx_beats[8] || tx_sub == 2'd3);
+	assign tx_valid = m_rvalid[2];
+	always_ff @(posedge clk)
+		if (rst) tx_sub <= 2'd0;
+		else if (tx_req && !m_busy[2] && tx_beats[8]) tx_sub <= tx_sub + 2'd1;
+	// lists: the tile core reads
+	assign m_rd[4] = lm_req;
+	assign m_we[4] = 1'b0;
+	assign m_addr[4] = LIST_BASE + {2'd0, lm_addr};
+	assign m_burst[4] = lm_len;
+	assign m_wdata[4] = '0;
+	assign m_be[4] = 8'hFF;
+	assign lm_ack = lm_req && !m_busy[4];
+	assign lm_valid = m_rvalid[4];
+
+	// A picture is drawn once, as the chip renders it once, then the frame buffer holds it (drawn on every field, a
+	// picture the game leaves up while it loads the next scene's textures came out with those textures). 480i: the
+	// rows of both parities, the coming field's first at the vertical blank; the other parity's follow as soon as
+	// those are done if no new picture waits, else at a later blank. Which parities are still missing is kept: when a
+	// field's drawing ran past a blank, the next start used to be two fields on, the same parity again, and the other
+	// parity's rows kept an old picture for as long as that went on (Metal Slug 6's demo on the board). 240p: two
+	// draws at two blanks (the rows written are shown from the draw after).
+	// At a blank with both parities to draw, the one whose rows hold the older picture goes first, the coming field's
+	// when they hold the same: a draw longer than a field with a new picture waiting at every blank drew the coming
+	// field's parity every time, and the other parity's rows kept a picture seconds old (Dolphin Blue's demo on the
+	// board: about 1.5 fields a parity, a new picture each time).
+	logic [1:0] need;                   // 480i: parities still to draw; 240p: draws still to make (one a bit)
+	logic       copy_d;
+	logic [7:0] pic;                    // the shown picture's number (one on at each swap)
+	logic [7:0] dpic [0:1];             // 480i: the picture a parity's rows were last drawn from
+	wire  swap_now = vbl_start && !rendering && have_pend && tst != T_SHOW && !snap_busy && !pal_busy;   // the waiting picture becomes the shown one
+	wire  [1:0] need_v = swap_now ? 2'b11 : (have_shown ? need : 2'b00);
+	wire  [7:0] pic_v = swap_now ? pic + 8'd1 : pic;
+	wire        cpar = fld ^ swap;      // the coming field's parity
+	wire  [7:0] age_c = pic_v - dpic[cpar];
+	wire  [7:0] age_o = pic_v - dpic[!cpar];
+	wire  par_v = (need_v[!cpar] && (!need_v[cpar] || age_o > age_c)) ? !cpar : cpar;
+	wire  go_v = vbl_start && !rendering && need_v != 2'b00 && !copy_mode && !snap_busy && !pal_busy;
+	wire  go_m = !vbl_start && !rendering && !c_start && !built_p240 && have_shown && !have_pend && need != 2'b00
+		&& !copy_mode && !snap_busy && !pal_busy;                                           // between blanks: the parity left over
+	always_ff @(posedge clk)
+	begin
+		c_start <= 1'b0;
+		if (rendering)
+		begin
+			rclk <= rclk + 24'd1;
+			if (!c_busy && !c_start && fbw_idle) begin rendering <= 1'b0; rclk_last <= rclk; end
+		end
+		if (vbl_start && rendering && lates != 8'hFF) lates <= lates + 8'd1;
+		if (swap_now) begin need <= 2'b11; pic <= pic + 8'd1; end
+		if (go_v || go_m)
+		begin
+			if (built_p240)
+			begin
+				dpar <= wpar; wpar <= !wpar;
+				c_field <= 1'b0;
+				need <= need_v[1] ? {1'b0, need_v[0]} : 2'b00;
+			end
+			else if (go_v) begin c_field <= par_v; need <= need_v & ~(2'b01 << par_v); dpic[par_v] <= pic_v; end
+			else begin c_field <= need[1]; need <= need[1] ? {1'b0, need[0]} : 2'b00; dpic[need[1]] <= pic; end
+			c_start <= 1'b1;
+			rendering <= 1'b1;
+			rclk <= 24'd0;
+			fields <= fields + 8'd1;
+		end
+		copy_d <= copy_mode;
+		if (copy_d && !copy_mode) need <= 2'b11;    // the copy wrote over the frame buffer
+		if (rst)
+		begin
+			rendering <= 1'b0; fields <= '0; lates <= '0; wpar <= 1'b1; dpar <= 1'b0; need <= 2'b00;
+			pic <= 8'd0; dpic[0] <= 8'd0; dpic[1] <= 8'd0;
+		end
+	end
+
+	// ---------------------------------------------------------------- the CPU's own frame buffer, copied
+	logic [3:0]  idle_f;                // fields since the last STARTRENDER (saturating)
+	always_ff @(posedge clk)
+	begin
+		if (startrender) idle_f <= 4'd0;
+		else if (vbl_start && idle_f != 4'hF) idle_f <= idle_f + 4'd1;
+		if (rst) idle_f <= 4'hF;
+	end
+	// the frame buffers the last two STARTRENDERs drew into (FB_W_SOF1): the chip's pictures land in video memory and
+	// the display shows them from there, this core's only in its own frame buffer. While the display points at one of
+	// them (a game loading for seconds after its last picture) the picture is drawn on; the copy is for frame buffers
+	// the CPU fills itself (the BIOS's)
+	logic [22:0] rsof_a, rsof_b;
+	logic [1:0]  rsof_n;
+	always_ff @(posedge clk)
+	begin
+		if (startrender) begin rsof_b <= rsof_a; rsof_a <= fb_w_sof1; rsof_n <= {rsof_n[0], 1'b1}; end
+		if (rst) rsof_n <= 2'd0;
+	end
+	wire shows_render = (rsof_n[0] && fb_r_sof1[22:0] == rsof_a) || (rsof_n[1] && fb_r_sof1[22:0] == rsof_b);
+	assign copy_mode = (idle_f >= 4'd4) && fb_r_ctrl[0] && !shows_render;
+
+	typedef enum logic [2:0] { F_IDLE, F_LINE, F_RD, F_RDW, F_WR } fst_t;
+	fst_t fs;
+	logic [8:0]  frow;                  // the output row (0..479)
+	logic [22:0] fsrc;                  // the line's next longword, video memory over the 32-bit path
+	logic [9:0]  fleft;                 // longwords of the line still to read
+	logic [9:0]  fpx;                   // pixels into the line buffer
+	logic [6:0]  fn;                    // beats of the read burst still to come
+	logic [8:0]  fwb;                   // beats of the row written (two pixels a beat)
+	logic [23:0] feven;                 // 0888: the even pixel, waiting for its partner
+
+
+
+	(* ramstyle = "M10K, no_rw_check" *) logic [47:0] flb [0:319];   // pixel pairs
+	logic [47:0] flq;
+	wire  [1:0]  fdepth = fb_r_ctrl[3:2];
+	wire  [9:0]  fxw = fb_r_size[9:0] + 10'd1;                     // longwords a line
+	wire  [9:0]  fstride = fb_r_size[9:0] + fb_r_size[29:20];      // longwords from a line's start to the next's
+	wire         fwtake = (fs == F_WR) && !m_busy[6];
+	wire  [8:0]  fwb_n = fwb + 9'(fwtake);
+	assign fc_reading = (fs == F_RD || fs == F_RDW);
+	assign bg_out = (tst == T_BG0W || tst == T_BG1W);
+	assign bg_req = (tst == T_BG0 || tst == T_BG1) && !fc_reading;
+	assign fc_rd = (fs == F_RD) && !bg_out;
+	assign fc_raddr = VRAM_BASE + {6'd0, fsrc[21:2]};
+	assign fc_rburst = {1'b0, fn};
+	assign m_rd[6] = 1'b0;
+	assign m_we[6] = (fs == F_WR);
+	assign m_addr[6] = FB_BASE + {8'd0, frow, 9'd0} + {17'd0, fwb[8:6], 6'd0};
+	assign m_burst[6] = 8'd64;
+	assign m_wdata[6] = {8'd0, flq[47:24], 8'd0, flq[23:0]};
+	assign m_be[6] = 8'hFF;
+	function automatic logic [23:0] px16(input logic [15:0] p, input logic rgb565);
+		logic [7:0] r, g, b;
+		if (rgb565) begin r = {p[15:11], p[15:13]}; g = {p[10:5], p[10:9]}; b = {p[4:0], p[4:2]}; end
+		else begin r = {p[14:10], p[14:12]}; g = {p[9:5], p[9:7]}; b = {p[4:0], p[4:2]}; end
+		return {r, g, b};
+	endfunction
+	always_ff @(posedge clk)
+	begin
+		flq <= flb[(fs == F_WR) ? fwb_n : 9'd0];
+		case (fs)
+			F_IDLE:
+				if (vbl_start && copy_mode && !rendering) begin frow <= 9'd0; fs <= F_LINE; end
+			F_LINE:
+			begin
+				logic [8:0]  line;
+				logic [22:0] base;
+				logic [19:0] off;
+				// interlaced: the fields' lines from SOF1 and SOF2 in turn; progressive with more than 256 lines (the
+				// Atomiswave's own 31 kHz mode, 480 lines): line for line; otherwise (240 lines) each line twice
+				line = (!spg_control[4] && |fb_r_size[19:18]) ? frow : {1'b0, frow[8:1]};
+				base = (spg_control[4] && frow[0]) ? fb_r_sof2[22:0] : fb_r_sof1[22:0];
+				off = 20'(line) * 20'(fstride);
+				fsrc <= base + {1'b0, off, 2'd0};
+				fleft <= fxw;
+				fn <= (fxw > 10'd64) ? 7'd64 : fxw[6:0];
+				fpx <= 10'd0;
+				fwb <= 9'd0;
+				fs <= F_RD;
+			end
+			F_RD:
+				if (fc_rd && !m_busy[5]) fs <= F_RDW;
+			F_RDW:
+				if (m_rvalid[5])
+				begin
+					logic [31:0] w;
+					w = fsrc[22] ? m_rdata[63:32] : m_rdata[31:0];
+					if (fdepth == 2'd3)
+					begin
+						if (!fpx[0]) feven <= w[23:0];
+						else if (fpx < 10'd640) flb[fpx[9:1]] <= {w[23:0], feven};
+						fpx <= fpx + 10'd1;
+					end
+					else
+					begin
+						if (fpx < 10'd640) flb[fpx[9:1]] <= {px16(w[31:16], fdepth[0]), px16(w[15:0], fdepth[0])};
+						fpx <= fpx + 10'd2;
+					end
+					fsrc <= fsrc + 23'd4;
+					fleft <= fleft - 10'd1;
+					fn <= fn - 7'd1;
+					if (fn == 7'd1)
+					begin
+						if (fleft == 10'd1) fs <= F_WR;
+						else
+						begin
+							fn <= (fleft - 10'd1 > 10'd64) ? 7'd64 : 7'(fleft - 10'd1);
+							fs <= F_RD;
+						end
+					end
+				end
+			F_WR:
+				if (fwtake)
+				begin
+					fwb <= fwb + 9'd1;
+					if (fwb == 9'd319)
+					begin
+						frow <= frow + 9'd1;
+						fs <= (frow == 9'd479) ? F_IDLE : F_LINE;
+					end
+				end
+			default: fs <= F_IDLE;
+		endcase
+		if (rst) fs <= F_IDLE;
+	end
+
+	assign dbg_ta = {lb_start, lb_eol, lb_eol_list, take && !sel_c2, take && sel_c2, sink, ta_data};
+	assign dbg = {fields, lates, rclk_last, words[23:0], lb_dropped, 2'd0, shown, 2'd0, pend, ready, have_shown,
+		have_pend, building, rendering, tst, 4'd0, scanline, fieldnum, vflag, sc_late, 2'd0, c_field, pic};
+endmodule
+`default_nettype wire
