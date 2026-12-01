@@ -189,6 +189,7 @@ struct LbModel {
 
     // the stream's state
     int list = -1;                          // the list being sent; -1 between lists
+    int nList[8] = {};                      // primitives emitted per list (0 opaque, 2 translucent, 4 punch-through)
     enum { K_NONE, K_POLY, K_SPRITE, K_SKIP } kind = K_NONE;
     enum { H_NONE, H_GLOBAL, H_SPRITE, H_SKIP, H_FCOL } half = H_NONE;     // a 64-byte parameter's second half is due
     uint32_t gpcw = 0, isp = 0, tsp = 0, tcw = 0, sbase = 0, sofs = 0;
@@ -612,6 +613,7 @@ struct LbModel {
         } else nRect++;
 
         cGrad += p.grad;
+        if (list >= 0 && list < 8) nList[list]++;
         // the record, then an entry in every tile the bounding box touches
         std::vector<uint64_t> b;
         packRecord(p, b);

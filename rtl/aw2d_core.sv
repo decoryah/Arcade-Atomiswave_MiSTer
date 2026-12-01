@@ -515,7 +515,11 @@ module aw2d_core #(
     always_ff @(posedge clk) if (ben) begin
         p9_v <= p8_v && zpass;
         p9_a <= p8_a;
-        p9_z <= c_nozw ? dst_z : pz;
+        // a pixel blended source alpha / inverse source alpha with alpha 0 leaves the colour as it was, so it
+        // leaves the depth too: on the chip, which sorts translucent polygons per pixel, such a texel hides
+        // nothing; here, sorted per primitive, its depth kept what came after it out (NeoGeo Battle Coliseum's
+        // stages: black blocks around the sprites, black wedges across the backgrounds; 2026-12-01)
+        p9_z <= (c_nozw || (c_src == 3'd4 && c_dst == 3'd5 && p8_c[31:24] == 8'd0)) ? dst_z : pz;
         for (ch = 0; ch < 4; ch = ch + 1) begin
             bs[8 * ch +: 8] <= mul8(p8_c[8 * ch +: 8], factor(c_src, dst[8 * ch +: 8],  p8_c[31:24], dst[31:24]));
             bd[8 * ch +: 8] <= mul8(dst[8 * ch +: 8],  factor(c_dst, p8_c[8 * ch +: 8], p8_c[31:24], dst[31:24]));

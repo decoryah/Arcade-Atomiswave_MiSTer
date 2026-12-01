@@ -341,6 +341,7 @@ int main(int argc, char **argv)
         printf("left out: %d without area, %d off screen, %d within 2 x 2 pixels covering none, %d out of range, %d large "
                "triangles, %d vertices of formats not read\n", model.nDegenerate, model.nEmpty, model.nSubpix, model.nBad,
                model.nBig, model.nUnsup);
+        printf("by list: opaque %d, translucent %d, punch-through %d\n", model.nList[0], model.nList[2], model.nList[4]);
         if (doProf) {
             uint64_t t = 0;
             for (int i = 0; i < 64; i++) t += prof[i];

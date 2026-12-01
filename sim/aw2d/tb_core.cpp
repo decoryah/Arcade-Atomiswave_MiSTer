@@ -151,7 +151,8 @@ static void drawPixel(const Prim& p, int x, int y, Px& px)
         int v = add8(mul8(s[c], factor(p.src, d[c], s[3], d[3])), mul8(d[c], factor(p.dst, s[c], s[3], d[3])));
         out |= (uint32_t)v << (8 * c);
     }
-    px.valid = true; px.z = p.nozw ? dz : z; px.argb = out;
+    // source alpha / inverse source alpha with alpha 0: the colour as it was, and so the depth (aw2d_core.sv)
+    px.valid = true; px.z = (p.nozw || (p.src == 4 && p.dst == 5 && s[3] == 0)) ? dz : z; px.argb = out;
 }
 
 // ---------------------------------------------------------------------------------------------- the scene
