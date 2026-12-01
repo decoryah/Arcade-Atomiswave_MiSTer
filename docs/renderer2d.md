@@ -522,7 +522,9 @@ says which textures and polygons it leaves out and why. What was wrong, in the o
    far corners, 240p, small primitives) and all 330 captured streams; `pvr_all.sh` 58 of 58 frames with 0 pixels
    differing; Knights of Valour's two tower frames 11,095 and 75,764 black pixels -> 1 and 4. Demolish Fist's intro
    leaves 50 to 79 triangles a frame out of range without it, 0 to 63 with it (those with no corner in range); its
-   frames at 700, 900, 1,000 and 1,500 vblanks draw the same pictures either way.
+   frames at 700, 900, 1,000 and 1,500 vblanks draw the same pictures either way. It fits with the entry cache
+   tied off (6. below): build `fx6`, 95% of the chip; on the board the tower intro's black wedges at its right edge
+   are gone.
 4. A tile holds at most 127 entries; busy 3D tiles drop what comes last (up to 3,065 entries a frame), often the text
    and the meters drawn over the 3D, or the background drawn after the models (on the board: black squares around
    Dolphin Blue's ships in its intro, scenery showing through its black bars). **Fixed**: 511 entries a tile, in
@@ -633,7 +635,11 @@ says which textures and polygons it leaves out and why. What was wrong, in the o
    slower DDR3 model; Demolish Fist 0.59 -> 0.56, Dolphin Blue 0.94 -> 0.90. On the board (debug builds, 115.7 MHz)
    it moves little: The Rumble Fish's fight still makes a picture every second field (its drawing takes 1.48 million
    clocks against a field's 1.35, and the CPU is busy for 1.56 fields of every two, 1.63 before), Dolphin Blue's
-   demo one every second or third as before (one stretch 33% -> 41% of the fields).
+   demo one every second or third as before (one stretch 33% -> 41% of the fields). **Tied off** the same day
+   (`holly_pvr.sv`: `i_ent` low, every word through the record blocks as before it; synthesis drops the cache,
+   about 370 ALMs): with it the far corners (3. above) did not fit (4,208 LABs of 4,191), without it they do (95%),
+   and Knights of Valour's tower is a fault the owner sees where the cache's gain is not. `tb_wcomb -noent` tests
+   that path; the cache comes back when room is made.
 7. Polygons with float colours were read past and not drawn (2026-11-30). Block Pong-Pong draws its ball, the ball's
    and the paddles' shadows and the fairy with them (non-textured, translucent, Gouraud: 55 to 63 polygons, about
    2,600 vertices a frame; `~/awprof/dumps_blokpong`, captured every 50 vblanks from 1,500), so the owner saw no ball

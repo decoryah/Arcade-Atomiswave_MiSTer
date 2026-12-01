@@ -281,8 +281,10 @@ module holly_pvr
 		else if (lb_done_raw) lb_dpend <= 1'b1;
 		else if (wc_idle) lb_dpend <= 1'b0;
 	assign lb_done = lb_dpend && wc_idle;
+	// the entry cache tied off (i_ent low: every word through the record blocks, as before it; synthesis drops the
+	// cache): its 370 ALMs went to the list builder's far corners, which fit only so (2026-12-01; renderer2d.md)
 	aw2d_wcomb #(.AW(24)) u_wc (
-		.clk, .rst, .i_valid(lw_valid), .i_addr(lw_addr), .i_data(lw_data), .i_ent(lw_ent), .i_ready(lw_ready), .drain(lb_dpend),
+		.clk, .rst, .i_valid(lw_valid), .i_addr(lw_addr), .i_data(lw_data), .i_ent(1'b0), .i_ready(lw_ready), .drain(lb_dpend),
 		.idle(wc_idle), .m_we(m_we[3]), .m_addr(wc_addr), .m_burst(m_burst[3]), .m_wdata(m_wdata[3]), .m_be(m_be[3]),
 		.m_busy(m_busy[3])
 	);
