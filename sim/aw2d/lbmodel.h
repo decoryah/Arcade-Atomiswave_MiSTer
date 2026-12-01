@@ -12,8 +12,9 @@
 //     becomes one rectangle if it is screen-aligned, else the triangles A B C and A C D.
 //   - a primitive takes the depth of its first vertex.
 //
-// Arithmetic: x and y in pixels with FB fraction bits (saturating at +-32768), u and v in texels with 12 (+-8192),
-// steps and first values with 16; all integer, as the hardware does it.
+// Arithmetic: x and y in pixels with FB fraction bits (saturating at +-32768; a coordinate beyond, below 2^23 pixels,
+// also kept at a coarser scale of its own: see emit), u and v in texels with 12 (+-8192), steps and first values with
+// 16; all integer, as the hardware does it.
 #pragma once
 #include <algorithm>
 #include <cstdint>
@@ -162,7 +163,9 @@ struct LbModel {
         return sh > 7 ? 0 : ((m * 255) >> 8) >> sh;
     }
 
-    struct Vert { int32_t x, y; uint32_t z; int32_t u, v; uint32_t col, spc; bool bad, eos; };
+    // x, y: saturated at the 24 bits; a far coordinate also as fx, fy at a scale of its own (sx, sy; 0: not far)
+    struct Vert { int32_t x, y; uint32_t z; int32_t u, v; uint32_t col, spc; bool bad, eos; int32_t fx, fy; int sx, sy; };
+    static bool isFar(const Vert& v) { return v.sx != 0 || v.sy != 0; }
 
     // where the lists go, in words of the list memory
     uint32_t hdrBase = 0, entBase = 512, recBase = 512 + TW * TH * 1024, recEnd = 0x80000;   // a tile: 1023 entries
@@ -180,6 +183,7 @@ struct LbModel {
     // or by the picture's end, second halves of 64-byte polygon parameters
     int nScaled = 0;        // triangles whose edges were scaled down (a corner beyond about 1024 pixels)
     int nSubpix = 0;        // triangles within 2 x 2 pixels covering none of their centres: no entries
+    int nFar = 0;           // triangles with a corner beyond 32768 pixels (below 2^23), made from one in range
     int cSpriteRect = 0, cSpriteFan = 0, cGrad = 0, cIntensity = 0, cUv16 = 0, cFlush = 0, cGlobal64 = 0, cModVol = 0;
     int cFloat = 0;         // vertices with float colours
 
@@ -275,14 +279,30 @@ struct LbModel {
         // user clipping (1), object list set (2) and the reserved kinds are read and ignored
     }
 
+    // A coordinate the 24 bits do not hold (beyond 32768 pixels) but below 2^23 pixels (exponent 141 to 149) is kept
+    // as well as its float's mantissa rounded to 23 bits, a step being 2^sc of the 24 bits' (sc = exponent - 141, 1 at
+    // 141): a far coordinate. Others out of range are bad.
+    static bool farCoord(uint32_t f, bool sat, int32_t& c, int& sc)
+    {
+        c = 0; sc = 0;
+        if (!sat) return true;
+        const int e = (f >> 23) & 255;
+        if (e < 141 || e > 149) return false;
+        sc = e == 141 ? 1 : e - 141;
+        const uint32_t mant = 0x800000 | (f & 0x7fffff), t = e == 141 ? mant >> 1 : mant;
+        const uint32_t m = std::min<uint32_t>((t >> 1) + (t & 1), 0x7fffff);
+        c = (f >> 31) ? -(int32_t)m : (int32_t)m;
+        return true;
+    }
     Vert xyz(uint32_t fx, uint32_t fy, uint32_t fz)
     {
         Vert v{};
-        bool sat = false;
-        v.x = f2fix(fx, FB, 16 + FB, sat);
-        v.y = f2fix(fy, FB, 16 + FB, sat);
+        bool satx = false, saty = false;
+        v.x = f2fix(fx, FB, 16 + FB, satx);
+        v.y = f2fix(fy, FB, 16 + FB, saty);
         v.z = fz;
-        v.bad = sat;
+        const bool sat = satx || saty;
+        v.bad = !farCoord(fx, satx, v.fx, v.sx) || !farCoord(fy, saty, v.fy, v.sy);
         if (sat) {      // how far: log2 of the larger coordinate in pixels
             float fxv, fyv; memcpy(&fxv, &fx, 4); memcpy(&fyv, &fy, 4);
             const float m = std::max(std::fabs(fxv), std::fabs(fyv));
@@ -384,6 +404,7 @@ struct LbModel {
     {
         const Vert *q = S;
         if (q[0].bad || q[1].bad || q[2].bad || q[3].bad) return false;
+        if (isFar(q[0]) || isFar(q[1]) || isFar(q[2]) || isFar(q[3])) return false;
         if (q[1].z != q[0].z || q[2].z != q[0].z) return false;
         if (perimeter) {
             const bool h = q[0].y == q[1].y && q[1].x == q[2].x && q[2].y == q[3].y && q[3].x == q[0].x && q[0].x != q[1].x && q[1].y != q[2].y;
@@ -424,8 +445,30 @@ struct LbModel {
         Prim p{};
         const bool tr = list == 2, g = gouraud();
         if (q[0].bad || q[1].bad || q[2].bad || (rect && q[3].bad)) { nBad++; return; }
-        const int64_t dx1 = q[1].x - q[0].x, dy1 = q[1].y - q[0].y, dx2 = q[2].x - q[0].x, dy2 = q[2].y - q[0].y;
+        // A triangle with far corners (beyond 32768 pixels: Knights of Valour's sky in its tower intro reaches 2.2
+        // million) is worked out from a corner in range: the corners are turned round until the first one is (R; the
+        // record's depth and colours stay the first corner's as sent), and its deltas to a far corner are taken at the
+        // far corners' largest scale fs, a far corner's coordinates at it and the first corner's shifted down. The
+        // products of two deltas keep their scale: the determinant's both have that of delta 1 and delta 2 together,
+        // an attribute step's two are put on one before they are subtracted. A sprite with a far corner, or a
+        // triangle with no corner in range, is left out.
+        const bool far = !rect && (isFar(q[0]) || isFar(q[1]) || isFar(q[2]));
+        if (far && (kind == K_SPRITE || (isFar(q[0]) && isFar(q[1]) && isFar(q[2])))) { nBad++; return; }
+        // (the first corner on the screen if there is one, else the first in range: its sums reach the pixels with
+        // the least error, the steps' rounding times the distance)
+        auto onScreen = [&](const Vert& v) { return !isFar(v) && v.x >= 0 && v.x < (SCRW << FB) && v.y >= 0 && v.y < (SCRH << FB); };
+        const int rot = !far ? 0 : onScreen(q[0]) ? 0 : onScreen(q[1]) ? 1 : onScreen(q[2]) ? 2 : !isFar(q[0]) ? 0 : !isFar(q[1]) ? 1 : 2;
+        const Vert R[3] = { q[rot], q[(rot + 1) % 3], q[(rot + 2) % 3] };
+        int fs = 0;
+        for (int i = 0; i < 3; i++) fs = std::max(fs, std::max(R[i].sx, R[i].sy));
+        const bool c1 = isFar(R[1]), c2 = isFar(R[2]);      // delta 1 (to R[1]), delta 2 (to R[2]) at scale fs
+        auto coarse = [&](int32_t fine, int32_t fc, int sc) -> int64_t { return sc ? fc >> (fs - sc) : fine >> fs; };
+        const int64_t dx1 = c1 ? coarse(R[1].x, R[1].fx, R[1].sx) - (R[0].x >> fs) : R[1].x - R[0].x;
+        const int64_t dy1 = c1 ? coarse(R[1].y, R[1].fy, R[1].sy) - (R[0].y >> fs) : R[1].y - R[0].y;
+        const int64_t dx2 = c2 ? coarse(R[2].x, R[2].fx, R[2].sx) - (R[0].x >> fs) : R[2].x - R[0].x;
+        const int64_t dy2 = c2 ? coarse(R[2].y, R[2].fy, R[2].sy) - (R[0].y >> fs) : R[2].y - R[0].y;
         const int64_t det = dx1 * dy2 - dx2 * dy1;
+        if (far) nFar++;
         if (det == 0) { nDegenerate++; return; }
         // the pixels whose centres are inside the bounding box
         const int32_t xl = std::min(q[0].x, std::min(q[1].x, q[2].x)), xh = std::max(q[0].x, std::max(q[1].x, q[2].x));
@@ -488,11 +531,13 @@ struct LbModel {
         p.flat = g ? q[0].col : last.col;
         p.ofsrgb = (g ? q[0].spc : last.spc) & 0xffffff;
 
-        // the first pixel's centre from the first vertex
-        const int64_t ex = (p.x0 << FB) + (1 << (FB - 1)) - q[0].x, ey = (p.y0 << FB) + (p240 ? 1 << FB : 1 << (FB - 1)) - q[0].y;
+        // the first pixel's centre from the first vertex (R[0], in range)
+        const int64_t ex = (p.x0 << FB) + (1 << (FB - 1)) - R[0].x, ey = (p.y0 << FB) + (p240 ? 1 << FB : 1 << (FB - 1)) - R[0].y;
         auto plane = [&](int k, int64_t a0, int64_t a1, int64_t a2, uint32_t bias) {
             const int64_t da1 = a1 - a0, da2 = a2 - a0;
-            const int64_t nx = da1 * dy2 - da2 * dy1, ny = da2 * dx1 - da1 * dx2;
+            // a product's scale is its delta's: each is shifted down by the other delta's (the determinant has both)
+            const int64_t nx = ((da1 * dy2) >> (c1 ? fs : 0)) - ((da2 * dy1) >> (c2 ? fs : 0));
+            const int64_t ny = ((da2 * dx1) >> (c2 ? fs : 0)) - ((da1 * dx2) >> (c1 ? fs : 0));
             p.ddx[k] = divr((__int128)nx * ((int64_t)16 << FB), det);
             p.ddy[k] = divr((__int128)ny * ((int64_t)16 << FB), det);
             p.ref[k] = (int32_t)((uint32_t)(a0 << 4)
@@ -508,24 +553,24 @@ struct LbModel {
             if (e == 0 || E - e >= 24) return 0;
             return (int64_t)(((z & 0x7fffff) | 0x800000) >> (E - e));
         };
-        const int64_t zf[3] = { zfn(q[0].z), zfn(q[1].z), zfn(q[2].z) };
+        const int64_t zf[3] = { zfn(R[0].z), zfn(R[1].z), zfn(R[2].z) };
         if (p.tex && zgp) {
             // perspective: planes of u / w and v / w, u and v times the depth (1 / w), each scaled down so that it
             // stays below 2^24 (by the bit lengths of the two factors); the core divides by the depth plane per pixel
             auto bl = [](int64_t x) { x = x < 0 ? -x : x; int n = 0; while (x >> n) n++; return n; };
             int Lu = 0, Lv = 0;
-            for (int i = 0; i < 3; i++) { Lu = std::max(Lu, bl(q[i].u) + bl(zf[i])); Lv = std::max(Lv, bl(q[i].v) + bl(zf[i])); }
+            for (int i = 0; i < 3; i++) { Lu = std::max(Lu, bl(R[i].u) + bl(zf[i])); Lv = std::max(Lv, bl(R[i].v) + bl(zf[i])); }
             p.persp = true; p.shu = std::max(0, Lu - 24); p.shv = std::max(0, Lv - 24);
-            plane(0, ((int64_t)q[0].u * zf[0]) >> p.shu, ((int64_t)q[1].u * zf[1]) >> p.shu, ((int64_t)q[2].u * zf[2]) >> p.shu, 0);
-            plane(1, ((int64_t)q[0].v * zf[0]) >> p.shv, ((int64_t)q[1].v * zf[1]) >> p.shv, ((int64_t)q[2].v * zf[2]) >> p.shv, 0);
+            plane(0, ((int64_t)R[0].u * zf[0]) >> p.shu, ((int64_t)R[1].u * zf[1]) >> p.shu, ((int64_t)R[2].u * zf[2]) >> p.shu, 0);
+            plane(1, ((int64_t)R[0].v * zf[0]) >> p.shv, ((int64_t)R[1].v * zf[1]) >> p.shv, ((int64_t)R[2].v * zf[2]) >> p.shv, 0);
         } else if (p.tex) {
             // filtered: half a texel back
-            plane(0, q[0].u, q[1].u, q[2].u, p.bil ? 0xffff8000u : 0);
-            plane(1, q[0].v, q[1].v, q[2].v, p.bilv ? 0xffff8000u : 0);
+            plane(0, R[0].u, R[1].u, R[2].u, p.bil ? 0xffff8000u : 0);
+            plane(1, R[0].v, R[1].v, R[2].v, p.bilv ? 0xffff8000u : 0);
         }
         if (p.grad)
             for (int k = 0; k < 4; k++)
-                plane(2 + k, (int64_t)ch(q[0].col, k) << 12, (int64_t)ch(q[1].col, k) << 12, (int64_t)ch(q[2].col, k) << 12, 0x8000);
+                plane(2 + k, (int64_t)ch(R[0].col, k) << 12, (int64_t)ch(R[1].col, k) << 12, (int64_t)ch(R[2].col, k) << 12, 0x8000);
         if (p.tri) {
             // edge k runs from vertex k to the next; positive on the triangle's side. Its value at a pixel centre has
             // 2 * FB fraction bits and the core keeps 8: rounding down keeps the sign, and the steps stay whole. The
@@ -533,8 +578,15 @@ struct LbModel {
             // scaled down by s bits (up to 6) until they do not; the value at the first pixel is clamped to +-2^30 (the steps
             // change it by less than 2^29.2 over the screen, so its sign there stays right). The edge moves by a few
             // thousandths of a pixel at most.
-            const int64_t ea[3] = { -dy1, dy1 - dy2, dy2 }, eb[3] = { dx1, dx2 - dx1, -dx2 };
-            const int64_t ox[3] = { 0, dx1, dx2 }, oy[3] = { 0, dy1, dy2 };
+            // Each edge is measured from a corner it has in range: edges 0 and 2 from corner 0 (edge 2 from its end, the
+            // same numbers), edge 1 from corner 1, or corner 2 where 1 is far. Edge 1 between two far corners is
+            // measured from corner 1 at their scale (the pixel's offset shifted down, the value fs bits less down). An
+            // edge's two deltas are put on one scale (edge 1 with one far corner: the other delta shifted down); the
+            // edge as a whole may be scaled, only its sign counts.
+            const int al1 = c2 && !c1 ? fs : 0, al2 = c1 && !c2 ? fs : 0;
+            const bool cf = c1 && c2;
+            const int64_t ea[3] = { -dy1, (dy1 >> al1) - (dy2 >> al2), dy2 }, eb[3] = { dx1, (dx2 >> al2) - (dx1 >> al1), -dx2 };
+            const int64_t ox[3] = { 0, c1 && !c2 ? dx2 : dx1, 0 }, oy[3] = { 0, c1 && !c2 ? dy2 : dy1, 0 };
             bool scaled = false;
             for (int k = 0; k < 3; k++) {
                 const int64_t A = det < 0 ? -ea[k] : ea[k], B = det < 0 ? -eb[k] : eb[k];
@@ -543,7 +595,9 @@ struct LbModel {
                 const int64_t am = std::max(A8 < 0 ? -A8 : A8, B8 < 0 ? -B8 : B8);
                 int s = 0;
                 while ((am >> s) >= (1 << 19)) s++;
-                int64_t r = (A * (ex - ox[k]) + B * (ey - oy[k]) - (topLeft ? 0 : 1)) >> (2 * FB - 8 + s);
+                const bool kf = k == 1 && cf;
+                int64_t r = (A * ((kf ? ex >> fs : ex) - ox[k]) + B * ((kf ? ey >> fs : ey) - oy[k]) - (topLeft ? 0 : 1))
+                            >> (2 * FB - 8 + s - (kf ? fs : 0));
                 r = std::max<int64_t>(-(1 << 30), std::min<int64_t>(1 << 30, r));
                 p.ddx[6 + k] = (int32_t)(A8 >> s);
                 p.ddy[6 + k] = (int32_t)(B8 >> s);

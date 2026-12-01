@@ -517,6 +517,12 @@ says which textures and polygons it leaves out and why. What was wrong, in the o
    (2^(exponent - 141)), the triangle's deltas from a corner on the screen side (at the far corners' common scale
    where they involve one), every edge measured from a corner it holds that is in range, and the two products of an
    attribute's step put on one scale; a triangle with no corner in range stays left out.
+   **Back** (2026-12-01, 410eba4 again, merged with the 240p fix: the v span is taken again after the corners are
+   turned round, as the x and y spans are): `tb_lb` RTL against the model word for word on 90 random streams (with
+   far corners, 240p, small primitives) and all 330 captured streams; `pvr_all.sh` 58 of 58 frames with 0 pixels
+   differing; Knights of Valour's two tower frames 11,095 and 75,764 black pixels -> 1 and 4. Demolish Fist's intro
+   leaves 50 to 79 triangles a frame out of range without it, 0 to 63 with it (those with no corner in range); its
+   frames at 700, 900, 1,000 and 1,500 vblanks draw the same pictures either way.
 4. A tile holds at most 127 entries; busy 3D tiles drop what comes last (up to 3,065 entries a frame), often the text
    and the meters drawn over the 3D, or the background drawn after the models (on the board: black squares around
    Dolphin Blue's ships in its intro, scenery showing through its black bars). **Fixed**: 511 entries a tile, in

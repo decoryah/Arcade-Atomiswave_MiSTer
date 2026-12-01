@@ -35,6 +35,10 @@ static float coord(bool wide)
         static const uint32_t odd[] = { 0x7f800000, 0xff800000, 0x7fc00000, 0x00000001, 0x80000000, 0x4f000000, 0xcf000000, 0x45800000, 0xc5800000 };
         float f; memcpy(&f, &odd[rnd() % 9], 4); return f;
     }
+    if (chance(3)) {    // far: beyond 32768 pixels, mostly below 2^23 (worked out from a corner in range), some beyond
+        const float v = ldexpf(1.0f + (float)(rnd() % 100000) / 100000.0f, rndi(14, 24));
+        return chance(50) ? -v : v;
+    }
     float v = (float)rndi(wide ? -1500 : -80, wide ? 2200 : 720);
     switch (rnd() % 6) {
         case 0: v += 0.5f; break;
@@ -221,7 +225,7 @@ static const char *stNames[] = {
     "M_CHK4", "E_START", "E_MM", "E_BOX", "E_DET1", "E_DET2", "E_DET3", "E_CHK", "P_SH", "P_M", "E_H0", "E_H1", "E_H2", "E_H3",
     "A_M0", "A_M1", "A_M2", "A_M3", "A_M4", "A_M5", "A_D0", "A_D2", "A_R0", "A_R1", "A_R2",
     "A_R3", "A_W0", "G_M0", "G_M1", "G_M2", "G_M3", "G_W0", "B_INIT", "B_RD", "B_CK", "B_NEXT", "E_DONE",
-    "F_RD", "F_WR", "F_NEXT" };
+    "F_RD", "F_WR", "F_NEXT", "E_ROT", "E_FD0", "E_FD1", "E_FD2", "E_FD3" };
 
 static void tick()
 {
@@ -348,12 +352,12 @@ int main(int argc, char **argv)
         if (!quiet)
             printf("in them: %d sprites as a rectangle, %d as two triangles; %d primitives with gradients; %d vertices with "
                    "intensity colours, %d with float colours, %d with 16-bit texture coordinates; %d strips ended by another "
-                   "parameter; %d long polygon parameters; %d modifier volume parameters; left out: %d without area, %d off "
-                   "screen, %d triangles within 2 x 2 pixels covering none, %d out of range, %d large triangles, %d vertices "
-                   "of formats not read; %d steps clamped\n",
+                   "parameter; %d long polygon parameters; %d modifier volume parameters; %d triangles with far corners; "
+                   "left out: %d without area, %d off screen, %d triangles within 2 x 2 pixels covering none, %d out of "
+                   "range, %d large triangles, %d vertices of formats not read; %d steps clamped\n",
                    model.cSpriteRect, model.cSpriteFan, model.cGrad, model.cIntensity, model.cFloat, model.cUv16, model.cFlush,
-                   model.cGlobal64, model.cModVol, model.nDegenerate, model.nEmpty, model.nSubpix, model.nBad, model.nBig,
-                   model.nUnsup, model.nClamped);
+                   model.cGlobal64, model.cModVol, model.nFar, model.nDegenerate, model.nEmpty, model.nSubpix, model.nBad,
+                   model.nBig, model.nUnsup, model.nClamped);
         printf("%d streams, %llu words in, %llu primitives, %llu entries, %llu words of list memory checked, %llu differ; %llu clocks\n",
                scenes, (unsigned long long)totalWords, (unsigned long long)totalPrims, (unsigned long long)totalEntries,
                (unsigned long long)checkedWords, (unsigned long long)differ, (unsigned long long)cycles);

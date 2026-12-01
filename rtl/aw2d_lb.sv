@@ -27,11 +27,15 @@
 //     colour the game keyed out. The record names the texel rows the corners' v spans, and the core keeps v within
 //     them: a primitive whose top edge falls on a sampled line would otherwise filter in the texel row above its
 //     picture, another picture's, a line across it (KOF NeoWave's attract on the board, 2026-11-30).
-//   - left out: a primitive with a corner beyond 32768 pixels from the origin, one without area, one that covers no
-//     pixel centre (its bounding box holds none, or it is a triangle within 2 x 2 pixels covering none of them), one
-//     whose record could pass rec_end, an entry for a tile that holds 1023.
+//   - a triangle with a corner beyond 32768 pixels (a far corner, below 2^23 pixels) is worked out from a corner in
+//     range, its deltas to the far ones at a coarser scale ("far corners" below).
+//   - left out: a primitive with a corner beyond 2^23 pixels from the origin, a rectangle or sprite with one beyond
+//     32768, a triangle with no corner within 32768, one without area, one that covers no pixel centre (its bounding
+//     box holds none, or it is a triangle within 2 x 2 pixels covering none of them), one whose record could pass
+//     rec_end, an entry for a tile that holds 1023.
 //
-// Numbers: x and y in pixels with 8 fraction bits (24 bits: +-32768 pixels), u and v in texels with 12, the record's first values and steps
+// Numbers: x and y in pixels with 8 fraction bits (24 bits: +-32768 pixels; a far one also as its mantissa at a scale
+// of its own), u and v in texels with 12, the record's first values and steps
 // with 16. A bilinear primitive's u and v start half a texel back, as the tile core's filter expects. One multiplier does a primitive's products in turn: per attribute four for the steps, two more for the value
 // at the first pixel; two dividers (aw2d_lb_div, two quotient bits a clock) make its two steps side by side.
 //
@@ -65,7 +69,8 @@ module aw2d_lb (
         E_START, E_MM, E_BOX, E_DET1, E_DET2, E_DET3, E_CHK, P_SH, P_M, E_H0, E_H1, E_H2, E_H3,
         A_M0, A_M1, A_M2, A_M3, A_M4, A_M5, A_D0, A_D2, A_R0, A_R1, A_R2, A_R3, A_W0,
         G_M0, G_M1, G_M2, G_M3, G_W0,
-        B_INIT, B_RD, B_CK, B_NEXT, E_DONE, F_RD, F_WR, F_NEXT
+        B_INIT, B_RD, B_CK, B_NEXT, E_DONE, F_RD, F_WR, F_NEXT,
+        E_ROT, E_FD0, E_FD1, E_FD2, E_FD3
     } state_t;
     state_t      st;
     // A word for the list memory is put out in one clock and the sequencer goes on; the next word waits until the
@@ -166,6 +171,14 @@ module aw2d_lb (
     wire [24:0]  c_m    = c_sat ? c_lim : c_mag[24:0];
     wire signed [25:0] c_val = c2_zero ? 26'sd0 : c2_neg ? -$signed({1'b0, c_m}) : $signed({1'b0, c_m});
     wire         conv_busy = c1_v || c2_v || int_pend || s_k || s_f || s_o || s_ko || ofs_pend || s_c;
+    // a far x or y (exponent 141 to 149): the mantissa rounded to 23 bits (at 141 to 22), saturating; its scale
+    reg          c2_fok;
+    reg   [3:0]  c2_fs;
+    reg  [22:0]  c2_fm;
+    wire  [7:0]  c1_e  = c1_f[30:23];
+    wire [23:0]  f_t   = (c1_e == 8'd141) ? {2'b01, c1_f[22:1]} : {1'b1, c1_f[22:0]};
+    wire [23:0]  f_sum = {1'b0, f_t[23:1]} + {23'd0, f_t[0]};
+    wire  [7:0]  f_sc  = c1_e - 8'd141;
     wire  [4:0]  fb_u = 5'd15 + {2'd0, tsp_r[5:3]};
     wire  [4:0]  fb_v = 5'd15 + {2'd0, tsp_r[2:0]};
 
@@ -179,6 +192,14 @@ module aw2d_lb (
     reg  [31:0]  vc [0:3];
     reg  [23:0]  vs [0:3];
     reg   [3:0]  vbad;
+    // A coordinate the 24 bits do not hold (beyond 32768 pixels) but below 2^23 pixels is far: vx / vy keep it
+    // saturated (for the bounding box), vfx / vfy its float's mantissa rounded to 23 bits, a step 2^vsx (2^vsy) of
+    // the 24 bits' (vsx = exponent - 141, 1 at 141; 0: not far). A triangle with far corners: see "far corners" below.
+    reg signed [23:0] vfx [0:3];
+    reg signed [23:0] vfy [0:3];
+    reg   [3:0]  vsx [0:3];
+    reg   [3:0]  vsy [0:3];
+    wire  [3:0]  vfar = {|vsx[3] || |vsy[3], |vsx[2] || |vsy[2], |vsx[1] || |vsy[1], |vsx[0] || |vsy[0]};
     reg   [2:1]  vzq, vcq;              // the vertex's depth, colour equal the one before it
 
     // could the four be one rectangle?
@@ -306,6 +327,49 @@ module aw2d_lb (
     reg   [4:0]  beats;
     reg  [23:0]  rec_ptr;
 
+    // Far corners (beyond 32768 pixels, below 2^23: Knights of Valour's sky in its tower intro reaches 2.2 million). A
+    // triangle with one or two is worked out from a corner in range: the corners are turned round (E_ROT, a place a
+    // clock) until corner 0 is that one (rot_t), and E_START is done again (rotd: the record's depth and colours stay
+    // the first corner's as sent); its deltas to a far corner are taken at the far corners' largest scale fs_r (E_FD0..3: the
+    // far corner's coordinates at it, corner 0's shifted down). The determinant's two products then both have the
+    // scale of delta 1 and delta 2 together; an attribute step's two are each shifted down by the other delta's scale
+    // before they are subtracted (mp_f); the edges below. The corners are turned back in E_DONE. A sprite with a far
+    // corner, or a triangle with no corner in range, is left out. lbmodel.h does the same.
+    reg          c1_r, c2_r;            // delta 1 (to corner 1), delta 2 (to corner 2) at scale fs_r
+    reg   [3:0]  fs_r;
+    reg          rotd;                  // the corners were turned round: E_START's second time
+    reg   [1:0]  rot_c;                 // places turned, modulo 3
+    wire         far_any = !rect_r && (vfar[0] || vfar[1] || vfar[2]);
+    wire         far_bad = far_any && (sprite || (vfar[0] && vfar[1] && vfar[2]));
+    wire         far_go  = far_any && !far_bad && !(vbad[0] || vbad[1] || vbad[2]);
+    function automatic [3:0] max4(input [3:0] a, input [3:0] b);
+        begin
+            max4 = a > b ? a : b;
+        end
+    endfunction
+    wire  [3:0]  fs_n = max4(max4(max4(vsx[0], vsy[0]), max4(vsx[1], vsy[1])), max4(vsx[2], vsy[2]));
+    // the corner the sums start from: the first on the screen if there is one (the steps' rounding times the
+    // distance to the pixels is least), else the first in range; rot_t places to turn
+    function automatic on_scr(input signed [23:0] x, input signed [23:0] y, input far);
+        begin
+            on_scr = !far && !x[23] && x < 24'sd163840 && !y[23] && y < 24'sd122880;
+        end
+    endfunction
+    wire  [2:0]  on_s = {on_scr(vx[2], vy[2], vfar[2]), on_scr(vx[1], vy[1], vfar[1]), on_scr(vx[0], vy[0], vfar[0])};
+    wire  [1:0]  rot_n = on_s[0] ? 2'd0 : on_s[1] ? 2'd1 : on_s[2] ? 2'd2 : !vfar[0] ? 2'd0 : !vfar[1] ? 2'd1 : 2'd2;
+    reg   [1:0]  rot_t;
+    wire         rot_go = (st == E_ROT && rot_c != rot_t) || (st == E_DONE && rot_c != 2'd0);
+    // E_FD0..3: dx1, dy1, dx2, dy2
+    wire         fd_i2 = st == E_FD2 || st == E_FD3;
+    wire         fd_y  = st == E_FD1 || st == E_FD3;
+    wire signed [23:0] fd_c = fd_y ? (fd_i2 ? vy[2] : vy[1]) : (fd_i2 ? vx[2] : vx[1]);
+    wire signed [23:0] fd_f = fd_y ? (fd_i2 ? vfy[2] : vfy[1]) : (fd_i2 ? vfx[2] : vfx[1]);
+    wire  [3:0]  fd_s = fd_y ? (fd_i2 ? vsy[2] : vsy[1]) : (fd_i2 ? vsx[2] : vsx[1]);
+    wire signed [23:0] fd_0 = fd_y ? vy[0] : vx[0];
+    wire signed [23:0] fd_a = (fd_s != 4'd0) ? fd_f >>> (fs_r - fd_s) : fd_c >>> fs_r;
+    wire signed [23:0] fd_0s = fd_0 >>> fs_r;
+    wire signed [24:0] fd_d = $signed({fd_a[23], fd_a}) - $signed({fd_0s[23], fd_0s});
+
     function automatic signed [23:0] min3(input signed [23:0] a, input signed [23:0] b, input signed [23:0] c);
         reg signed [23:0] m;
         begin
@@ -338,6 +402,10 @@ module aw2d_lb (
     reg signed [24:0] mb;
     reg signed [51:0] mp;
     always_ff @(posedge clk) mp <= ma * mb;
+    // far corners: an attribute step's products (A_M2 da1 * dy2, A_M3 da2 * dy1, A_M4 da2 * dx1, A_M5 da1 * dx2), each
+    // shifted down by the scale of the delta it does not hold
+    wire  [3:0]  m_sh = (st == A_M2 || st == A_M5) ? (c1_r ? fs_r : 4'd0) : (c2_r ? fs_r : 4'd0);
+    wire signed [51:0] mp_f = mp >>> m_sh;
     reg signed [52:0] acc, nxr, sum_r;
     reg signed [25:0] ddx_r, ddy_r;
     reg  [31:0]  ref_r;
@@ -389,12 +457,22 @@ module aw2d_lb (
     reg signed [25:0] eA, eB, eox, eoy;
     wire signed [25:0] dx1w = dx1, dy1w = dy1, dx2w = dx2, dy2w = dy2;
     wire  [1:0]  ek_ld = (st == E_H3) ? 2'd0 : (st == G_W0 && wr_ok) ? ek + 2'd1 : ek;
+    // Each edge is measured from a corner it has in range: edges 0 and 2 from corner 0 (edge 2 from its end: the same
+    // numbers), edge 1 from corner 1, or from corner 2 where 1 is far. Far corners (c1_r, c2_r: deltas 1 and 2 at scale
+    // fs_r): edge 1's two deltas are put on one scale (the one to a corner in range shifted down); edge 1 between two
+    // far corners is measured from corner 1 at their scale (e_cf: the pixel's offset shifted down, the value fs_r bits
+    // less down). An edge may be scaled as a whole: only its sign counts.
+    wire  [3:0]  al1 = (c2_r && !c1_r) ? fs_r : 4'd0, al2 = (c1_r && !c2_r) ? fs_r : 4'd0;
+    wire signed [25:0] dx1a = dx1w >>> al1, dy1a = dy1w >>> al1, dx2a = dx2w >>> al2, dy2a = dy2w >>> al2;
     always_ff @(posedge clk) begin
         logic signed [25:0] a, b;
         case (ek_ld)
             2'd0:    begin a = -dy1w;       b = dx1w;        eox <= 26'sd0; eoy <= 26'sd0; end
-            2'd1:    begin a = dy1w - dy2w; b = dx2w - dx1w; eox <= dx1w;   eoy <= dy1w;   end
-            default: begin a = dy2w;        b = -dx2w;       eox <= dx2w;   eoy <= dy2w;   end
+            2'd1:    begin
+                a = dy1a - dy2a; b = dx2a - dx1a;
+                eox <= (c1_r && !c2_r) ? dx2w : dx1w; eoy <= (c1_r && !c2_r) ? dy2w : dy1w;
+            end
+            default: begin a = dy2w;        b = -dx2w;       eox <= 26'sd0; eoy <= 26'sd0; end
         endcase
         eA <= sdet ? -a : a;
         eB <= sdet ? -b : b;
@@ -415,10 +493,12 @@ module aw2d_lb (
     reg signed [21:0] eAs_r, eBs_r;     // below 2^19
     reg   [2:0]  es_r;
     always_ff @(posedge clk) begin eAs_r <= eAs[21:0]; eBs_r <= eBs[21:0]; es_r <= es_q; end
-    wire signed [52:0] e_sh = sum_r >>> (4'd8 + {1'b0, es_r});
+    wire         e_cf = c1_r && c2_r && ek == 2'd1;
+    wire signed [52:0] e_sh = sum_r >>> (4'd8 + {1'b0, es_r} - (e_cf ? fs_r : 4'd0));
     wire  [31:0] e_ref = (e_sh > 53'sd1073741824) ? 32'h40000000 : (e_sh < -53'sd1073741824) ? 32'hC0000000 : e_sh[31:0];
-    wire signed [25:0] e_x = $signed({ex[24], ex}) - eox;      // a pixel from a corner: within 25 bits
-    wire signed [25:0] e_y = $signed({ey[24], ey}) - eoy;
+    wire signed [24:0] ex_f = e_cf ? ex >>> fs_r : ex, ey_f = e_cf ? ey >>> fs_r : ey;
+    wire signed [25:0] e_x = $signed({ex_f[24], ex_f}) - eox;  // a pixel from a corner: within 25 bits
+    wire signed [25:0] e_y = $signed({ey_f[24], ey_f}) - eoy;
     // A triangle whose bounding box is within 2 x 2 pixels and holds no pixel centre it covers draws nothing (the tile
     // core tests the same edge values): it gets no entries, and the next record takes its place. A distant model is
     // mostly such triangles (Demolish Fist's helicopter in its intro wanted up to 1,349 entries of one tile, and the
@@ -539,10 +619,23 @@ module aw2d_lb (
         c2_ovf  <= c1_f[30:23] != 8'd0 && c_r[9];
         c2_neg  <= c1_f[31];
         c2_dst  <= c1_dst;
+        c2_fok  <= c1_e >= 8'd141 && c1_e <= 8'd149;
+        c2_fs   <= (c1_e == 8'd141) ? 4'd1 : f_sc[3:0];
+        c2_fm   <= f_sum[23] ? 23'h7fffff : f_sum[22:0];
         if (c2_v) begin
             case (c2_dst)
-                D_X: begin vx[3] <= c_val[23:0]; if (c_sat && !c2_zero) vbad[3] <= 1'b1; end
-                D_Y: begin vy[3] <= c_val[23:0]; if (c_sat && !c2_zero) vbad[3] <= 1'b1; end
+                D_X: begin
+                    vx[3] <= c_val[23:0];
+                    vfx[3] <= c2_neg ? -$signed({1'b0, c2_fm}) : $signed({1'b0, c2_fm});
+                    vsx[3] <= (c_sat && !c2_zero && c2_fok) ? c2_fs : 4'd0;
+                    if (c_sat && !c2_zero && !c2_fok) vbad[3] <= 1'b1;
+                end
+                D_Y: begin
+                    vy[3] <= c_val[23:0];
+                    vfy[3] <= c2_neg ? -$signed({1'b0, c2_fm}) : $signed({1'b0, c2_fm});
+                    vsy[3] <= (c_sat && !c2_zero && c2_fok) ? c2_fs : 4'd0;
+                    if (c_sat && !c2_zero && !c2_fok) vbad[3] <= 1'b1;
+                end
                 D_U: vu[3] <= c_val;
                 D_V: vv[3] <= c_val;
             endcase
@@ -574,6 +667,7 @@ module aw2d_lb (
             dv_inf <= 1'b0; pn_v <= 1'b0;
             fin_pend <= 1'b0; int_pend <= 1'b0; s_k <= 1'b0; s_f <= 1'b0; c2_v <= 1'b0; dropped <= 16'd0; vbad <= 4'd0;
             s_o <= 1'b0; s_ko <= 1'b0; ofs_pend <= 1'b0; s_c <= 1'b0;
+            rot_c <= 2'd0; rotd <= 1'b0; c1_r <= 1'b0; c2_r <= 1'b0;
             for (i = 0; i < 4; i = i + 1) begin face[i] <= 8'hff; fofs[i] <= 8'h00; end
         end else if (start) begin
             st <= M_CLEAR; ci <= 9'd0; in_list <= 1'b0; kind <= K_NONE; half <= H_NONE; wi <= 3'd0; cnt <= 3'd0;
@@ -759,7 +853,7 @@ module aw2d_lb (
             end
             // a strip of four or a sprite: one rectangle?
             M_CHK0: begin
-                pos_ok <= vbad == 4'd0 && vzq[1] && vzq[2] && (sprite ? perim_rect : zq3 && strip_rect);
+                pos_ok <= vbad == 4'd0 && vfar == 4'd0 && vzq[1] && vzq[2] && (sprite ? perim_rect : zq3 && strip_rect);
                 cc_ok  <= gour ? cols_cont : cq3;
                 ak <= 3'd0; st <= M_CHK1;
             end
@@ -779,18 +873,31 @@ module aw2d_lb (
                 xl01 <= vx[0] < vx[1] ? vx[0] : vx[1]; xh01 <= vx[0] > vx[1] ? vx[0] : vx[1];
                 yl01 <= vy[0] < vy[1] ? vy[0] : vy[1]; yh01 <= vy[0] > vy[1] ? vy[0] : vy[1];
                 vl01 <= vv[0] < vv[1] ? vv[0] : vv[1]; vh01 <= vv[0] > vv[1] ? vv[0] : vv[1];
-                bad_r   <= vbad[0] || vbad[1] || vbad[2] || (rect_r && vbad[3]);
-                grad_r  <= gour && !(vcq[1] && vcq[2] && (!rect_r || cq3));
-                flat_r  <= sprite ? sbase : gour ? vc[0] : rect_r ? vc[3] : vc[2];
-                ofs_r   <= sprite ? sofs  : gour ? vs[0] : rect_r ? vs[3] : vs[2];
-                depth_r <= vz[0][31] ? 32'd0 : vz[0];
+                // (after the corners were turned round: the depth and colours stay the first corner's as sent)
+                if (!rotd) begin
+                    bad_r   <= vbad[0] || vbad[1] || vbad[2] || (rect_r && vbad[3]) || far_bad;
+                    grad_r  <= gour && !(vcq[1] && vcq[2] && (!rect_r || cq3));
+                    flat_r  <= sprite ? sbase : gour ? vc[0] : rect_r ? vc[3] : vc[2];
+                    ofs_r   <= sprite ? sofs  : gour ? vs[0] : rect_r ? vs[3] : vs[2];
+                    depth_r <= vz[0][31] ? 32'd0 : vz[0];
+                end
                 zg_r    <= zg_now;
                 pz_r    <= zg_now && g_tex;
                 shu_r   <= 6'd0; shv_r <= 6'd0;
                 zexp_r  <= zg_now ? zE : 8'd0;
                 ze_r[0] <= ze0; ze_r[1] <= ze1; ze_r[2] <= ze2; zE_r <= zE;
-                st <= E_MM;
+                c1_r <= far_go && vfar[1]; c2_r <= far_go && vfar[2]; fs_r <= fs_n;
+                if (!rotd) rot_t <= rot_n;
+                st <= !far_go ? E_MM : (!rotd && rot_n != 2'd0) ? E_ROT : E_FD0;
             end
+            // far corners: turned round rot_t places, then E_START again
+            E_ROT: if (rot_c == rot_t) begin rotd <= 1'b1; st <= E_START; end
+                   else rot_c <= (rot_c == 2'd2) ? 2'd0 : rot_c + 2'd1;
+            // far corners: the deltas to them at scale fs_r (the far coordinate's at it, corner 0's shifted down)
+            E_FD0: begin if (c1_r) dx1 <= fd_d; st <= E_FD1; end
+            E_FD1: begin if (c1_r) dy1 <= fd_d; st <= E_FD2; end
+            E_FD2: begin if (c2_r) dx2 <= fd_d; st <= E_FD3; end
+            E_FD3: begin if (c2_r) dy2 <= fd_d; st <= E_MM; end
             E_MM: begin
                 xl <= xl01 < vx[2] ? xl01 : vx[2]; xh <= xh01 > vx[2] ? xh01 : vx[2];
                 yl <= yl01 < vy[2] ? yl01 : vy[2]; yh <= yh01 > vy[2] ? yh01 : vy[2];
@@ -863,12 +970,13 @@ module aw2d_lb (
             // an attribute's plane through the three vertices: the steps
             A_M0: begin ma <= da1; mb <= dy2; st <= A_M1; end
             A_M1: begin ma <= da2; mb <= dy1; st <= A_M2; end
-            A_M2: begin acc <= mp; ma <= da2; mb <= dx1; st <= A_M3; end
-            A_M3: begin nxr <= acc - mp; ma <= da1; mb <= dx2; st <= A_M4; end
-            A_M4: begin acc <= mp; st <= A_M5; end
+            // (with far corners each product shifted down by the other delta's scale: mp_f)
+            A_M2: begin acc <= mp_f; ma <= da2; mb <= dx1; st <= A_M3; end
+            A_M3: begin nxr <= acc - mp_f; ma <= da1; mb <= dx2; st <= A_M4; end
+            A_M4: begin acc <= mp_f; st <= A_M5; end
             A_M5: begin
-                if (!dv_inf) begin dvx_n <= nxr; dvy_n <= acc - mp; dv_go <= 1'b1; dv_inf <= 1'b1; dk <= ak; end
-                else begin pnx <= nxr; pny <= acc - mp; pn_v <= 1'b1; pn_k <= ak; end
+                if (!dv_inf) begin dvx_n <= nxr; dvy_n <= acc - mp_f; dv_go <= 1'b1; dv_inf <= 1'b1; dk <= ak; end
+                else begin pnx <= nxr; pny <= acc - mp_f; pn_v <= 1'b1; pn_k <= ak; end
                 ak <= ak_n;
                 // after it: dividing (it now or the one before), with it waiting in pn_ if the dividers were busy
                 st <= disp(ak_n, dv_inf, 1'b1, dv_inf ? dk : ak, ek, rect_r);
@@ -941,8 +1049,11 @@ module aw2d_lb (
                     st <= E_DONE;
                 end
             end
-            E_DONE: begin
+            // (far corners: first turned back, a place a clock, rot_go)
+            E_DONE: if (rot_c != 2'd0) rot_c <= (rot_c == 2'd2) ? 2'd0 : rot_c + 2'd1;
+            else begin
                 pz_r <= 1'b0;
+                rotd <= 1'b0; c1_r <= 1'b0; c2_r <= 1'b0;
                 if (again) begin
                     // the second triangle of four vertices: of a strip, or of a sprite's fan
                     again <= 1'b0; cnt <= 3'd4; fan <= sprite; after <= AF_EMIT; st <= M_SHIFT;
@@ -976,15 +1087,31 @@ module aw2d_lb (
             if (!fan) begin
                 vx[0] <= vx[1]; vy[0] <= vy[1]; vz[0] <= vz[1]; vu[0] <= vu[1]; vv[0] <= vv[1];
                 vc[0] <= vc[1]; vs[0] <= vs[1]; vbad[0] <= vbad[1];
+                vfx[0] <= vfx[1]; vfy[0] <= vfy[1]; vsx[0] <= vsx[1]; vsy[0] <= vsy[1];
             end
             vx[1] <= vx[2]; vy[1] <= vy[2]; vz[1] <= vz[2]; vu[1] <= vu[2]; vv[1] <= vv[2];
             vc[1] <= vc[2]; vs[1] <= vs[2]; vbad[1] <= vbad[2];
+            vfx[1] <= vfx[2]; vfy[1] <= vfy[2]; vsx[1] <= vsx[2]; vsy[1] <= vsy[2];
             vx[2] <= vx[3]; vy[2] <= vy[3]; vz[2] <= vz[3];
             vu[2] <= fan ? fan_u : vu[3]; vv[2] <= fan ? fan_v : vv[3];
             vc[2] <= vc[3]; vs[2] <= vs[3]; vbad[2] <= vbad[3];
+            vfx[2] <= vfx[3]; vfy[2] <= vfy[3]; vsx[2] <= vsx[3]; vsy[2] <= vsy[3];
             vbad[3] <= 1'b0;
             vzq[1] <= vzq[2]; vcq[1] <= vcq[2];
             vzq[2] <= zq3;    vcq[2] <= cq3;
+        end
+        // far corners: the corners turned round one place (corner 0 takes corner 1's, ...), until corner 0 is in
+        // range; turned back after the triangle
+        if (rot_go) begin
+            vx[0] <= vx[1]; vy[0] <= vy[1]; vz[0] <= vz[1]; vu[0] <= vu[1]; vv[0] <= vv[1];
+            vc[0] <= vc[1]; vs[0] <= vs[1]; vbad[0] <= vbad[1];
+            vfx[0] <= vfx[1]; vfy[0] <= vfy[1]; vsx[0] <= vsx[1]; vsy[0] <= vsy[1];
+            vx[1] <= vx[2]; vy[1] <= vy[2]; vz[1] <= vz[2]; vu[1] <= vu[2]; vv[1] <= vv[2];
+            vc[1] <= vc[2]; vs[1] <= vs[2]; vbad[1] <= vbad[2];
+            vfx[1] <= vfx[2]; vfy[1] <= vfy[2]; vsx[1] <= vsx[2]; vsy[1] <= vsy[2];
+            vx[2] <= vx[0]; vy[2] <= vy[0]; vz[2] <= vz[0]; vu[2] <= vu[0]; vv[2] <= vv[0];
+            vc[2] <= vc[0]; vs[2] <= vs[0]; vbad[2] <= vbad[0];
+            vfx[2] <= vfx[0]; vfy[2] <= vfy[0]; vsx[2] <= vsx[0]; vsy[2] <= vsy[0];
         end
         // a sprite's texture coordinates arrive after its corners
         if (st == M_UVROT) begin
