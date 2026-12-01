@@ -23,7 +23,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | Fist Of The North Star | `fotns` | Works |
 | Guilty Gear Isuka | `ggisuka` | Works |
 | Guilty Gear X ver. 1.5 | `ggx15` | Works |
-| Knights of Valour - The Seven Spirits | `kov7sprt` | Audio issues, graphical glitches |
+| Knights of Valour - The Seven Spirits | `kov7sprt` | Audio issues |
 | Metal Slug 6 | `mslug6` | Works |
 | NeoGeo Battle Coliseum | `ngbc`, `ngbcj` (Japan) | Graphical glitches |
 | Salaryman Kintaro | `salmankt` | Works |
@@ -72,7 +72,7 @@ the state names what is wrong:
 |---|---|
 | Demolish Fist | Play at about 50% speed; a black plane flashes at the bottom of the picture in the intro's scene with the helicopter seen from above |
 | Dolphin Blue | The 3D intro and play slowish (the 2D parts at full speed) |
-| Knights of Valour - The Seven Spirits | The IGS logo's sound cuts out; black areas in the tower intro; at 115.7 MHz the game's own check can stop it now and then |
+| Knights of Valour - The Seven Spirits | The IGS logo's sound cuts out; at 115.7 MHz the game's own check can stop it now and then |
 | NeoGeo Battle Coliseum | Lines tear down from the fighters in the demo fight |
 | The Rumble Fish | The fighters move at about 60% speed |
 | The Rumble Fish 2 | The fighters move at about 60% speed; the music is distorted in the first demo fight |
