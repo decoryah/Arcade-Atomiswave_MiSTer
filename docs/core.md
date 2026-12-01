@@ -101,19 +101,20 @@ connected in this build.
 - **Autosave NVRAM** (On by default), **Save NVRAM**: the backup SRAM (128 KB: the game's settings, scores and
   bookkeeping) is kept on the SD card as `config/nvram/<the .mra's name>.nvm`, as in the owner's other arcade cores.
   Loading a game clears the SRAM and then loads the game's file if there is one. A game with no file starts with an
-  empty backup memory, and the BIOS shows its "ALL BACKUP DATA WAS CLEARED" notice and sets it up, as on a new board.
+  empty backup memory, which the game sets up itself.
   With Autosave On the SRAM is saved each time the OSD is opened after the game wrote to it. The games write it all
   the time, so that is nearly every opening while a game runs (128 KB each time). With Autosave Off it is saved
   only by Save NVRAM. The `.mra` files' `<nvram index="4" size="131072"/>` asks Main_MiSTer for this
   (`rtl/aw_nvram.sv` moves the bytes between the SD card and DDR3).
-  **Not working yet (found 2026-11-30):** the games still start with "ALL BACKUP DATA WAS CLEARED", so settings and
-  scores are lost at each start. Measured on the board (KOF NeoWave, builds `at` and `ao`): the file does arrive in
-  the SRAM (8.4 s after the load, a marker in it included), and about 5 s later, with the BIOS running, the whole
-  SRAM goes to zero and the BIOS sets it up anew, even when the file was a copy of the SRAM of the game running a
-  moment before (the same in KOF XI and Metal Slug 6: the wipe comes 5.2 s after the file, `../work/board6/nvsee.sh`).
-  So the BIOS judges the backup lost for some other reason. Suspects: the AICA's clock starts at the
-  same time (2026-01-01) at every start, where on the board it runs on its battery; and the BIOS chip is a flash the
-  BIOS can write (MAME keeps it as NVRAM too), which this core treats as ROM.
+  **The BIOS's cartridge check (fixed 2026-12-01, in the `.mra` files):** at reset the BIOS compares the cartridge's
+  64 name bytes with the ones it programmed into its own flash (0x18000) for the cartridge before; on a difference
+  it clears the whole backup SRAM, erases that flash sector and programs the new name. The core's BIOS is a read-only
+  copy of the dump (0x18000 all FF), so every start was a new cartridge and the `.nvm` just loaded was wiped 5 s
+  later. The `.mra` files now load the BIOS with its `bf` at 0x7B0 made a `nop` (`tools/aw_rom/mkmra.py`,
+  `BIOS_PATCH`), so the BIOS always takes the same-cartridge path, as a MAME machine does from its second start on.
+  MiSTer keeps an `.nvm` per game, so a new game's SRAM is the core's clear, all zero, as the BIOS's clear left it.
+  Checked on the board (KOF NeoWave): a mark written into the SRAM, the OSD opened (saved), the game loaded again:
+  the mark was still there after the BIOS's start.
 - **Service menu**: holds the Test button for a quarter of a second, as pressing it on the board does. The BIOS then
   opens its test menu (game settings, coin settings, input and screen tests, bookkeeping). The game's settings
   changed there go into the backup SRAM, and so into the `.nvm` file.
@@ -140,9 +141,8 @@ The LED is on while the game loads, then blinks with the fields drawn.
   0.6 µs), so the screen stays black for a while: about 2 s for KOF XI, about 10 s for Metal Slug 6 (11 MB), measured
   in simulation. The original takes a fraction of a second.
 - The Atomiswave draws 640 × 480 progressive frames for its own 31 kHz output; this core shows them as 480i (each
-  field every other line) or 240p. The BIOS's first screen on a new board (or after its backup memory was cleared)
-  reads "NOTICE / ALL BACKUP DATA WAS CLEARED"; the backup memory lives in DDR3 and is not saved to the SD card, so
-  expect it each time the core is loaded.
+  field every other line) or 240p. The BIOS's first screen on a new board (or a new cartridge) reads "NOTICE / ALL
+  BACKUP DATA WAS CLEARED"; with the `.mra` files' BIOS patch (2026-12-01, NVRAM above) the core no longer shows it.
 - Timing is met on every clock in `Atomiswave_20261127m_DV1.rbf` (fitter seed 2; the least setup margin is 0.28 ns,
   on the CPU's clock) and in `Atomiswave_20261127m.rbf` (seed 1; 0.04 ns, on the system clock; the HDMI scaler's has
   0.16 ns, the CPU's 0.23 ns).

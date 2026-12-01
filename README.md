@@ -79,8 +79,6 @@ the state names what is wrong:
 
 Known in every game for now:
 
-* **Settings and high scores are not kept between starts yet.** The `.nvm` file is loaded, but the BIOS clears its backup
-  memory about five seconds into every start (sometimes with an "ALL BACKUP DATA WAS CLEARED" notice).
 * The sound lacks the AICA's DSP effects (reverb, echo).
 * Animal Basket, Block Pong-Pong and WaiWai Drive are made for an upright monitor: the core does not rotate the picture.
 * Starting a game takes a while: Main_MiSTer unpacks up to 320 MB of ROM, then the BIOS shows its own screens.
@@ -126,7 +124,8 @@ with Test, so map both in the OSD's input mapping to use it.
   Overclocking only raises the clock (no voltage) and should not harm the MiSTer, but it is at your own risk. **If a game
   hangs or restarts at a raised clock, switch the MiSTer off and on** before playing on: a failure at 115.7 MHz can leave
   the FPGA's way into memory stuck, and every core then stops at the BIOS's "MAIN MEMORY ERROR" until a power cycle.
-* **Autosave NVRAM**, **Save NVRAM**: the backup memory to the SD card (not kept between starts yet: above).
+* **Autosave NVRAM**, **Save NVRAM**: the backup memory (settings, high scores, bookkeeping) to the SD card, as
+  `config/nvram/<game>.nvm`; with Autosave on it is saved when the OSD is opened.
 * **Service menu**, **Reset**.
 
 ## Timing

@@ -17,6 +17,14 @@ offset in MAME's driver, the gaps filled as the driver fills them), each <rom> a
 Before it the backup SRAM's file, <nvram index="4" size="131072"/> (Main_MiSTer's config/nvram/<name>.nvm: the core
 clears the SRAM when a load begins and takes the file, if there is one, through aw_nvram.sv).
 
+The BIOS <rom> carries one patch (BIOS_PATCH): at reset the BIOS compares the cartridge's 64 name bytes (copied to RAM
+0x0C010010) with the ones it programmed into its own flash at 0x18000 for the cartridge before; on a difference it
+clears the whole backup SRAM, erases that flash sector and programs the new name (0x7C4-0x8BE), else it goes on at
+0x8C0. The core's BIOS flash is a read-only copy of the dump (0x18000 all FF), so every boot was a new cartridge and
+the .nvm just loaded was wiped: no settings or scores kept. The `bf` at 0x7B0 made a `nop`, the BIOS always takes
+the same-cartridge path, as a MAME machine does from its second boot on (MiSTer keeps an .nvm per game, so a new
+game's SRAM is the core's clear, all zero, which is what the BIOS's clear leaves).
+
 mkmra.py --check <MAME ROM dir> <game> <image.aw>: loads the game's .mra as Main_MiSTer would (in Python) and compares
 every byte written with an image mkgame.py made.
 """
@@ -110,6 +118,7 @@ def buttons(game):
 
 BASE = 0x24000000
 CART = BASE + 0x40000
+BIOS_PATCH = (0x7B0, bytes([0x09, 0x00]))  # the BIOS's `bf 0x7C4` (8B 08) at 0x7B0 made a `nop`: see the top
 PIECE = 0x2000000                       # at most 32 MB in one <rom>
 FILL_UNIT = 256                         # a filled gap: this many literal bytes, repeated
 
@@ -177,7 +186,9 @@ def mra(game, core='AtomiswaveDV1'):
          '  <!-- made by tools/aw_rom/mkmra.py: the BIOS and the cartridge into DDR3, then the header, which starts the',
          '       machine; your own ROM sets in games/mame (%s and awbios.zip) -->' % zips.replace('|', ', '),
          '  <rom index="2" zip="awbios.zip|%s" md5="none" address="0x%08X">' % (zips, BASE + 0x20000),
-         '    <part name="%s" crc="%08x"/>' % (BIOS[0], BIOS[2]),
+         '    <part name="%s" crc="%08x" length="0x%X"/>' % (BIOS[0], BIOS[2], BIOS_PATCH[0]),
+         '    <part>%s</part>' % hexbytes(BIOS_PATCH[1]),
+         '    <part name="%s" crc="%08x" offset="0x%X"/>' % (BIOS[0], BIOS[2], BIOS_PATCH[0] + len(BIOS_PATCH[1])),
          '  </rom>']
     fill_hex = hexbytes(bytes([fill]) * FILL_UNIT)
     for pc in pieces(game):
@@ -234,12 +245,16 @@ def check(romdir, game, image):
         for p in rom.findall('part'):
             if p.get('name'):
                 d = part_data(rom.get('zip'), p.get('name'), int(p.get('crc'), 16))
+                d = d[int(p.get('offset', '0'), 0):]
                 n = int(p.get('length', '-1'), 0)
                 buf += d[:n] if n > 0 else d
             else:
                 buf += bytes.fromhex(p.text.replace(' ', '')) * int(p.get('repeat', '1'), 0)
         o = addr - BASE
         want = img[o:o + len(buf)]
+        if addr == BASE + 0x20000:  # the image has the BIOS as dumped
+            q = BIOS_PATCH[0]
+            want = want[:q] + BIOS_PATCH[1] + want[q + len(BIOS_PATCH[1]):]
         if bytes(buf) != want:
             bad = next(i for i in range(len(buf)) if i >= len(want) or buf[i] != want[i])
             sys.exit('%s: <rom> at %08X differs from the image at byte %X' % (game, addr, bad))
