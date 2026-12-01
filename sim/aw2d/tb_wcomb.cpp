@@ -5,7 +5,7 @@
 // Every address is written once, with data of its own; the memory starts full of a pattern no word has, and takes a
 // beat only when m_busy is low (low at random, `-busy` percent busy). After `drain` and idle, every word written must
 // be in the memory and nothing else changed.
-// tb_wcomb [-n primitives] [-busy pct] [-seed s] [-tiles n]
+// tb_wcomb [-n primitives] [-busy pct] [-seed s] [-tiles n] [-noent: entries not marked, all words take the record path]
 #include "Vaw2d_wcomb.h"
 #include "verilated.h"
 #include <cstdio>
@@ -20,12 +20,13 @@
 struct W { uint32_t a; uint64_t d; bool ent; };
 
 int main(int argc, char **argv) {
-    int nprim = 20000, busy = 40, tiles_active = 24; unsigned seed = 1;
+    int nprim = 20000, busy = 40, tiles_active = 24; unsigned seed = 1; bool noent = false;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-n") && i + 1 < argc) nprim = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-busy") && i + 1 < argc) busy = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-seed") && i + 1 < argc) seed = (unsigned)atoi(argv[++i]);
         else if (!strcmp(argv[i], "-tiles") && i + 1 < argc) tiles_active = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "-noent")) noent = true;
     }
     std::mt19937 rng(seed);
     auto rnd = [&](int n) { return (int)(rng() % (unsigned)n); };
@@ -104,7 +105,7 @@ int main(int argc, char **argv) {
         bool pic_end = false;
         if (!held && !draining && gap == 0 && wi < words.size()) {
             held = true;
-            m->i_addr = words[wi].a; m->i_data = words[wi].d; m->i_ent = words[wi].ent;
+            m->i_addr = words[wi].a; m->i_data = words[wi].d; m->i_ent = words[wi].ent && !noent;
         }
         m->i_valid = held;
         m->drain = draining;
