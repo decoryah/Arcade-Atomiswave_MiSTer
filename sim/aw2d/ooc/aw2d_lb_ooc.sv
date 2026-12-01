@@ -21,7 +21,7 @@ module aw2d_lb_ooc (
     aw2d_lb u_lb (
         .clk(clk), .rst(rst),
         .start(i[0]), .p240(i[108]), .hdr_base(i[24:1]), .ent_base(i[48:25]), .rec_base(i[72:49]), .rec_end({i[72:49] ^ i[48:25]}),
-        .ta_valid(i[73]), .ta_data(i[105:74]), .finish(i[106]), .lw_ready(i[107]),
+        .ta_valid(i[73]), .ta_data(i[105:74]), .finish(i[106]), .lw_ready(i[107]), .lw_ent(),
         .ta_ready(q[0]), .done(q[1]), .lw_valid(q[2]), .lw_addr(q[26:3]), .lw_data(q[90:27]), .dropped(q[106:91])
     );
 endmodule

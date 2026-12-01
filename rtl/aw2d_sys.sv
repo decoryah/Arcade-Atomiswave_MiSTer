@@ -95,7 +95,7 @@ module aw2d_sys (
 		.clk, .rst(hold), .start(lb_start), .p240(built_p240), .hdr_base(24'd0), .ent_base(24'd512),
 		.rec_base(24'd512 + 24'd307200), .rec_end(24'hFFFFFF),
 		.ta_valid, .ta_ready, .ta_data, .finish(lb_finish), .done(lb_done),
-		.lw_valid, .lw_addr, .lw_data, .lw_ready, .dropped(lb_dropped)
+		.lw_valid, .lw_addr, .lw_data, .lw_ready, .lw_ent(), .dropped(lb_dropped)
 	);
 	// the stream: bursts of 64 beats into a FIFO of 128 beats, two words a beat (the low one first)
 	(* ramstyle = "M10K" *) logic [63:0] sf [0:127];

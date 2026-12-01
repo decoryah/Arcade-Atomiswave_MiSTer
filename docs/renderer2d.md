@@ -613,8 +613,21 @@ says which textures and polygons it leaves out and why. What was wrong, in the o
    million clocks; same pictures (58 frames, the three 3D frames, three 240p frames with the slower DDR3 model). **Taken
    out again** (2026-11-29, 873644b reverted): the builds with it (`aj`, `ak`, `al`) were never right on the board. In
    `ak` Fist of the North Star's pictures turned into large flat-coloured blocks over their upper part from its third
-   capture on, where `ai` without it plays the game right; `aj` stopped in the same game. Why is not known yet: the
-   simulation's pictures were right, so it is to be looked for under DDR3's timing on the board.
+   capture on, where `ai` without it plays the game right; `aj` stopped in the same game. **Found and back**
+   (2026-12-01): an entry word taken into the very block handed to the flush queue in the same clock (a hit: the
+   block is marked queued only at the clock's end) was written into the RAM, but its bit was missing from the mask
+   the queue took, so it was never written to DDR3. The memory then held the tile's entry of the picture before: in
+   the simulation that was nearly always the same word (the same frame drawn again), on the board a moving scene's.
+   `sim/aw2d/tb_wcomb.cpp` (`run_wcomb.sh`) found it at once: random records and entries, each address written once
+   with data of its own, the memory busy at random and filled with a pattern beforehand, every word checked after
+   each picture: about 150 entries lost in 350,000 at every seed and busy level, none with the bit added to the
+   queued mask. Then 58 frames with 0 pixels differing (`pvr_all.sh`); on the board (build `ec1`, seed 1, timing
+   met, 93% of the chip) Fist of the North Star's attract and demo fight right, and the quick 115.7 MHz check passed.
+   The Rumble Fish's stream drawn a field ahead (`tb_pvr -ahead`): 0.52 -> 0.44 million clocks, 0.90 -> 0.52 with the
+   slower DDR3 model; Demolish Fist 0.59 -> 0.56, Dolphin Blue 0.94 -> 0.90. On the board (debug builds, 115.7 MHz)
+   it moves little: The Rumble Fish's fight still makes a picture every second field (its drawing takes 1.48 million
+   clocks against a field's 1.35, and the CPU is busy for 1.56 fields of every two, 1.63 before), Dolphin Blue's
+   demo one every second or third as before (one stretch 33% -> 41% of the fields).
 7. Polygons with float colours were read past and not drawn (2026-11-30). Block Pong-Pong draws its ball, the ball's
    and the paddles' shadows and the fairy with them (non-textured, translucent, Gouraud: 55 to 63 polygons, about
    2,600 vertices a frame; `~/awprof/dumps_blokpong`, captured every 50 vblanks from 1,500), so the owner saw no ball

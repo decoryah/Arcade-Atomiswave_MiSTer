@@ -260,7 +260,7 @@ module holly_pvr
 	logic        lb_start, lb_finish, lb_done, lb_done_raw, ta_valid, ta_ready, lb_eol;
 	logic [2:0]  lb_eol_list;
 	logic [31:0] ta_data;
-	logic        lw_valid, lw_ready;
+	logic        lw_valid, lw_ready, lw_ent;
 	logic [23:0] lw_addr;
 	logic [63:0] lw_data;
 	logic [15:0] lb_dropped;
@@ -270,7 +270,7 @@ module holly_pvr
 	aw2d_lb u_lb (
 		.clk, .rst, .start(lb_start), .p240(built_p240), .hdr_base(hb), .ent_base(hb + 24'd512),
 		.rec_base(hb + 24'd512 + 24'd307200), .rec_end(hb + 24'h080000), .ta_valid, .ta_ready, .ta_data, .finish(lb_finish), .done(lb_done_raw),
-		.lw_valid, .lw_addr, .lw_data, .lw_ready, .dropped(lb_dropped), .eol(lb_eol), .eol_list(lb_eol_list)
+		.lw_valid, .lw_addr, .lw_data, .lw_ready, .lw_ent, .dropped(lb_dropped), .eol(lb_eol), .eol_list(lb_eol_list)
 	);
 	// its words go to DDR3 through aw2d_wcomb, gathered into bursts; the lists count as built (lb_done) when the
 	// last of them has gone
@@ -282,7 +282,7 @@ module holly_pvr
 		else if (wc_idle) lb_dpend <= 1'b0;
 	assign lb_done = lb_dpend && wc_idle;
 	aw2d_wcomb #(.AW(24)) u_wc (
-		.clk, .rst, .i_valid(lw_valid), .i_addr(lw_addr), .i_data(lw_data), .i_ready(lw_ready), .drain(lb_dpend),
+		.clk, .rst, .i_valid(lw_valid), .i_addr(lw_addr), .i_data(lw_data), .i_ent(lw_ent), .i_ready(lw_ready), .drain(lb_dpend),
 		.idle(wc_idle), .m_we(m_we[3]), .m_addr(wc_addr), .m_burst(m_burst[3]), .m_wdata(m_wdata[3]), .m_be(m_be[3]),
 		.m_busy(m_busy[3])
 	);

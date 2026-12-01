@@ -54,6 +54,7 @@ module aw2d_lb (
     output reg [23:0] lw_addr,
     output reg [63:0] lw_data,
     input             lw_ready,
+    output reg        lw_ent,           // the word is a tile's entry (aw2d_wcomb gathers those apart)
     output reg [15:0] dropped,          // entries left out because their tile was full (stops at 65535)
     output reg        eol,              // one clock: an end-of-list word was read, for the list `eol_list` (the
     output reg  [2:0] eol_list          //   current list, else the word's own type: Flycast's ta_handle_cmd)
@@ -566,6 +567,7 @@ module aw2d_lb (
         if (finish) fin_pend <= 1'b1;
         eol <= 1'b0;
         if (lw_valid && lw_ready) lw_valid <= 1'b0;         // taken (a write below puts out the next)
+        if (!lw_valid) lw_ent <= st == B_CK;                // held with the word
 
         if (rst) begin
             st <= M_RX; lw_valid <= 1'b0; in_list <= 1'b0; kind <= K_NONE; half <= H_NONE; wi <= 3'd0; cnt <= 3'd0;
