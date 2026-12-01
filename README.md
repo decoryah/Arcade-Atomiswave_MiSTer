@@ -1,6 +1,6 @@
 # Sammy Atomiswave for MiSTer
 
-> **Work in progress.** This is an early release of a core that is still being developed: 17 games play, six of them
+> **Work in progress.** This is an early release of a core that is still being developed: 17 games play, five of them
 > with known faults (below), and eleven more are only preliminary. **Only direct video (DV1) and the analogue output
 > to a 15 kHz CRT are supported at this point**: the core puts out 480i or 240p at 15 kHz and has no HDMI scaler. An
 > HDMI build is planned for later.
@@ -25,7 +25,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | Guilty Gear X ver. 1.5 | `ggx15` | Works |
 | Knights of Valour - The Seven Spirits | `kov7sprt` | Audio issues |
 | Metal Slug 6 | `mslug6` | Works |
-| NeoGeo Battle Coliseum | `ngbc`, `ngbcj` (Japan) | Graphical glitches |
+| NeoGeo Battle Coliseum | `ngbc`, `ngbcj` (Japan) | Works |
 | Salaryman Kintaro | `salmankt` | Works |
 | Samurai Shodown VI | `samsptk` | Works |
 | Sushi Bar | `sushibar` | Works |
@@ -73,7 +73,6 @@ the state names what is wrong:
 | Demolish Fist | Play at about 50% speed; a black plane flashes at the bottom of the picture in the intro's scene with the helicopter seen from above |
 | Dolphin Blue | The 3D intro and play slowish (the 2D parts at full speed) |
 | Knights of Valour - The Seven Spirits | The IGS logo's sound cuts out; at 115.7 MHz the game's own check can stop it now and then |
-| NeoGeo Battle Coliseum | Lines tear down from the fighters in the demo fight |
 | The Rumble Fish | The fighters move at about 60% speed |
 | The Rumble Fish 2 | The fighters move at about 60% speed; the music is distorted in the first demo fight |
 
