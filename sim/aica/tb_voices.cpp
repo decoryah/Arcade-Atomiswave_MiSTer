@@ -3,7 +3,10 @@
 // RAM writes into the bench's memory, which answers the engine's fetches; at every sample the engine's direct mix
 // and the DSP's 16 inputs must equal Flycast's.
 //
-// usage: Vaica_voices <trace.bin> [-n samples]
+// usage: Vaica_voices <trace.bin> [-n samples] [-cache words line -lat clocks [-hit clocks]]
+//   -cache: the fetches go through a model of aica_top's wave cache (words 64-bit words, direct-mapped, filled `line`
+//   words at a time, an entry emptied by a sound RAM write) answering a hit after -hit clocks (default 3) and a miss
+//   after -lat clocks; prints the misses and how many samples took longer than a sample's 1,836 clocks at 81 MHz
 #include "Vaica_voices.h"
 #include "verilated.h"
 #include "voice.h"
@@ -18,15 +21,48 @@ static std::vector<uint8_t> ram;
 static uint64_t clocks;
 static uint64_t rs = 88172645463325252ull;
 static uint32_t rnd() { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return (uint32_t)rs; }
+// the wave cache model (-cache)
+static int cWords, cLine, cLat, cHit = 3;
+static std::vector<uint32_t> cTag;          // a line's tag (word address / line), ~0u when empty
+static int cWait = -1; static bool cAcked;  // clocks left for the fetch in progress (-1: none)
+static uint64_t cHits, cMisses, cLate;
+static std::vector<uint64_t> cReady;        // the clock a line's data is in (a fill or prefetch in flight before it)
+static int cPre;                            // -prefetch: on each access to a line, the next one fetched in the background
+static uint64_t cIssue;                     // the port issues a read every 4 clocks at most
 
 static void tick()
 {
     top->clk = 0; top->eval();
     top->rd_ack = 0;
-    if (top->rd_req) {
+    if (top->rd_req && !cWords) {
         const uint32_t a = top->rd_addr & (ram.size() - 1);
         top->rd_data = top->rd_byte ? ram[a] : (uint16_t)(ram[a & ~1u] | ram[a | 1u] << 8);
         top->rd_ack = 1;
+    } else if (cWords) {
+        if (top->rd_req && cWait < 0 && !cAcked) {
+            const uint32_t w = (top->rd_addr & (ram.size() - 1)) >> 3, ln = w / cLine, set = ln % (cWords / cLine);
+            auto fill = [&](uint32_t l) {   // a line's read issued now (or when the port is free): its data in at
+                const uint32_t st = l % (cWords / cLine);
+                cIssue = std::max<uint64_t>(cIssue + 4, clocks);
+                cTag[st] = l; cReady[st] = cIssue + cLat;
+            };
+            if (cTag[set] == ln) {
+                cHits++;
+                const uint64_t r = cReady[set];
+                if (r > clocks + cHit) { cLate++; cWait = (int)(r - clocks); } else cWait = cHit - 1;
+            } else { cMisses++; fill(ln); cWait = (int)(cReady[set] - clocks) - 1; }
+            if (cPre) {
+                const uint32_t n = ln + 1, ns = n % (cWords / cLine);
+                if (cTag[ns] != n) fill(n);
+            }
+        }
+        cAcked = false;
+        if (cWait == 0) {
+            const uint32_t a = top->rd_addr & (ram.size() - 1);
+            top->rd_data = top->rd_byte ? ram[a] : (uint16_t)(ram[a & ~1u] | ram[a | 1u] << 8);
+            top->rd_ack = 1; cAcked = true;
+        }
+        if (cWait >= 0) cWait--;
     }
     top->clk = 1; top->eval();
     clocks++;
@@ -37,7 +73,15 @@ int main(int argc, char **argv)
     Verilated::commandArgs(argc, argv);
     if (argc < 2) { fprintf(stderr, "usage: Vaica_voices <trace.bin> [-n samples]\n"); return 2; }
     long maxSamples = -1;
-    for (int i = 2; i < argc; i++) if (!strcmp(argv[i], "-n")) maxSamples = atol(argv[++i]);
+    for (int i = 2; i < argc; i++) {
+        if (!strcmp(argv[i], "-n")) maxSamples = atol(argv[++i]);
+        else if (!strcmp(argv[i], "-cache") && i + 2 < argc) { cWords = atoi(argv[++i]); cLine = atoi(argv[++i]); }
+        else if (!strcmp(argv[i], "-lat") && i + 1 < argc) cLat = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "-hit") && i + 1 < argc) cHit = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "-prefetch")) cPre = 1;
+    }
+    if (cWords) { cTag.assign(cWords / cLine, ~0u); cReady.assign(cWords / cLine, 0); }
+    long over = 0; uint64_t sumClk = 0;
     FILE *f = fopen(argv[1], "rb");
     uint32_t head[4], nreg;
     if (!f || fread(head, 4, 4, f) != 4 || head[0] != 0x31565741) { fprintf(stderr, "not an AICA trace\n"); return 2; }
@@ -69,6 +113,7 @@ int main(int argc, char **argv)
             const uint32_t a = v[0] & (ram.size() - 1);
             for (uint32_t b = 0; b < v[1]; b++) ram[(a + b) & (ram.size() - 1)] = (uint8_t)(v[2] >> (8 * b));
             for (uint32_t b = 0; b < v[1]; b++) model.ram[(a + b) & (ram.size() - 1)] = (uint8_t)(v[2] >> (8 * b));
+            if (cWords) { const uint32_t ln = (a >> 3) / cLine, set = ln % (cWords / cLine); if (cTag[set] == ln) cTag[set] = ~0u; }
         } else if (t == 'G') {
             const uint32_t a = v[0];
             model.regWrite(v[0], v[1], v[2]);
@@ -86,6 +131,8 @@ int main(int argc, char **argv)
             top->sample = 1; tick(); top->sample = 0;
             while (!top->done && clocks - c0 < 1000000) tick();
             maxClk = std::max<uint64_t>(maxClk, clocks - c0);
+            if (clocks - c0 > 1836) over++;
+            sumClk += clocks - c0;
             bool ok = (uint32_t)top->mixl == v[0] && (uint32_t)top->mixr == v[1];
             for (int i = 0; i < 16; i++) ok = ok && (uint32_t)top->mixs[i] == v[2 + i];
             if (!ok) {
@@ -124,6 +171,11 @@ int main(int argc, char **argv)
     fclose(f);
     printf("%ld samples, %ld voice register writes; %ld differ; at most %llu clocks a sample; monitor: %ld checked "
            "(%ld of a playing voice), %ld differ\n", samples, writes, bad, (unsigned long long)maxClk, samples, monPlaying, badMon);
+    if (cWords)
+        printf("cache %d words, lines of %d%s, hit %d, miss %d clocks: %llu hits (%llu waited for a prefetch), %llu misses "
+               "(%.2f a sample); %.0f clocks a sample on average; %ld samples over 1,836 clocks (%.2f%%)\n", cWords, cLine,
+               cPre ? ", prefetch" : "", cHit, cLat, (unsigned long long)cHits, (unsigned long long)cLate,
+               (unsigned long long)cMisses, (double)cMisses / samples, (double)sumClk / samples, over, 100.0 * over / samples);
     bad += badMon;
     delete top;
     return bad ? 1 : 0;
