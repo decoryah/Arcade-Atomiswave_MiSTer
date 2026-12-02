@@ -168,7 +168,7 @@ struct LbModel {
     static bool isFar(const Vert& v) { return v.sx != 0 || v.sy != 0; }
 
     // where the lists go, in words of the list memory
-    uint32_t hdrBase = 0, entBase = 512, recBase = 512 + TW * TH * 1024, recEnd = 0x80000;   // a tile: 1023 entries
+    uint32_t hdrBase = 0, entBase = 512, recBase = 512 + TW * TH * 1024, recEnd = 0x100000;   // a tile: 1023 entries; 8 MB a buffer
     std::vector<uint64_t> lm;
     std::vector<Prim> prims;                // the primitives kept
     std::vector<uint32_t> primAddr;         // and their records' addresses

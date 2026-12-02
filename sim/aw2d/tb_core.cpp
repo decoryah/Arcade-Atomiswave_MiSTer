@@ -651,8 +651,9 @@ static bool buildFromStream()
     bgArgb = bgPlaneArgb; bgDepth = bgPlaneDepth;
     listsReady = true;
     printf("stream: %d parameters, %d vertices; left out: %d degenerate, %d outside the screen, %d within 2 x 2 pixels "
-           "covering none, %d with a coordinate out of range, %d large triangles, %d vertices of formats not read%s\n",
-           lbm.nParams, lbm.nVerts, lbm.nDegenerate, lbm.nEmpty, lbm.nSubpix, lbm.nBad, lbm.nBig, lbm.nUnsup,
+           "covering none, %d with a coordinate out of range, %d large triangles, %d vertices of formats not read, %d with "
+           "no room for their records%s\n",
+           lbm.nParams, lbm.nVerts, lbm.nDegenerate, lbm.nEmpty, lbm.nSubpix, lbm.nBad, lbm.nBig, lbm.nUnsup, lbm.nRecFull,
            bgPlaneOdd ? "; the background plane is not one colour" : "");
     printf("textures the core lacks: YUV %d, bump %d, format 7 %d, mipmapped VQ %d, mipmapped 4-bit palette %d, stride %d; "
            "polygons not read: two volumes %d; vertices with float colours (read) %d\n", lbm.nTexWhy[0], lbm.nTexWhy[1],

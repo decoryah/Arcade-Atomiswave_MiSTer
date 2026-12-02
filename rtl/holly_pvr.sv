@@ -266,10 +266,13 @@ module holly_pvr
 	logic [15:0] lb_dropped;
 	logic [1:0]  bb;                    // the buffer being built
 	logic        building;              // a picture is being built (lb started, not finished)
-	wire  [23:0] hb = {3'd0, bb, 19'd0};  // the buffer's first word: buffers 0x80000 words apart
+	// the buffer's first word: buffers 0x100000 words (8 MB) apart, the headers, 300 tiles' entries (2.4 MB), then the
+	// primitives' records, about 30,000 (Dolphin Blue's first stage wants 13,700; with 4 MB a buffer, room for 9,000,
+	// the last ones drawn, its characters and meters, were left out)
+	wire  [23:0] hb = {2'd0, bb, 20'd0};
 	aw2d_lb u_lb (
 		.clk, .rst, .start(lb_start), .p240(built_p240), .hdr_base(hb), .ent_base(hb + 24'd512),
-		.rec_base(hb + 24'd512 + 24'd307200), .rec_end(hb + 24'h080000), .ta_valid, .ta_ready, .ta_data, .finish(lb_finish), .done(lb_done_raw),
+		.rec_base(hb + 24'd512 + 24'd307200), .rec_end(hb + 24'h100000), .ta_valid, .ta_ready, .ta_data, .finish(lb_finish), .done(lb_done_raw),
 		.lw_valid, .lw_addr, .lw_data, .lw_ready, .lw_ent, .dropped(lb_dropped), .eol(lb_eol), .eol_list(lb_eol_list)
 	);
 	// its words go to DDR3 through aw2d_wcomb, gathered into bursts; the lists count as built (lb_done) when the
@@ -536,37 +539,56 @@ module holly_pvr
 	logic [23:0] fb_rgb;
 	logic        rendering;
 	assign snap_hold = rendering;
-	// The palette the pictures are drawn with is the one of the moment a picture is handed over, as the textures are
-	// (vram_snap.sv): a game fades by rewriting the palette every frame, and a drawing that takes a field came out in
-	// bands of two palettes (Sushi Bar's first logo on the board). The CPU writes its own copy; that is copied into the
-	// tile core's, 1024 entries, when a picture is handed over and no drawing runs.
+	// The palette a picture is drawn with is the one of the moment its STARTRENDER was written, as the chip reads it
+	// while it draws, within milliseconds. Here the drawing comes a field or more later, and the games do not wait:
+	// after render done they write the next frame's colours (KOF NeoWave's fighters' hit flashes and afterimages, drawn
+	// with the next frame's colours), and a game that fades rewrites the palette every frame (a drawing that took a field
+	// came out in bands of two palettes: Sushi Bar's first logo on the board). So the CPU writes its own copy (pal_live);
+	// at STARTRENDER that is copied into pal_pend (1024 clocks), and pal_pend into the tile core's palette when the
+	// picture is handed over and no drawing runs (again if a STARTRENDER rewrote pal_pend meanwhile).
 	(* ramstyle = "M10K, no_rw_check" *) logic [31:0] pal_live [0:1023];
-	logic [31:0] pl_q;
-	logic [10:0] pc_i;
-	logic [9:0]  pc_a;
-	logic        pc_owed, pc_run, pc_v;
-	assign pal_busy = pc_owed || pc_run || pc_v;
+	(* ramstyle = "M10K, no_rw_check" *) logic [31:0] pal_pend [0:1023];
+	logic [31:0] pl_q, pp_q;
+	logic [10:0] pc_i, pp_i;
+	logic [9:0]  pc_a, pp_a;
+	logic        pc_owed, pc_run, pc_v, pp_run, pp_v;
+	logic [1:0]  pal_ctrl_s;            // PAL_RAM_CTRL at STARTRENDER
+	assign pal_busy = pc_owed || pc_run || pc_v || pp_run || pp_v;
 	always_ff @(posedge clk)
 	begin
 		if (plw_we) pal_live[plw_addr] <= plw_data;
-		pl_q <= pal_live[pc_i[9:0]];
+		pp_q <= pal_live[pp_i[9:0]];
+		if (pp_v) pal_pend[pp_a] <= pp_q;
+		pl_q <= pal_pend[pc_i[9:0]];
 	end
 	always_ff @(posedge clk)
 	begin
+		// STARTRENDER: the palette as it is, into pal_pend
+		pp_v <= pp_run && !pp_i[10]; pp_a <= pp_i[9:0];
+		if (pp_run)
+		begin
+			if (!pp_i[10]) pp_i <= pp_i + 11'd1;
+			else if (!pp_v) pp_run <= 1'b0;
+		end
+		if (startrender) begin pp_run <= 1'b1; pp_i <= 11'd0; pal_ctrl_s <= pal_ctrl; end
+		// a picture handed over: pal_pend into the tile core's palette
 		pal_we <= pc_v; pal_waddr <= pc_a; pal_wdata <= pl_q;
 		pc_v <= pc_run && !pc_i[10]; pc_a <= pc_i[9:0];
-		if (snap_req) pc_owed <= 1'b1;
+		if (snap_req || (startrender && pc_run)) pc_owed <= 1'b1;
 		if (pc_run)
 		begin
 			if (!pc_i[10]) pc_i <= pc_i + 11'd1;
-			else if (!pc_v) begin pc_run <= 1'b0; pal_ctrl_r <= pal_ctrl; end
+			else if (!pc_v) begin pc_run <= 1'b0; pal_ctrl_r <= pal_ctrl_s; end
 		end
-		else if (pc_owed && !rendering && !c_start) begin pc_run <= 1'b1; pc_owed <= snap_req; pc_i <= 11'd0; end
-		if (rst) begin pc_owed <= 1'b0; pc_run <= 1'b0; pc_v <= 1'b0; pal_ctrl_r <= '0; end
+		else if (pc_owed && !rendering && !c_start && !pp_run && !pp_v)
+		begin
+			pc_run <= 1'b1; pc_owed <= snap_req; pc_i <= 11'd0;
+		end
+		if (rst) begin pc_owed <= 1'b0; pc_run <= 1'b0; pc_v <= 1'b0; pp_run <= 1'b0; pp_v <= 1'b0; pal_ctrl_r <= '0; pal_ctrl_s <= '0; end
 	end
 	logic [7:0]  fields, lates;
 	logic [23:0] rclk, rclk_last;
-	wire  [23:0] sb24 = {3'd0, shown, 19'd0};
+	wire  [23:0] sb24 = {2'd0, shown, 20'd0};
 	aw2d_core u_core (
 		.clk, .rst, .start(c_start), .field(c_field), .hdr_base(sb24), .bg_argb(bg_argb[shown]),
 		.bg_depth(bg_depth[shown]), .busy(c_busy),

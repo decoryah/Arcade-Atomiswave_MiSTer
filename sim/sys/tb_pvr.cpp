@@ -144,12 +144,13 @@ int main(int argc, char **argv)
 	}
 	if (argc < 3) { printf("usage: tb_pvr dump.bin out.ppm [-ref ref.ppm] [-cpu] [-p240]\n"); return 2; }
 	const char *ref = nullptr;
-	bool viaCpu = false, p240 = false, again = false, idle = false;
+	bool viaCpu = false, p240 = false, again = false, idle = false, palAfter = false;
 	int loopN = 0, loopHalf = 0, aheadN = 0;
 	for (int i = 3; i < argc; i++)
 	{
 		if (!strcmp(argv[i], "-ref")) ref = argv[++i];
 		else if (!strcmp(argv[i], "-again")) again = true;
+		else if (!strcmp(argv[i], "-palafter")) palAfter = true;
 		else if (!strcmp(argv[i], "-idle")) idle = true;
 		else if (!strcmp(argv[i], "-loop")) loopN = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "-ahead")) aheadN = atoi(argv[++i]);
@@ -338,7 +339,16 @@ int main(int argc, char **argv)
 			(unsigned long long)streamClocks);
 		for (int i = 0; i < 1000; i++) tick();
 		eolAgain = eols() - eolSeen;
+		// -palafter: the second STARTRENDER while the first picture is being drawn, as in a game's busy scene
+		if (palAfter) { const u64 tw = clocks; while (!(t->dbg[1] & 1) && clocks - tw < 4000000) tick(); }
 		reg(true, 0x014, 1);
+	}
+	if (palAfter)
+	{
+		// -palafter: the palette written over soon after the last STARTRENDER, as a game writes its next frame's colours
+		// (the picture must keep the palette of its STARTRENDER: with -again its hand-over waits for the first drawing)
+		for (int i = 0; i < 1200; i++) tick();
+		for (u32 i = 0; i < 1024; i++) reg(true, 0x1000 + 4 * i, ~rd32(palAt + 4 * i) ^ (i * 0x9E3779B9u));
 	}
 	// render done, then the next two fields drawn
 	u64 t1 = clocks;

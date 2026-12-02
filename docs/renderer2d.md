@@ -533,7 +533,8 @@ says which textures and polygons it leaves out and why. What was wrong, in the o
    in Dolphin Blue, 513 in Extreme Hunting 2). The tile core's entry memory was two M10K blocks already (128 x 61
    bits); it reads a tile's entries in bursts of up to 128. With 511 two tiles of Demolish Fist's intro still dropped
    the sky behind the helicopter's rotor (734 entries: a black box beside it), so it is **1023 entries a tile**, in
-   blocks of 1024, and the entry memory seven M10K blocks. A list buffer stays 4 MB: the entries take 2.4 MB of it,
+   blocks of 1024, and the entry memory seven M10K blocks. A list buffer stays 4 MB (8 MB since 2026-12-02: Dolphin
+   Blue's first stage wants 13,700 records, `system.md`): the entries take 2.4 MB of it,
    the records the rest (about 9,000 primitives of 24 beats; Demolish Fist's busiest frame has 3,200), and a primitive
    whose record could pass the buffer's end is left out (before, it would have run into the next buffer).
    The owner still saw a black box on the helicopter by the sun in build `ai`: captured every 10 vblanks

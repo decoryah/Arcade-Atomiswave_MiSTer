@@ -11,8 +11,8 @@ package aw_pkg;
 	localparam logic [25:0] SND_BASE  = 26'h332_0000;   // byte 0x39900000: sound RAM, 2 MB
 	localparam logic [25:0] SRAM_BASE = 26'h336_0000;   // byte 0x39B00000: backup SRAM, 128 KB
 	localparam logic [25:0] FB_BASE   = 26'h340_0000;   // byte 0x3A000000: the frame buffer
-	localparam logic [25:0] LIST_BASE = 26'h348_0000;   // byte 0x3A400000: the tile lists, four pictures (4 MB each)
-	localparam logic [25:0] SNAP_BASE = 26'h370_0000;   // byte 0x3B800000: the renderer's copy of video memory, 8 MB (vram_snap.sv)
+	localparam logic [25:0] LIST_BASE = 26'h348_0000;   // byte 0x3A400000: the tile lists, four pictures (8 MB each)
+	localparam logic [25:0] SNAP_BASE = 26'h388_0000;   // byte 0x3C400000: the renderer's copy of video memory, 8 MB (vram_snap.sv)
 
 	// a DMA's address (physical, 32-byte aligned or not): main RAM, video memory over the 64-bit path, sound RAM;
 	// {hit, DDR3 word}
