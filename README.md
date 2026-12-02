@@ -19,7 +19,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 |---|---|---|
 | Animal Basket | `anmlbskt`, `anmlbskta` (19 Jan 2005) | Works |
 | Demolish Fist | `demofist` | Slow gameplay |
-| Dolphin Blue | `dolphin` | Slow gameplay |
+| Dolphin Blue | `dolphin` | Slow gameplay, graphical glitches |
 | Fist Of The North Star | `fotns` | Works |
 | Guilty Gear Isuka | `ggisuka` | Works |
 | Guilty Gear X ver. 1.5 | `ggx15` | Works |
@@ -71,7 +71,7 @@ the state names what is wrong:
 | Game | What is wrong |
 |---|---|
 | Demolish Fist | Play at about 50% speed |
-| Dolphin Blue | The 3D intro and play slowish (the 2D parts at full speed) |
+| Dolphin Blue | The 3D intro and play slowish (the 2D parts at full speed); graphical glitches |
 | Knights of Valour - The Seven Spirits | The IGS logo's sound cuts out; at 115.7 MHz the game's own check can stop it now and then |
 | The Rumble Fish | The fighters move at about 60% speed |
 | The Rumble Fish 2 | The fighters move at about 60% speed; in the first demo fight the music still wavers slightly in one passage, where the sound chip falls behind now and then |
