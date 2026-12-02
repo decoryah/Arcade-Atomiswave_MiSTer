@@ -18,10 +18,11 @@
 // The RTC (0x00710000, aw_bus dev 5): seconds, high half at +0, low half at +4, the write enable at +8 (a write to +0 or
 // +4 needs it and clears it); it counts from RTC_INIT (seconds since 1950).
 //
-// Sound RAM: 2 MB (mirrored over the ARM's 8 MB) at SND_BASE in DDR3, one access at a time: the voices' wave reads
-// first, then the ARM. The ARM's instruction fetches go through a 2 KB direct-mapped cache of 32-byte lines, emptied
-// while ARMRST is set (the SH-4 loads the driver then); an ARM store to a cached line drops it. Its data reads go
-// through a 64-word cache that any write to sound RAM keeps current (as the voices' wave reads do).
+// Sound RAM: 2 MB (mirrored over the ARM's 8 MB) at SND_BASE in DDR3. The voices' wave reads go through aica_wcache
+// (8 KB of lines read ahead of them, several reads in flight), the ARM's accesses one at a time through the engine
+// here, the wave cache's reads first on the port. The ARM's instruction fetches go through a 2 KB direct-mapped cache
+// of 32-byte lines, emptied while ARMRST is set (the SH-4 loads the driver then); an ARM store to a cached line drops
+// it. Its data reads go through a 64-word cache that any write to sound RAM keeps current (as the wave cache is).
 `default_nettype none
 module aica_top
 	import aw_pkg::*;
@@ -245,28 +246,58 @@ module aica_top
 		if (rst) begin rtc <= RTC_INIT; rsec <= '0; rtc_en <= 1'b0; end
 	end
 
-	// ---------------------------------------------------------------- sound RAM: the voices, the ARM and its cache
+	// ---------------------------------------------------------------- sound RAM: the voices, the ARM and its caches
+	// The voices' wave reads go through aica_wcache (a cache of its own that reads ahead of them), the ARM's through the
+	// engine below. They share the AICA's DDR3 port: the wave cache's reads first, the engine's accesses when it has
+	// none, and each read's beats back to whoever made it (m_rvalid's beats come in the order the reads were taken).
+	logic        wc_rd, e_rd, e_we, e_busy, e_rvalid, wc_rvalid;
+	logic [25:0] wc_addr, e_addr;
+	logic [7:0]  e_burst, e_be;
+	logic [63:0] e_wdata;
+	logic [1:0]  wc_dbg;
+	aica_wcache #(.SND_BASE(SND_BASE)) u_wcache (.clk, .rst, .w_req, .w_addr, .w_byte, .w_ack, .w_data, .snd_wr,
+		.snd_wr_word, .m_rd(wc_rd), .m_addr(wc_addr), .m_busy, .m_rvalid(wc_rvalid), .m_rdata, .dbg(wc_dbg));
+	assign m_rd = wc_rd || e_rd;
+	assign m_we = !wc_rd && e_we;
+	assign m_addr = wc_rd ? wc_addr : e_addr;
+	assign m_burst = wc_rd ? 8'd4 : e_burst;
+	assign m_wdata = e_wdata;
+	assign m_be = e_be;
+	assign e_busy = m_busy || wc_rd;
+	// the reads taken, oldest first: who made each (1: the wave cache) and its beats less one
+	logic [7:0]  rr_w;
+	logic [15:0] rr_l;
+	logic [3:0]  rr_n;
+	logic [1:0]  rr_b;                      // the oldest one's beats in
+	assign wc_rvalid = m_rvalid && rr_w[0];
+	assign e_rvalid = m_rvalid && !rr_w[0];
+	always_ff @(posedge clk)
+	begin
+		logic [7:0]  w;
+		logic [15:0] l;
+		logic [3:0]  n;
+		w = rr_w; l = rr_l; n = rr_n;
+		if (m_rvalid)
+		begin
+			if (rr_b == l[1:0]) begin w = {1'b0, w[7:1]}; l = {2'd0, l[15:2]}; n = n - 4'd1; rr_b <= 2'd0; end
+			else rr_b <= rr_b + 2'd1;
+		end
+		if (m_rd && !m_busy)
+		begin
+			w[n[2:0]] = wc_rd; l[2 * n[2:0] +: 2] = wc_rd ? 2'd3 : 2'(e_burst - 8'd1);
+			n = n + 4'd1;
+		end
+		rr_w <= w; rr_l <= l; rr_n <= n;
+		if (rst) begin rr_n <= '0; rr_b <= '0; end
+	end
+
 	(* ramstyle = "M10K, no_rw_check" *) logic [63:0] ic_d [0:255];   // a 64-bit beat an entry
 	logic [9:0]  ic_tag [0:63];         // address bits 20:11
 	logic [63:0] ic_v;
 	logic [63:0] ic_q;
 	wire  [5:0]  a_line = a_addr[10:5];
 	wire  [7:0]  a_beat = a_addr[10:3];
-	typedef enum logic [3:0] { M_IDLE, M_HIT, M_WRD, M_WRDW, M_ARD, M_ARDW, M_AWR, M_FILL, M_FILLW, M_WC, M_DC } mst_t;
-	// The voices' wave reads go through a cache of 256 DDR3 words (direct-mapped by the word's address): a voice reads
-	// the same 8 bytes for 4 to 16 samples running, and with every read a DDR3 round trip a pass of fifty voices took
-	// more than a sample's 1,836 clocks (The Rumble Fish's fights: half the samples were left out, on the board). A
-	// write to sound RAM by anyone (snd_wr, taken off the DDR3 port) empties the word's entry; a write during the
-	// read that would fill it keeps it empty.
-	(* ramstyle = "M10K, no_rw_check" *) logic [73:0] wc_m [0:255];  // {address bits 20:11, the word}
-	logic [73:0] wc_q;
-	logic [255:0] wc_v;
-	logic        wc_taint;
-	always_ff @(posedge clk)
-	begin
-		if (ms == M_WRDW && m_rvalid) wc_m[mw_a[10:3]] <= {mw_a[20:11], m_rdata};
-		wc_q <= wc_m[w_addr[10:3]];
-	end
+	typedef enum logic [3:0] { M_IDLE, M_HIT, M_ARD, M_ARDW, M_AWR, M_FILL, M_FILLW, M_DC } mst_t;
 	// The ARM's data reads go through a cache of 64 DDR3 words kept the same way (a write to sound RAM by anyone
 	// empties the word's entry, one during the read that would fill it keeps it empty, and the ARM's own write empties it
 	// at once): its sound driver polls its command queues in sound RAM most of the time, and every read was a DDR3 round
@@ -280,11 +311,9 @@ module aica_top
 	mst_t ms;
 	always_ff @(posedge clk)
 	begin
-		if (ms == M_ARDW && m_rvalid) dc_m[a_addr[8:3]] <= {a_addr[20:9], m_rdata};
+		if (ms == M_ARDW && e_rvalid) dc_m[a_addr[8:3]] <= {a_addr[20:9], m_rdata};
 		dc_q <= dc_m[a_addr[8:3]];
 	end
-	logic [20:0] mw_a;                  // the voice's byte address
-	logic        mw_b;
 	logic [1:0]  fb;                    // fill beats in
 	logic [7:0]  ic_wa;
 	logic [63:0] ic_wd;
@@ -301,33 +330,29 @@ module aica_top
 
 	always_comb
 	begin
-		m_rd = 1'b0; m_we = 1'b0; m_burst = 8'd1; m_wdata = {a_wdata, a_wdata}; m_be = 8'h00;
-		m_addr = SND_BASE + {8'd0, a_addr[20:3]};
+		e_rd = 1'b0; e_we = 1'b0; e_burst = 8'd1; e_wdata = {a_wdata, a_wdata}; e_be = 8'h00;
+		e_addr = SND_BASE + {8'd0, a_addr[20:3]};
 		case (ms)
-			M_WRD: begin m_rd = 1'b1; m_addr = SND_BASE + {8'd0, mw_a[20:3]}; end
-			M_ARD: m_rd = 1'b1;
+			M_ARD: e_rd = 1'b1;
 			M_AWR:
 			begin
-				m_we = 1'b1;
-				if (a_byte) m_be = 8'd1 << a_addr[2:0];
-				else m_be = a_addr[2] ? 8'hF0 : 8'h0F;
+				e_we = 1'b1;
+				if (a_byte) e_be = 8'd1 << a_addr[2:0];
+				else e_be = a_addr[2] ? 8'hF0 : 8'h0F;
 			end
-			M_FILL: begin m_rd = 1'b1; m_burst = 8'd4; m_addr = SND_BASE + {8'd0, a_addr[20:5], 2'd0}; end
+			M_FILL: begin e_rd = 1'b1; e_burst = 8'd4; e_addr = SND_BASE + {8'd0, a_addr[20:5], 2'd0}; end
 			default: ;
 		endcase
 	end
 
 	always_ff @(posedge clk)
 	begin
-		w_ack <= 1'b0;
 		arm_mack <= 1'b0;
 		ic_we <= 1'b0;
-		if (snd_wr && (ms == M_WRD || ms == M_WRDW) && snd_wr_word[7:0] == mw_a[10:3]) wc_taint <= 1'b1;
 		if (snd_wr && (ms == M_ARD || ms == M_ARDW) && snd_wr_word[5:0] == a_addr[8:3]) dc_taint <= 1'b1;
 		case (ms)
 			M_IDLE:
-				if (w_req && !w_ack) begin mw_a <= w_addr; mw_b <= w_byte; ms <= M_WC; end
-				else if (a_req && !arm_reg && !a_ack && !arm_mack)
+				if (a_req && !arm_reg && !a_ack && !arm_mack)
 				begin
 					if (a_fetch) ms <= M_HIT;
 					else if (a_we) ms <= M_AWR;
@@ -339,36 +364,15 @@ module aica_top
 					arm_rd <= a_addr[2] ? ic_q[63:32] : ic_q[31:0]; arm_mack <= 1'b1; ms <= M_IDLE;
 				end
 				else ms <= M_FILL;
-			M_WC:                                        // wc_q holds the entry of the word now
-				if (wc_v[mw_a[10:3]] && wc_q[73:64] == mw_a[20:11])
-				begin
-					logic [15:0] h;
-					h = wc_q[16 * mw_a[2:1] +: 16];
-					w_data <= mw_b ? {8'd0, mw_a[0] ? h[15:8] : h[7:0]} : h;
-					w_ack <= 1'b1;
-					ms <= M_IDLE;
-				end
-				else begin wc_taint <= 1'b0; ms <= M_WRD; end
-			M_WRD: if (!m_busy) ms <= M_WRDW;
-			M_WRDW:
-				if (m_rvalid)
-				begin
-					logic [15:0] h;
-					h = m_rdata[16 * mw_a[2:1] +: 16];
-					w_data <= mw_b ? {8'd0, mw_a[0] ? h[15:8] : h[7:0]} : h;
-					w_ack <= 1'b1;
-					wc_v[mw_a[10:3]] <= !wc_taint && !(snd_wr && snd_wr_word[7:0] == mw_a[10:3]);
-					ms <= M_IDLE;
-				end
 			M_DC:                                        // dc_q holds the entry of the word now
 				if (dc_v[a_addr[8:3]] && dc_q[75:64] == a_addr[20:9])
 				begin
 					arm_rd <= a_addr[2] ? dc_q[63:32] : dc_q[31:0]; arm_mack <= 1'b1; ms <= M_IDLE;
 				end
 				else begin dc_taint <= 1'b0; ms <= M_ARD; end
-			M_ARD: if (!m_busy) ms <= M_ARDW;
+			M_ARD: if (!e_busy) ms <= M_ARDW;
 			M_ARDW:
-				if (m_rvalid)
+				if (e_rvalid)
 				begin
 					arm_rd <= a_addr[2] ? m_rdata[63:32] : m_rdata[31:0];
 					arm_mack <= 1'b1;
@@ -376,16 +380,16 @@ module aica_top
 					ms <= M_IDLE;
 				end
 			M_AWR:
-				if (!m_busy)
+				if (!e_busy)
 				begin
 					if (ic_tag[a_line] == a_addr[20:11]) ic_v[a_line] <= 1'b0;
 					dc_v[a_addr[8:3]] <= 1'b0;
 					arm_mack <= 1'b1;
 					ms <= M_IDLE;
 				end
-			M_FILL: if (!m_busy) begin fb <= 2'd0; ms <= M_FILLW; end
+			M_FILL: if (!e_busy) begin fb <= 2'd0; ms <= M_FILLW; end
 			M_FILLW:
-				if (m_rvalid)
+				if (e_rvalid)
 				begin
 					// a beat a clock, as they come
 					ic_we <= 1'b1; ic_wa <= {a_line, fb}; ic_wd <= m_rdata;
@@ -401,9 +405,8 @@ module aica_top
 			default: ms <= M_IDLE;
 		endcase
 		if (armrst) ic_v <= '0;
-		if (snd_wr) wc_v[snd_wr_word[7:0]] <= 1'b0;         // (after the fill above: the write wins)
 		if (snd_wr) dc_v[snd_wr_word[5:0]] <= 1'b0;
-		if (rst) begin ms <= M_IDLE; ic_v <= '0; wc_v <= '0; dc_v <= '0; end
+		if (rst) begin ms <= M_IDLE; ic_v <= '0; dc_v <= '0; end
 	end
 	assign a_ack = arm_mack || a_rack;
 	assign a_rdata = a_rack ? {16'd0, g_rd} : arm_rd;

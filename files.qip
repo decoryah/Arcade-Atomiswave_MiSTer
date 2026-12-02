@@ -56,6 +56,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/aw2d_scanout.sv
 
 # the AICA
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/bram_be.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/aica_wcache.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/aica_top.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/aica_arm.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/aica_intc.sv
