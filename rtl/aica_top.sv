@@ -420,7 +420,10 @@ module aica_top
 			4'd13: return 16'sd16384; 4'd14: return 16'sd23170; default: return 16'sd32767;
 		endcase
 	endfunction
-	// in three clocks (81 MHz): the mono mix, the master volume's products, the shift and clamp
+	// in three clocks (81 MHz): the mono mix, the master volume's products, the shift and clamp. The output is the mix
+	// at half (-6 dB) before the clamp: at Flycast's level the games' loudest scenes go past full scale (thousands of
+	// clipped samples a second in The Rumble Fish 2's demo fight, by the audio build; the owner heard it clip on both
+	// setups, better with the core volume two steps down, which cannot undo a clip made in here)
 	logic signed [31:0] ml, mr;
 	logic signed [47:0] pl, pr;
 	logic [2:0] mph;
@@ -443,7 +446,7 @@ module aica_top
 		if (mph[1])
 		begin
 			logic signed [31:0] l, r;
-			l = 32'(pl >>> 15); r = 32'(pr >>> 15);
+			l = 32'(pl >>> 16); r = 32'(pr >>> 16);    // (>>> 15, then -6 dB)
 			if (common0[8]) begin l = l >>> 2; r = r >>> 2; end
 			audio_l <= (l > 32'sd32767) ? 16'sd32767 : (l < -32'sd32768) ? -16'sd32768 : 16'(l);
 			audio_r <= (r > 32'sd32767) ? 16'sd32767 : (r < -32'sd32768) ? -16'sd32768 : 16'(r);

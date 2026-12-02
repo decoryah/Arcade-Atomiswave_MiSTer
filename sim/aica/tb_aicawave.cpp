@@ -2,7 +2,7 @@
 // voices' output checked sample by sample against the C++ model (voice.h). The bench sets up voices through the SH-4's
 // register port, from random loops in sound RAM (PCM16, PCM8, ADPCM, various pitches and pans, quiet enough never to
 // clip), keys them on together and compares audio_l/audio_r with the model's mix at every pass (MVOL 15, so the output
-// is the mix). DDR3 is busy at random and answers reads after a random delay; the ARM runs a copy loop elsewhere in
+// is the mix at -6 dB). DDR3 is busy at random and answers reads after a random delay; the ARM runs a copy loop elsewhere in
 // sound RAM (its misses compete for the engine, its writes empty wave-cache entries of other lines).
 //  - Phase 1, exact: now and then, between two passes, other masters write random words into the voices' loops (as
 //    the SH-4 streams music), in DDR3 and the model at once. Every sample must match.
@@ -55,6 +55,7 @@ static void onPass()
 		model.v[v].step(l, r, x, false);
 		vl[v] = l; vr[v] = r; ml += l; mr += r;
 	}
+	ml >>= 1; mr >>= 1;                                 // aica_top's output: the mix at -6 dB, then clamped
 	ml = std::max(-32768, std::min(32767, ml)); mr = std::max(-32768, std::min(32767, mr));
 	passes++;
 	if (skip > 0) { skip--; skipped++; }
