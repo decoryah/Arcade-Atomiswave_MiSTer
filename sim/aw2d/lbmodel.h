@@ -199,6 +199,8 @@ struct LbModel {
     Vert S[4];                              // the strip's last three vertices, and the one arriving
     Vert fv;                                // a textured vertex with float colours, waiting for its second half
     int cnt = 0;
+    int tri = 0;                            // the strip's triangles so far: every other one's corners turn the other way
+    int nCulled = 0;                        // triangles culled by orientation (the ISP word's cull mode 2 or 3)
     uint32_t wbuf[8];
     int wn = 0;
     uint32_t recPtr = 0;
@@ -210,7 +212,7 @@ struct LbModel {
         prims.clear(); primAddr.clear();
         nop.assign(TW * TH, 0); ntr.assign(TW * TH, 0);
         recPtr = recBase;
-        list = -1; kind = K_NONE; half = H_NONE; cnt = 0; wn = 0;
+        list = -1; kind = K_NONE; half = H_NONE; cnt = 0; tri = 0; wn = 0;
     }
     uint64_t nPut = 0;                      // words written
     void put(uint32_t a, uint64_t d) { if (a >= lm.size()) lm.resize(a + 1, 0); lm[a] = d; nPut++; }
@@ -232,7 +234,7 @@ struct LbModel {
     }
 
     // ---------------------------------------------------------------------------------------- parameters
-    void flush() { if (cnt == 3) { cFlush++; emit(false); } cnt = 0; }     // three vertices of a strip that never ended
+    void flush() { if (cnt == 3) { cFlush++; emitS(false); } cnt = 0; tri = 0; }   // three vertices of a strip that never ended
     void param(const uint32_t *w)
     {
         if (half != H_NONE) {
@@ -380,22 +382,24 @@ struct LbModel {
             S[1] = S[2]; S[2] = S[3];
             emit(false);
         }
-        cnt = 0;
+        cnt = 0; tri = 0;
     }
 
     // ---------------------------------------------------------------------------------------- strips
     void shift(const Vert& v) { S[0] = S[1]; S[1] = S[2]; S[2] = v; }
+    // a strip's triangle (or its rectangle of two), the odd ones culled the other way round
+    void emitS(bool rect) { emit(rect, tri & 1); tri++; }
     void vertexIn(const Vert& v)
     {
         if (cnt < 3) {
             shift(v); cnt++;
-            if (cnt == 3 && v.eos) emit(false);
+            if (cnt == 3 && v.eos) emitS(false);
         } else if (cnt == 3) {
             S[3] = v;
-            if (v.eos && isRect(false)) emit(true);
-            else { emit(false); shift(v); cnt = 4; emit(false); }
-        } else { shift(v); emit(false); }
-        if (v.eos) cnt = 0;
+            if (v.eos && isRect(false)) emitS(true);
+            else { emitS(false); shift(v); cnt = 4; emitS(false); }
+        } else { shift(v); emitS(false); }
+        if (v.eos) { cnt = 0; tri = 0; }
     }
     bool gouraud() const { return kind == K_POLY && ((gpcw >> 1) & 1); }
     static int ch(uint32_t c, int k) { return (c >> (24 - 8 * k)) & 255; }     // a r g b
@@ -439,8 +443,8 @@ struct LbModel {
         if (q > 0x1ffffff) { q = 0x1ffffff; nClamped++; }
         return neg ? -(int32_t)q : (int32_t)q;
     }
-    // the triangle S[0..2], or the rectangle S[0..3]
-    void emit(bool rect)
+    // the triangle S[0..2], or the rectangle S[0..3]; odd: an odd triangle of its strip (a sprite's are even)
+    void emit(bool rect, bool odd = false)
     {
         const Vert *q = S;
         Prim p{};
@@ -471,6 +475,14 @@ struct LbModel {
         const int64_t det = dx1 * dy2 - dx2 * dy1;
         if (far) nFar++;
         if (det == 0) { nDegenerate++; return; }
+        // Culling by orientation, as the chip (and Flycast) does: the ISP word's cull mode 2 drops a triangle whose
+        // area (det, corners as sent; the far corners' turning round and scale keep its sign) is negative, 3 one whose
+        // area is positive, the other way round for every other triangle of a strip, whose corners turn the other way.
+        // A sprite (A B C, A C D) as a strip's first triangle. Games cull their models' back faces and triangles that
+        // cross behind the camera (corners far off screen; Demolish Fist's intro 1,855 in 91 captured frames). The
+        // mode's "small" test (|area| below FPU_CULL_VAL) is not done: such a triangle covers a pixel centre only rarely.
+        const int cm = (isp >> 27) & 3;
+        if (cm >= 2 && ((odd ^ (cm & 1)) ? det > 0 : det < 0)) { nCulled++; return; }
         // the pixels whose centres are inside the bounding box
         const int32_t xl = std::min(q[0].x, std::min(q[1].x, q[2].x)), xh = std::max(q[0].x, std::max(q[1].x, q[2].x));
         const int32_t yl = std::min(q[0].y, std::min(q[1].y, q[2].y)), yh = std::max(q[0].y, std::max(q[1].y, q[2].y));

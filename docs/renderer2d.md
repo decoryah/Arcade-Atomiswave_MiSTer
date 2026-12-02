@@ -111,7 +111,8 @@ what the tile core reads: a record per primitive, an entry per primitive and til
   and become the headers at the picture's end. A tile holds at most 1023 entries; the longest list in the 2D games'
   captured frames is 113 (Maximum Speed), in the 3D ones 836 (Demolish Fist's intro, after leaving out the
   triangles within 2 x 2 pixels that cover none of their centres: 1,349 with them).
-- **Not in it:** culling and user clipping (the nine games ask for neither, see below), the punch-through list's
+- **Not in it:** the cull modes' small-area test and user clipping (culling by orientation is done since 2026-12-02:
+  the last section), the punch-through list's
   alpha test (the list is drawn as opaque; the games leave it empty), the background plane (the bench gives the
   core its colour). A triangle with a corner beyond 1,024 pixels from the origin is left out, because its edge
   values would not fit the core's 32 bits; no captured frame has one.
@@ -668,3 +669,20 @@ goes first (the coming field's when they hold the same, as before, so the 2D gam
 -loop` now reports how far apart the two parities' pictures get: a Dolphin Blue frame with the DDR3 model slowed (`-busy
 30 -lat 60`) was 29 pictures apart with one parity never drawn, and is 1 apart now; the 2D games' loops and all 58
 captured frames (`pvr_all.sh`) are as before.
+
+## Culling (2026-12-02)
+
+The ISP word's bits 28:27 give a polygon's cull mode: 0 none, 1 drop a triangle whose area is below `FPU_CULL_VAL`
+(the "small" test), 2 also drop one whose area is negative, 3 one whose area is positive; the sign is the other way round
+for a strip's odd triangles, whose corners turn the other way. The list builder now culls by orientation (modes 2 and
+3): a triangle's determinant (corners as sent; the far corners' turning round and scale keep its sign) against the mode,
+flipped by the triangle's place in its strip (a sprite's two count as a strip's first). The model (`lbmodel.h`) does the
+same, and the RTL equals it on the random streams (whose ISP words are random, cull modes included) and on all 544
+captured streams, normal and 240p. The small test is not done.
+
+What the captured frames ask for (`cull.py`, Flycast's rule, over `~/awprof/dumps*`): no Atomiswave polygon asks for
+culling by orientation. The 3D games use mode 1, and its small test would drop slivers whose area is below the register's
+value: 40,517 of Demolish Fist's intro's 546,313 triangles (91 frames), 6,536 of 209,340 in `dumps3g`, 516 of NGBC's
+22,058, 204 of the 2D games' 17,214. The list builder already leaves out a triangle within 2 x 2 pixels that covers none
+of their centres; whether the longer slivers show is not measured yet. So the change draws every captured Atomiswave frame
+as before; it is there for the scenes and games the captures do not hold.

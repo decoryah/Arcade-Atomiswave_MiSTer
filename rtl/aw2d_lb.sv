@@ -18,7 +18,7 @@
 //   - a primitive takes the depth of its first vertex (its entries are sorted by it); a triangle whose corners'
 //     depths differ also gets a depth plane (block floating point: the corners' depths as integers on the scale
 //     of the largest, whose 24-bit mantissa they become; its exponent in the record) and is tested per pixel.
-//     Culling and user clipping are not done.
+//     Culling by orientation is done (the ISP word's cull modes 2 and 3; not the "small" test); user clipping is not.
 //   - with p240 the picture is for 240p: the tile core draws the even lines only, every frame, so each is sampled
 //     one line further down than its centre, in the middle of the line pair it stands for, and every texture is
 //     filtered vertically. A sprite drawn a texel a pixel then shows the average of the pair's two lines. In a
@@ -322,6 +322,13 @@ module aw2d_lb (
     reg   [9:0]  x0p, x1p;
     reg   [8:0]  y0p, y1p;
     reg signed [50:0] det;
+    // Culling by orientation (the ISP word's cull mode 2 drops a triangle whose area, det, is negative, 3 one whose
+    // area is positive; the other way round for an odd triangle of its strip, whose corners turn the other way; a
+    // sprite's two as a strip's first): spar is the triangle's place in its strip, odd or even. The far corners'
+    // turning round and scale keep det's sign. The mode's "small" test (|area| below FPU_CULL_VAL) is not done.
+    reg          spar;
+    wire         c_odd  = !sprite && spar;
+    wire         culled = isp_r[28] && ((c_odd ^ isp_r[27]) ? !det[50] : det[50]);
     reg  [49:0]  den;
     reg   [1:0]  ek;
     reg   [4:0]  beats;
@@ -664,14 +671,14 @@ module aw2d_lb (
 
         if (rst) begin
             st <= M_RX; lw_valid <= 1'b0; in_list <= 1'b0; kind <= K_NONE; half <= H_NONE; wi <= 3'd0; cnt <= 3'd0;
-            dv_inf <= 1'b0; pn_v <= 1'b0;
+            spar <= 1'b0; dv_inf <= 1'b0; pn_v <= 1'b0;
             fin_pend <= 1'b0; int_pend <= 1'b0; s_k <= 1'b0; s_f <= 1'b0; c2_v <= 1'b0; dropped <= 16'd0; vbad <= 4'd0;
             s_o <= 1'b0; s_ko <= 1'b0; ofs_pend <= 1'b0; s_c <= 1'b0;
             rot_c <= 2'd0; rotd <= 1'b0; c1_r <= 1'b0; c2_r <= 1'b0;
             for (i = 0; i < 4; i = i + 1) begin face[i] <= 8'hff; fofs[i] <= 8'h00; end
         end else if (start) begin
             st <= M_CLEAR; ci <= 9'd0; in_list <= 1'b0; kind <= K_NONE; half <= H_NONE; wi <= 3'd0; cnt <= 3'd0;
-            fin_pend <= 1'b0; rec_ptr <= rec_base; dropped <= 16'd0;
+            spar <= 1'b0; fin_pend <= 1'b0; rec_ptr <= rec_base; dropped <= 16'd0;
         end else begin
         case (st)
             M_CLEAR: begin
@@ -780,7 +787,7 @@ module aw2d_lb (
                     st    <= M_RX;
                     cur   <= C_IGN;
                     nhalf <= H_NONE;
-                    if (pc_para != 3'd7) cnt <= 3'd0;
+                    if (pc_para != 3'd7) begin cnt <= 3'd0; spar <= 1'b0; end
                     case (pc_para)
                         3'd0: begin in_list <= 1'b0; kind <= K_NONE; eol <= 1'b1; eol_list <= pc_list; end
                         3'd4, 3'd5: begin
@@ -848,7 +855,7 @@ module aw2d_lb (
                 else st <= M_RX;
             end
             M_VDONE: begin
-                if (eos) cnt <= 3'd0;
+                if (eos) begin cnt <= 3'd0; spar <= 1'b0; end
                 st <= M_RX;
             end
             // a strip of four or a sprite: one rectangle?
@@ -930,7 +937,7 @@ module aw2d_lb (
                 sdet  <= det[50];
                 den   <= det[50] ? -det[49:0] : det[49:0];
                 beats <= 5'd0;
-                st <= (bad_r || empty_r || det == 51'sd0 || rec_ptr + 24'd32 > rec_end) ? E_DONE : pz_r ? P_SH : E_H0;
+                st <= (bad_r || empty_r || det == 51'sd0 || culled || rec_ptr + 24'd32 > rec_end) ? E_DONE : pz_r ? P_SH : E_H0;
                 pk <= 3'd0;
             end
             // perspective: the scales, then u and v times the depth for the three corners, one product a clock
@@ -1054,14 +1061,15 @@ module aw2d_lb (
             else begin
                 pz_r <= 1'b0;
                 rotd <= 1'b0; c1_r <= 1'b0; c2_r <= 1'b0;
+                spar <= !spar;                      // the strip's next triangle
                 if (again) begin
                     // the second triangle of four vertices: of a strip, or of a sprite's fan
                     again <= 1'b0; cnt <= 3'd4; fan <= sprite; after <= AF_EMIT; st <= M_SHIFT;
                 end else begin
                     case (ret)
-                        R_PCW:   begin cnt <= 3'd0; st <= M_PCW; end
-                        R_FIN:   begin cnt <= 3'd0; st <= M_RX; end
-                        default: begin if (eos) cnt <= 3'd0; st <= M_RX; end
+                        R_PCW:   begin cnt <= 3'd0; spar <= 1'b0; st <= M_PCW; end
+                        R_FIN:   begin cnt <= 3'd0; spar <= 1'b0; st <= M_RX; end
+                        default: begin if (eos) begin cnt <= 3'd0; spar <= 1'b0; end st <= M_RX; end
                     endcase
                 end
             end

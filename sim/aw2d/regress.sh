@@ -47,7 +47,7 @@ $L -scenes 8 -polys 1000 -seed 77 -small -busy 40 -gap 40 -quiet | tail -n 1
 echo "== list builder: game streams, RTL against model"
 : > "$OUT/streams.txt"
 for d in ~/awprof/dumps/*.dump*.bin; do
-	printf '%-26s %s\n' "$(basename "$d" .bin)" "$($L -dump "$d" -quiet | tail -n 1)" >> "$OUT/streams.txt"
+	printf '%-26s %s\n' "$(basename "$d" .bin)" "$($L -dump "$d" -quiet | grep "words differ" | tail -n 1)" >> "$OUT/streams.txt"
 done
 echo "streams: $(wc -l < "$OUT/streams.txt"), with 0 words differ: $(grep -c '; 0 words differ' "$OUT/streams.txt")"
 grep -v '; 0 words differ' "$OUT/streams.txt" | cut -c1-200
@@ -66,7 +66,7 @@ $L -scenes 8 -polys 1500 -seed 5 -small -p240 -busy 30 -gap 30 -quiet | tail -n 
 : > "$OUT/streams_p240.txt"
 for d in ~/awprof/dumps/*.dump*.bin; do
 	printf '%-26s %s
-' "$(basename "$d" .bin)" "$($L -dump "$d" -p240 -quiet | tail -n 1)" >> "$OUT/streams_p240.txt"
+' "$(basename "$d" .bin)" "$($L -dump "$d" -p240 -quiet | grep "words differ" | tail -n 1)" >> "$OUT/streams_p240.txt"
 done
 echo "streams: $(wc -l < "$OUT/streams_p240.txt"), with 0 words differ: $(grep -c '; 0 words differ' "$OUT/streams_p240.txt")"
 bash $S/frames.sh "$OUT/frames_p240" -ta -p240 > "$OUT/frames_p240.txt" 2>&1

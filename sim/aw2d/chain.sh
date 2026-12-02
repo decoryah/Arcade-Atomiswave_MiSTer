@@ -12,7 +12,7 @@ n=0; ok=0; same=0
 for d in ~/awprof/dumps/*.dump*.bin; do
 	f=$(basename "$d" .bin)
 	n=$((n + 1))
-	a=$($L -dump "$d" -quiet -lmout "$OUT/lists.bin" | tail -n 1)
+	a=$($L -dump "$d" -quiet -lmout "$OUT/lists.bin" | grep "words differ" | tail -n 1)
 	b=$($B -dump "$d" -lists "$OUT/lists.bin" -ppm "$OUT/$f.ppm" -quiet 2>&1 | tail -n 1)
 	if echo "$a" | grep -q '; 0 words differ' && echo "$b" | grep -q ' 0 pixels differ'; then ok=$((ok + 1)); else echo "$f: $a | $b" | cut -c1-300; fi
 	if [ -n "$REF" ] && cmp -s "$OUT/$f.ppm" "$REF/$f.ppm"; then same=$((same + 1)); fi

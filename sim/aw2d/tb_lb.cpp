@@ -338,9 +338,9 @@ int main(int argc, char **argv)
         printf("%zu words in, %llu primitives, %llu entries; %llu clocks; %llu words differ\n", words.size(),
                (unsigned long long)totalPrims, (unsigned long long)totalEntries, (unsigned long long)(cycles - c0),
                (unsigned long long)differ);
-        printf("left out: %d without area, %d off screen, %d within 2 x 2 pixels covering none, %d out of range, %d large "
-               "triangles, %d vertices of formats not read\n", model.nDegenerate, model.nEmpty, model.nSubpix, model.nBad,
-               model.nBig, model.nUnsup);
+        printf("left out: %d without area, %d culled, %d off screen, %d within 2 x 2 pixels covering none, %d out of range, "
+               "%d large triangles, %d vertices of formats not read\n", model.nDegenerate, model.nCulled, model.nEmpty,
+               model.nSubpix, model.nBad, model.nBig, model.nUnsup);
         printf("by list: opaque %d, translucent %d, punch-through %d\n", model.nList[0], model.nList[2], model.nList[4]);
         if (doProf) {
             uint64_t t = 0;
@@ -354,10 +354,10 @@ int main(int argc, char **argv)
             printf("in them: %d sprites as a rectangle, %d as two triangles; %d primitives with gradients; %d vertices with "
                    "intensity colours, %d with float colours, %d with 16-bit texture coordinates; %d strips ended by another "
                    "parameter; %d long polygon parameters; %d modifier volume parameters; %d triangles with far corners; "
-                   "left out: %d without area, %d off screen, %d triangles within 2 x 2 pixels covering none, %d out of "
+                   "left out: %d without area, %d culled, %d off screen, %d triangles within 2 x 2 pixels covering none, %d out of "
                    "range, %d large triangles, %d vertices of formats not read; %d steps clamped\n",
                    model.cSpriteRect, model.cSpriteFan, model.cGrad, model.cIntensity, model.cFloat, model.cUv16, model.cFlush,
-                   model.cGlobal64, model.cModVol, model.nFar, model.nDegenerate, model.nEmpty, model.nSubpix, model.nBad,
+                   model.cGlobal64, model.cModVol, model.nFar, model.nDegenerate, model.nCulled, model.nEmpty, model.nSubpix, model.nBad,
                    model.nBig, model.nUnsup, model.nClamped);
         printf("%d streams, %llu words in, %llu primitives, %llu entries, %llu words of list memory checked, %llu differ; %llu clocks\n",
                scenes, (unsigned long long)totalWords, (unsigned long long)totalPrims, (unsigned long long)totalEntries,
