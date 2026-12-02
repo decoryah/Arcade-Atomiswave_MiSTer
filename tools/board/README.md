@@ -34,4 +34,9 @@ without anyone at the board. Screenshots need the build with the HDMI scaler; th
 - `awslow.py [idle_lo-idle_hi]` (on a debug build's log): what limits a stretch, field by field: instructions, clocks an
   instruction, PC samples outside the game's idle loop (busy to the field's end: the CPU), STARTRENDERs, the renderer's
   drawing clocks against a field (longer: the renderer).
+- `awaud.py <seconds> <out.wav> [<mra> <delay s>]` (on the board, python3): records what the core sends to the speakers,
+  from an audio build (`AW_DBGLOG` and `AW_AUDLOG` in the qsf): the log's ring then holds a record a sample (44.1 kHz,
+  {left, right}) and the vertical blank's counter records. Writes a 16-bit stereo WAV and `<out>.fields` (a line a field:
+  the sample it fell after, the sound chip's sample ticks and voice passes), and prints the samples taken a second, any
+  loss, the peak and the clipped samples.
 - Main RAM read through `/dev/mem` may be behind the CPU: what its write-back operand cache holds is not written yet.

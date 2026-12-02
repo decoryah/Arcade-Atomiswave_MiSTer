@@ -159,6 +159,7 @@ module aw_sys
 	logic [2:0]  fill_ev;                // the CPU's caches: an instruction fill, an operand fill, a write-back
 	logic        sw_q;
 	logic [25:0] sw_w;
+	logic        audio_tick;             // the AICA's new sample (an audio build logs it, AW_AUDLOG)
 	sh4_l2 #(.AL(SD_AL)) u_l2 (.clk(clk_cpu), .rst(rst_sys_c), .cpu_rst_n(rst_cpu_n), .dis(l2_dis), .C(CC), .B(CB),
 		.b_pair(cb_pair), .b_data2(cb_data2), .tok_valid, .tok_all, .tok_idx, .tok_take, .dbg_ev(l2_ev));
 	cpu_bridge #(.PCLK_NUM(PCLK_NUM), .PCLK_DEN(PCLK_DEN), .PCLK_RT(PCLK_RT), .MAIN_BASE(MAIN_BASE)) u_bridge (
@@ -263,9 +264,18 @@ module aw_sys
 		(dsx == 5'd23) ? dn_await : (dsx == 5'd17) ? pvr_dbg[127:96] :
 		(dsx == 5'd18) ? pvr_dbg[95:64] : (dsx == 5'd19) ? pvr_dbg[63:32] : (dsx == 5'd20) ? pvr_dbg[31:0] :
 		(dsx == 5'd21) ? {8'd0, snap_dbg} : (dsx >= 5'd10) ? dh[4'(dsx - 5'd3)] : dh[dsx[2:0] - 3'd1];
+`ifdef AW_AUDLOG
+	// an audio build (AW_DBGLOG and AW_AUDLOG): the ring holds the sound chip's output instead, a record a sample
+	// (44.1 kHz), address A0D10, data {left, right} as the core sends them on, for tools/board/awaud.py; at each
+	// vertical blank the same counter records as above (FFFF01..), so the samples can be placed against the fields
+	dbg_log u_dbglog (.clk, .rst(rst_core), .ev(audio_tick || dl_st), .ev_we(1'b1),
+		.ev_addr(audio_tick ? 24'hA0D10 : {19'h7FFF8, dsx}),
+		.ev_data(audio_tick ? {audio_l, audio_r} : dl_d),
+`else
 	dbg_log u_dbglog (.clk, .rst(rst_core), .ev(r_ack || dl_st || pcs_st), .ev_we(r_ack ? r_we : 1'b1),
 		.ev_addr(r_ack ? r_addr[23:0] : dl_st ? {19'h7FFF8, dsx} : 24'hFFFF20),
 		.ev_data(r_ack ? (r_we ? r_wdata : r_rdata) : dl_st ? dl_d : pc_s2),
+`endif
 		.vblank, .m_rd(m_rd[15]), .m_we(m_we[15]), .m_addr(m_addr[15]), .m_burst(m_burst[15]), .m_wdata(m_wdata[15]),
 		.m_be(m_be[15]), .m_busy(m_busy[15]));
 `endif
@@ -370,7 +380,6 @@ module aw_sys
 	);
 
 	// the AICA
-	logic        audio_tick;
 	logic [63:0] aica_dbg;
 	aica_top #(.CLK_HZ(CLK_HZ)) u_aica (
 		.clk, .rst,
