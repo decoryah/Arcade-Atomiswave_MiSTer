@@ -38,5 +38,8 @@ without anyone at the board. Screenshots need the build with the HDMI scaler; th
   from an audio build (`AW_DBGLOG` and `AW_AUDLOG` in the qsf): the log's ring then holds a record a sample (44.1 kHz,
   {left, right}) and the vertical blank's counter records. Writes a 16-bit stereo WAV and `<out>.fields` (a line a field:
   the sample it fell after, the sound chip's sample ticks and voice passes), and prints the samples taken a second, any
-  loss, the peak and the clipped samples.
+  loss, the peak and the clipped samples. A debug build's placement may not run at 115.7 MHz (the first audio build
+  looped on an illegal instruction there, so the sound never started): record at 101 MHz, the game's CFG byte 1 set to
+  2 for the recording and put back after. Passes made against sample ticks (`.fields`, the last two columns) show
+  whether the voice engine keeps up.
 - Main RAM read through `/dev/mem` may be behind the CPU: what its write-back operand cache holds is not written yet.
