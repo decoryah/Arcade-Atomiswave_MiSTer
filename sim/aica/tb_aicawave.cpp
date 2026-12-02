@@ -179,7 +179,7 @@ static std::vector<Loop> loops;
 int main(int argc, char **argv)
 {
 	Verilated::commandArgs(argc, argv);
-	long samples = 400000; int nv = 32; bool arm = true, nowrites = false, phase1only = false;
+	long samples = 400000, keyRounds = 600; int nv = 32; bool arm = true, nowrites = false, phase1only = false;
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-samples")) samples = atol(argv[++i]);
 		else if (!strcmp(argv[i], "-seed")) rs ^= strtoull(argv[++i], nullptr, 0) * 0x2545F4914F6CDD1Dull;
@@ -189,6 +189,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "-noarm")) arm = false;
 		else if (!strcmp(argv[i], "-nowrites")) nowrites = true;
 		else if (!strcmp(argv[i], "-phase1")) phase1only = true;
+		else if (!strcmp(argv[i], "-keys")) keyRounds = atol(argv[++i]);
 	}
 	model.ram.assign(2 << 20, 0);
 	// the ARM's copy loop (tb_aicamem's): 0x10000 to 0x20100, 256 bytes round and round
@@ -297,6 +298,52 @@ int main(int argc, char **argv)
 			if (!any) break;
 		}
 	}
+	// Phase 3, key events at any clock (the ARM writes KYONEX whenever its driver runs, not between passes): each round
+	// keys every voice on, or off, by one KYONEX at a random clock; the outputs are not compared from here on (the engine
+	// takes an event when the voice next comes up, the model at once: a sample apart). After 400 quiet passes (the
+	// releases over) the voices playing must be the model's: a lost key-off leaves a voice looping (the held notes the
+	// owner heard at the end of a song, 2026-12-02), a lost key-on a voice silent.
+	long keyBad = 0, keyEvents = 0;
+	if (keyRounds && !phase1only) {
+		printf("phase 3 from pass %ld\n", passes);
+		setup(true);
+		keyAll(true);
+		skip = 1 << 30;
+		for (long r = 0; r < keyRounds; r++) {
+			// all on, or all off (alternating), by one KYONEX at a random clock: it is the last event for a while, so a
+			// lost one is not made good by the next (each KYONEX applies every voice's KYONB)
+			const uint32_t on = (r & 1) ? 0u : 1u;
+			for (int v = 0; v < nv; v++) {
+				const uint32_t r0 = (uint32_t)(model.reg[0x80 * v] | model.reg[0x80 * v + 1] << 8) & ~(3u << 14);
+				regWrite(0x80 * v, r0 | (on << 14));
+			}
+			const int d = (int)(rnd() % 1900);
+			for (int i = 0; i < d; i++) tick();
+			regWrite(0x00, (1u << 15) | ((model.reg[0] | model.reg[1] << 8) & 0x7fff));
+			keyEvents++;
+			for (int k = 0; k < 400; k++) pass();
+			const uint64_t env = t->rootp->aica_top__DOT__u_voices__DOT__env;
+			int off = 0;
+			for (int v = 0; v < 64; v++)
+				if (model.v[v].enabled != (bool)((env >> v) & 1)) {
+					if (keyBad < 8) printf("round %ld: voice %d %s in the engine, %s in the model\n", r, v,
+										   (env >> v) & 1 ? "playing" : "silent", model.v[v].enabled ? "playing" : "silent");
+					keyBad++; off++;
+				}
+			if (off) {                                   // in step again: everything off, between passes
+				keyAll(false);
+				for (int k = 0; k < 20000; k++) {
+					pass();
+					bool any = false;
+					for (int v = 0; v < 64; v++) any = any || model.v[v].enabled;
+					if (!any) break;
+				}
+				keyAll(true);
+			}
+		}
+		printf("phase 3: %ld KYONEX writes at random clocks, %ld voices ended in the wrong state\n", keyEvents, keyBad);
+	}
+	if (keyBad) bad += keyBad;
 	printf("%s: %ld passes, %ld compared, %ld differ (%ld skipped after collisions); %ld words rewritten between passes, "
 		   "%ld while their line was filled; %llu DDR3 reads, %llu clocks (%.0f a pass)\n", bad ? "FAIL" : "PASS", passes,
 		   compared, bad, skipped, between, collide, (unsigned long long)ddrReads, (unsigned long long)clk,

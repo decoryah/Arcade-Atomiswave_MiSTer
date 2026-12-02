@@ -276,6 +276,17 @@ module aica_voices (
     logic        kyonb_clr;
 
     always_ff @(posedge clk) begin
+        // A register write may come in any clock (the ARM's driver writes whenever it runs), the one that loads its
+        // voice too: the voice then takes the write's key events and LFO reload along with those pending, or they
+        // were lost (cleared with the pending ones as the voice took them). A lost key-off left a looping voice
+        // playing until the next KYONEX: the held notes at a song's end (Fist of the North Star's title song, NeoGeo
+        // Battle Coliseum before its rankings; the owner, 2026-12-02; sim/aica/tb_aicawave.cpp, phase 3).
+        logic        kx, lw;
+        logic [63:0] kb;
+        kb = kyonb;
+        if (wreg && wi == 5'd0 && wbe[1]) kb[wv] = wdata[14];
+        kx = wreg && wi == 5'd0 && wbe[1] && wdata[15];                 // KYONEX: an event for every voice
+        lw = wreg && wi == 5'd7;                                        // the LFO register of voice wv
         d_start <= 1'b0; t_start <= 1'b0; done <= 1'b0; s_we <= 1'b0;
         if (sample && qs != Q_IDLE && owed != 2'd3) owed <= owed + 2'd1;
         if (rst) owed <= 2'd0;
@@ -288,15 +299,13 @@ module aica_voices (
             if (ic == 6'd63) init <= 1'b0;
         end else begin
             if (lp_clr) s_lpd[mslc] <= 1'b0;        // between samples, as the register reads come
-            // register writes (between samples) and their side effects
+            // register writes and their side effects
             if (wreg) begin
                 if (wi == 5'd0 && wbe[1]) begin
-                    logic [63:0] kb;
-                    kb = kyonb; kb[wv] = wdata[14];
                     kyonb <= kb;
-                    if (wdata[15]) for (int i = 0; i < 64; i++) pend[i] <= fold(pend[i], kb[i]);     // KYONEX
+                    if (kx) for (int i = 0; i < 64; i++) pend[i] <= fold(pend[i], kb[i]);     // KYONEX
                 end
-                if (wi == 5'd7) begin
+                if (lw) begin
                     lfo_rel[wv] <= 1'b1;
                     if (wbe[1] ? wdata[15] : lfore[wv]) lfo_res[wv] <= 1'b1;
                     if (wbe[1]) lfore[wv] <= wdata[15];
@@ -320,8 +329,10 @@ module aica_voices (
                     rl[0] <= {1'b0, kyonb[v], cqb[13:0]};
                     en <= env[v]; lpd <= s_lpd[v];
                     {ca, frac, s0, s1, lsp, q, lsq, inl, noise, aegv, fs, aegs, fegs, fegv, p1, p2, lcnt, lst} <= sq;
-                    pv <= pend[v]; pend[v] <= P_NONE;
-                    lfo_now_rel <= lfo_rel[v]; lfo_now_res <= lfo_res[v]; lfo_rel[v] <= 1'b0; lfo_res[v] <= 1'b0;
+                    pv <= kx ? fold(pend[v], kb[v]) : pend[v]; pend[v] <= P_NONE;    // (with this clock's KYONEX)
+                    lfo_now_rel <= lfo_rel[v] || (lw && wv == v);
+                    lfo_now_res <= lfo_res[v] || (lw && wv == v && (wbe[1] ? wdata[15] : lfore[v]));
+                    lfo_rel[v] <= 1'b0; lfo_res[v] <= 1'b0;
                     kyonb_clr <= 1'b0;
                     qs <= Q_REGS;
                 end
