@@ -8,6 +8,7 @@
 //   words at a time, an entry emptied by a sound RAM write) answering a hit after -hit clocks (default 3) and a miss
 //   after -lat clocks; prints the misses and how many samples took longer than a sample's 1,836 clocks at 81 MHz
 #include "Vaica_voices.h"
+#include "Vaica_voices___024root.h"
 #include "verilated.h"
 #include "voice.h"
 #include <cstdint>
@@ -31,8 +32,11 @@ static int cPre;                            // -prefetch: on each access to a li
 static uint64_t cIssue;
 static FILE *dumpF;                         // -dump file: each fetch's byte address, and after each sample 0x80000000 | its clocks                     // the port issues a read every 4 clocks at most
 
+static uint64_t qsClk[32];                 // -states: clocks spent in each of the sequencer's states
+static bool qsStat;
 static void tick()
 {
+    if (qsStat) qsClk[top->rootp->aica_voices__DOT__qs & 31]++;
     top->clk = 0; top->eval();
     top->rd_ack = 0;
     if (top->rd_req && !cWords) {
@@ -81,6 +85,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-lat") && i + 1 < argc) cLat = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-hit") && i + 1 < argc) cHit = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-prefetch")) cPre = 1;
+        else if (!strcmp(argv[i], "-states")) qsStat = true;
         else if (!strcmp(argv[i], "-dump") && i + 1 < argc) dumpF = fopen(argv[++i], "wb");
     }
     if (cWords) { cTag.assign(cWords / cLine, ~0u); cReady.assign(cWords / cLine, 0); }
@@ -175,6 +180,15 @@ int main(int argc, char **argv)
     fclose(f);
     printf("%ld samples, %ld voice register writes; %ld differ; at most %llu clocks a sample; monitor: %ld checked "
            "(%ld of a playing voice), %ld differ\n", samples, writes, bad, (unsigned long long)maxClk, samples, monPlaying, badMon);
+    if (qsStat) {
+        static const char *qn[] = { "IDLE", "NEXT", "RD", "LOAD", "REGS", "KEY", "KON", "LFO", "LFOW", "DP", "DPW", "STEP",
+                                    "STEPW", "LSTEP", "LSTEP2", "STORE", "DONE" };
+        uint64_t busy = 0;
+        for (int q = 1; q < 17; q++) busy += qsClk[q];
+        printf("clocks in each state (busy %llu):\n", (unsigned long long)busy);
+        for (int q = 1; q < 17; q++)
+            printf("  %-7s %12llu (%.1f%%)\n", qn[q], (unsigned long long)qsClk[q], 100.0 * qsClk[q] / (busy ? busy : 1));
+    }
     if (cWords)
         printf("cache %d words, lines of %d%s, hit %d, miss %d clocks: %llu hits (%llu waited for a prefetch), %llu misses "
                "(%.2f a sample); %.0f clocks a sample on average; %ld samples over 1,836 clocks (%.2f%%)\n", cWords, cLine,
