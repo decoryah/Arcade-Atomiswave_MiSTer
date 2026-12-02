@@ -28,7 +28,8 @@ static int cWait = -1; static bool cAcked;  // clocks left for the fetch in prog
 static uint64_t cHits, cMisses, cLate;
 static std::vector<uint64_t> cReady;        // the clock a line's data is in (a fill or prefetch in flight before it)
 static int cPre;                            // -prefetch: on each access to a line, the next one fetched in the background
-static uint64_t cIssue;                     // the port issues a read every 4 clocks at most
+static uint64_t cIssue;
+static FILE *dumpF;                         // -dump file: each fetch's byte address, and after each sample 0x80000000 | its clocks                     // the port issues a read every 4 clocks at most
 
 static void tick()
 {
@@ -36,6 +37,7 @@ static void tick()
     top->rd_ack = 0;
     if (top->rd_req && !cWords) {
         const uint32_t a = top->rd_addr & (ram.size() - 1);
+        if (dumpF) fwrite(&a, 4, 1, dumpF);
         top->rd_data = top->rd_byte ? ram[a] : (uint16_t)(ram[a & ~1u] | ram[a | 1u] << 8);
         top->rd_ack = 1;
     } else if (cWords) {
@@ -79,6 +81,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-lat") && i + 1 < argc) cLat = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-hit") && i + 1 < argc) cHit = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-prefetch")) cPre = 1;
+        else if (!strcmp(argv[i], "-dump") && i + 1 < argc) dumpF = fopen(argv[++i], "wb");
     }
     if (cWords) { cTag.assign(cWords / cLine, ~0u); cReady.assign(cWords / cLine, 0); }
     long over = 0; uint64_t sumClk = 0;
@@ -132,6 +135,7 @@ int main(int argc, char **argv)
             while (!top->done && clocks - c0 < 1000000) tick();
             maxClk = std::max<uint64_t>(maxClk, clocks - c0);
             if (clocks - c0 > 1836) over++;
+            if (dumpF) { const uint32_t m = 0x80000000u | (uint32_t)std::min<uint64_t>(clocks - c0, 0x7fffffff); fwrite(&m, 4, 1, dumpF); }
             sumClk += clocks - c0;
             bool ok = (uint32_t)top->mixl == v[0] && (uint32_t)top->mixr == v[1];
             for (int i = 0; i < 16; i++) ok = ok && (uint32_t)top->mixs[i] == v[2 + i];

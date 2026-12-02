@@ -1,17 +1,18 @@
-// aica_wcache.sv: the voices' wave reads, through a cache of 1,024 DDR3 words (8 KB: 256 lines of four words,
-// direct-mapped), filled a line at a time by a 4-beat burst, with the next line read ahead: a voice reads sound RAM
-// forward, 4 to 16 samples to a word, so the line after the one it reads now is the one it wants next. Up to four line
-// reads are in flight at once (at most one to a set); the voices wait only for a line nobody asked for yet (a key-on,
-// a loop's start) or one still on its way.
+// aica_wcache.sv: the voices' wave reads, through a cache of 1,024 DDR3 words (8 KB): 64 sets of four ways, each way
+// a line of four words filled by one 4-beat burst, the ways replaced in turn. Up to four line reads in flight; the
+// voices wait only for a line not in the cache.
 //
-// Why: with one-word reads, each a DDR3 round trip queued behind the sound CPU's own (they shared one engine), a pass
-// of the voices outlasted a sample in The Rumble Fish 2's demo fight, where the renderer keeps DDR3 busy, and up to a
-// third of the samples were left out (the music distorted; the audio build's log, 2026-12-02).
+// Why: with one-word reads in a 256-word direct-mapped cache, each miss a DDR3 round trip queued behind the sound
+// CPU's own accesses (they shared one engine), a pass of the voices outlasted a sample in The Rumble Fish 2's demo
+// fight, where the renderer keeps DDR3 busy: up to a third of the samples were left out (the music distorted; the
+// audio build's log, 2026-12-02). Fifty voices reading forward collide in a direct-mapped cache; four ways nearly end
+// that (`sim/aica/wcpol.cpp` on The Rumble Fish's fetches: 2.07 misses a sample before, 0.30 now; with a 480-clock
+// miss 16% of the ticks lost before, 0.02% now).
 //
-// Sound RAM written by anyone (snd_wr, taken off the DDR3 port a clock after the write) empties the word's set; a
-// write to a line whose read is in flight (or waits to be issued) leaves that set empty when the read is in, so a voice
-// never gets a word older than the last write before its read. A set becomes valid a clock after its last beat is
-// written, so a lookup never reads a word in the clock it is written.
+// Sound RAM written by anyone (snd_wr, taken off the DDR3 port a clock after the write) empties the line it hits: the
+// set's four tags are read again (a copy of them) and compared a clock later. A write to a line whose read is in
+// flight (or waits to be issued) leaves that line empty when the read is in. A line becomes valid a clock after its
+// last beat is written, so a lookup never reads a word in the clock it is written.
 //
 // The voices' side is aica_vstep's: rd_req held until rd_ack, a byte (rd_byte) or the aligned 16-bit word at rd_addr;
 // a hit answers two clocks after the request. The DDR3 side is a read-only master (bursts of 4), m_rvalid's beats in
@@ -34,50 +35,77 @@ module aica_wcache #(
 	input  logic        m_busy,             // the read not taken this clock
 	input  logic        m_rvalid,
 	input  logic [63:0] m_rdata,
-	output logic [1:0]  dbg                 // a debug build's counters: a line read taken, a clock a voice waits
+	output logic [1:0]  dbg                 // a debug build's counters: a line read taken, a lookup clock
 );
-	// a line address is sound RAM's byte address bits 20:5: its set (bits 12:5) and tag (bits 20:13)
-	(* ramstyle = "M10K, no_rw_check" *) logic [63:0] cd [0:1023];
-	(* ramstyle = "M10K, no_rw_check" *) logic [7:0]  ct [0:255];   // a set's tag, for the voices' lookups
-	(* ramstyle = "M10K, no_rw_check" *) logic [7:0]  ct2 [0:255];  // the same, for the read-ahead's
-	logic [255:0] cv;                       // a set holds its line
-	logic [63:0]  cd_q;
-	logic [7:0]   ct_q, ct2_q;
+	// a line address is sound RAM's byte address bits 20:5: its set (bits 10:5) and tag (bits 20:11)
+	(* ramstyle = "M10K, no_rw_check" *) logic [63:0] cd0 [0:255];   // way k's words: {set, word}
+	(* ramstyle = "M10K, no_rw_check" *) logic [63:0] cd1 [0:255];
+	(* ramstyle = "M10K, no_rw_check" *) logic [63:0] cd2 [0:255];
+	(* ramstyle = "M10K, no_rw_check" *) logic [63:0] cd3 [0:255];
+	(* ramstyle = "M10K, no_rw_check" *) logic [9:0]  ct0 [0:63];    // way k's tag, for the lookups
+	(* ramstyle = "M10K, no_rw_check" *) logic [9:0]  ct1 [0:63];
+	(* ramstyle = "M10K, no_rw_check" *) logic [9:0]  ct2 [0:63];
+	(* ramstyle = "M10K, no_rw_check" *) logic [9:0]  ct3 [0:63];
+	(* ramstyle = "M10K, no_rw_check" *) logic [9:0]  cx0 [0:63];    // the same, for the writes' checks
+	(* ramstyle = "M10K, no_rw_check" *) logic [9:0]  cx1 [0:63];
+	(* ramstyle = "M10K, no_rw_check" *) logic [9:0]  cx2 [0:63];
+	(* ramstyle = "M10K, no_rw_check" *) logic [9:0]  cx3 [0:63];
+	logic [3:0]   cv [0:63];                // a way holds its line
+	logic [1:0]   rr [0:63];                // the way a set replaces next
+	logic [63:0]  dq [0:3];
+	logic [9:0]   tq [0:3], xq [0:3];
 
 	// the reads in flight, oldest first, and the one waiting to be issued
 	logic [15:0] fl_a [0:3];                // line address
+	logic [1:0]  fl_w [0:3];                // the way it fills
 	logic [3:0]  fl_t;                      // written while in flight
 	logic [2:0]  fl_n;                      // entries
 	logic [1:0]  fl_b;                      // the oldest one's beats in
 	logic        is_v, is_t;                // a read to issue (m_rd), written meanwhile
 	logic [15:0] is_a;
+	logic [1:0]  is_w;
 	logic        dn_v, dn_ok;               // a line's last beat was written last clock: valid now unless written
-	logic [7:0]  dn_s;
+	logic [15:0] dn_a;
+	logic [1:0]  dn_w;
+	logic        xc_v;                      // a write's line to look for in its set (xq holds the set's tags now)
+	logic [15:0] xc_a;
 
 	wire  [15:0] w_line = w_addr[20:5];
-	wire  [7:0]  wr_set = snd_wr_word[9:2];
+	wire  [5:0]  w_set = w_addr[10:5];
 	wire  [15:0] wr_line = snd_wr_word[17:2];
+	wire  [5:0]  wr_set = snd_wr_word[7:2];
 	wire         done = m_rvalid && fl_b == 2'd3;
 	wire         taken = is_v && !m_busy;
-
-	// the read-ahead: a candidate line, checked two clocks on (its tag read the clock after it is set)
-	logic        pf_v, pf_c;
-	logic [15:0] pf_a;
+	wire  [5:0]  f_set = fl_a[0][5:0];
+	wire  [1:0]  f_way = fl_w[0];
 
 	always_ff @(posedge clk)
 	begin
-		cd_q <= cd[w_addr[12:3]];
-		ct_q <= ct[w_addr[12:5]];
-		ct2_q <= ct2[pf_a[7:0]];
-		if (m_rvalid) cd[{fl_a[0][7:0], fl_b}] <= m_rdata;
-		if (done) begin ct[fl_a[0][7:0]] <= fl_a[0][15:8]; ct2[fl_a[0][7:0]] <= fl_a[0][15:8]; end
+		dq[0] <= cd0[{w_set, w_addr[4:3]}]; dq[1] <= cd1[{w_set, w_addr[4:3]}];
+		dq[2] <= cd2[{w_set, w_addr[4:3]}]; dq[3] <= cd3[{w_set, w_addr[4:3]}];
+		tq[0] <= ct0[w_set]; tq[1] <= ct1[w_set]; tq[2] <= ct2[w_set]; tq[3] <= ct3[w_set];
+		xq[0] <= cx0[wr_set]; xq[1] <= cx1[wr_set]; xq[2] <= cx2[wr_set]; xq[3] <= cx3[wr_set];
+		if (m_rvalid)
+			case (f_way)
+				2'd0: cd0[{f_set, fl_b}] <= m_rdata;
+				2'd1: cd1[{f_set, fl_b}] <= m_rdata;
+				2'd2: cd2[{f_set, fl_b}] <= m_rdata;
+				default: cd3[{f_set, fl_b}] <= m_rdata;
+			endcase
+		if (done)
+			case (f_way)
+				2'd0: begin ct0[f_set] <= fl_a[0][15:6]; cx0[f_set] <= fl_a[0][15:6]; end
+				2'd1: begin ct1[f_set] <= fl_a[0][15:6]; cx1[f_set] <= fl_a[0][15:6]; end
+				2'd2: begin ct2[f_set] <= fl_a[0][15:6]; cx2[f_set] <= fl_a[0][15:6]; end
+				default: begin ct3[f_set] <= fl_a[0][15:6]; cx3[f_set] <= fl_a[0][15:6]; end
+			endcase
 	end
 
-	// a read in flight, or waiting to be issued, to a line's set
-	function automatic logic set_busy(input logic [15:0] a);
+	// a read in flight, or waiting to be issued, of a line
+	function automatic logic line_busy(input logic [15:0] a);
 		logic h;
-		h = is_v && is_a[7:0] == a[7:0];
-		for (int k = 0; k < 4; k++) if (3'(k) < fl_n && fl_a[k][7:0] == a[7:0]) h = 1'b1;
+		h = is_v && is_a == a;
+		for (int k = 0; k < 4; k++) if (3'(k) < fl_n && fl_a[k] == a) h = 1'b1;
 		return h;
 	endfunction
 
@@ -91,72 +119,80 @@ module aica_wcache #(
 
 	always_ff @(posedge clk)
 	begin
-		logic        issue_d, issue_p;
-		logic [15:0] na;
+		logic        issue;
 		logic [15:0] la [0:3];
+		logic [1:0]  lw [0:3];
 		logic [3:0]  lt;
 		logic [2:0]  ln;
 		w_ack <= 1'b0;
-		issue_d = 1'b0; issue_p = 1'b0;
+		issue = 1'b0;
 		// the voices' lookups
 		case (ds)
 			D_IDLE: if (w_req && !w_ack) ds <= D_CHK;
-			D_CHK:                              // cd_q and ct_q hold the word's entry now
+			D_CHK:                              // dq and tq hold the set's ways now
 			begin
-				if (cv[w_addr[12:5]] && ct_q == w_addr[20:13])
+				logic        hit;
+				logic [63:0] d;
+				hit = 1'b0; d = dq[0];
+				for (int k = 0; k < 4; k++)
+					if (cv[w_set][k] && tq[k] == w_addr[20:11]) begin hit = 1'b1; d = dq[k]; end
+				if (hit)
 				begin
 					logic [15:0] h;
-					h = cd_q[16 * w_addr[2:1] +: 16];
+					h = d[16 * w_addr[2:1] +: 16];
 					w_data <= w_byte ? {8'd0, w_addr[0] ? h[15:8] : h[7:0]} : h;
 					w_ack <= 1'b1;
 					ds <= D_IDLE;
 				end
 				else
 				begin
-					if (!set_busy(w_line) && can_issue) issue_d = 1'b1;
+					if (!line_busy(w_line) && can_issue) issue = 1'b1;
 					ds <= D_WAIT;
 				end
-				// the next line read ahead (a hit or not)
-				pf_v <= 1'b1; pf_c <= 1'b0; pf_a <= w_line + 16'd1;
 			end
 			default: ds <= D_IDLE;              // D_WAIT: then looked up again
 		endcase
-		// the read-ahead's check
-		if (pf_v && ds != D_CHK)
-		begin
-			if (!pf_c) pf_c <= 1'b1;
-			else
-			begin
-				pf_v <= 1'b0;
-				if (!(cv[pf_a[7:0]] && ct2_q == pf_a[15:8]) && !set_busy(pf_a) && can_issue) issue_p = 1'b1;
-			end
-		end
 		// the reads in flight: the oldest done, the issued one taken, writes marked
-		for (int k = 0; k < 4; k++) begin la[k] = fl_a[k]; lt[k] = fl_t[k] || (snd_wr && 3'(k) < fl_n && fl_a[k] == wr_line); end
+		for (int k = 0; k < 4; k++)
+		begin
+			la[k] = fl_a[k]; lw[k] = fl_w[k];
+			lt[k] = fl_t[k] || (snd_wr && 3'(k) < fl_n && fl_a[k] == wr_line);
+		end
 		ln = fl_n;
 		dn_v <= done;
 		if (done)
 		begin
-			dn_s <= la[0][7:0]; dn_ok <= !lt[0];
-			for (int k = 0; k < 3; k++) begin la[k] = la[k + 1]; lt[k] = lt[k + 1]; end
+			dn_a <= la[0]; dn_w <= lw[0]; dn_ok <= !lt[0];
+			for (int k = 0; k < 3; k++) begin la[k] = la[k + 1]; lw[k] = lw[k + 1]; lt[k] = lt[k + 1]; end
 			ln = ln - 3'd1;
 		end
 		if (taken)
 		begin
-			la[ln[1:0]] = is_a; lt[ln[1:0]] = is_t || (snd_wr && wr_line == is_a);
+			la[ln[1:0]] = is_a; lw[ln[1:0]] = is_w; lt[ln[1:0]] = is_t || (snd_wr && wr_line == is_a);
 			ln = ln + 3'd1;
 			is_v <= 1'b0;
 		end
-		for (int k = 0; k < 4; k++) begin fl_a[k] <= la[k]; fl_t[k] <= lt[k]; end
+		for (int k = 0; k < 4; k++) begin fl_a[k] <= la[k]; fl_w[k] <= lw[k]; fl_t[k] <= lt[k]; end
 		fl_n <= ln;
 		if (m_rvalid) fl_b <= fl_b + 2'd1;
 		if (is_v && !taken && snd_wr && wr_line == is_a) is_t <= 1'b1;
-		// the sets: valid a clock after the last beat; emptied by a read issued to them, and by a write
-		if (dn_v) cv[dn_s] <= dn_ok && !(snd_wr && wr_set == dn_s);
-		na = issue_d ? w_line : pf_a;
-		if (issue_d || issue_p) begin is_v <= 1'b1; is_a <= na; is_t <= 1'b0; cv[na[7:0]] <= 1'b0; end
-		if (snd_wr) cv[wr_set] <= 1'b0;
-		if (rst) begin ds <= D_IDLE; cv <= '0; fl_n <= '0; fl_b <= '0; is_v <= 1'b0; pf_v <= 1'b0; dn_v <= 1'b0; end
+		// the ways: valid a clock after their last beat (unless written meanwhile); emptied by a read issued into them
+		// and by a write to their line (found a clock after the write, in the copy of the tags)
+		if (dn_v) cv[dn_a[5:0]][dn_w] <= dn_ok && !(snd_wr && wr_line == dn_a);
+		if (issue)
+		begin
+			is_v <= 1'b1; is_a <= w_line; is_w <= rr[w_set]; is_t <= 1'b0;
+			cv[w_set][rr[w_set]] <= 1'b0;
+			rr[w_set] <= rr[w_set] + 2'd1;
+		end
+		xc_v <= snd_wr; xc_a <= wr_line;
+		if (xc_v)
+			for (int k = 0; k < 4; k++) if (xq[k] == xc_a[15:6]) cv[xc_a[5:0]][k] <= 1'b0;
+		if (rst)
+		begin
+			ds <= D_IDLE; fl_n <= '0; fl_b <= '0; is_v <= 1'b0; dn_v <= 1'b0; xc_v <= 1'b0;
+			for (int s = 0; s < 64; s++) begin cv[s] <= '0; rr[s] <= '0; end
+		end
 	end
 endmodule
 `default_nettype wire
