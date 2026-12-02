@@ -18,7 +18,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | Game | Sets | State |
 |---|---|---|
 | Animal Basket | `anmlbskt`, `anmlbskta` (19 Jan 2005) | Works |
-| Demolish Fist | `demofist` | Slow gameplay, graphical glitches |
+| Demolish Fist | `demofist` | Slow gameplay |
 | Dolphin Blue | `dolphin` | Slow gameplay |
 | Fist Of The North Star | `fotns` | Works |
 | Guilty Gear Isuka | `ggisuka` | Works |
@@ -32,7 +32,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | The King of Fighters NeoWave | `kofnw`, `kofnwj` (Japan) | Works |
 | The King of Fighters XI | `kofxi` | Works |
 | The Rumble Fish | `rumblef`, `rumblefp` (prototype) | Slow gameplay |
-| The Rumble Fish 2 | `rumblef2`, `rumblf2p` (prototype) | Slow gameplay, distorted audio |
+| The Rumble Fish 2 | `rumblef2`, `rumblf2p` (prototype) | Slow gameplay, audio wavers in one passage |
 | WaiWai Drive | `waidrive` | Works |
 
 **Preliminary** (in `_preliminary/`): Block Pong-Pong, Dirty Pigskin Football, Extreme Hunting 1 and 2, Faster Than Speed,
@@ -70,20 +70,26 @@ the state names what is wrong:
 
 | Game | What is wrong |
 |---|---|
-| Demolish Fist | Play at about 50% speed; a black plane flashes at the bottom of the picture in the intro's scene with the helicopter seen from above |
+| Demolish Fist | Play at about 50% speed |
 | Dolphin Blue | The 3D intro and play slowish (the 2D parts at full speed) |
 | Knights of Valour - The Seven Spirits | The IGS logo's sound cuts out; at 115.7 MHz the game's own check can stop it now and then |
 | The Rumble Fish | The fighters move at about 60% speed |
-| The Rumble Fish 2 | The fighters move at about 60% speed; the music is distorted in the first demo fight |
+| The Rumble Fish 2 | The fighters move at about 60% speed; in the first demo fight the music still wavers slightly in one passage, where the sound chip falls behind now and then |
 
 Known in every game for now:
 
 * The sound lacks the AICA's DSP effects (reverb, echo).
+* Now and then a note keeps sounding at the end of a song until the next sound starts (seen in Fist of the North Star's
+  title song and in NeoGeo Battle Coliseum before its rankings). Fixed in the source, for the next release.
+* MiSTer's audio filter setting does nothing in this core: the filter is left out to make room on the FPGA. The core's
+  sound is 6 dB below Flycast's level (MAME's level), so the games' loudest scenes do not clip.
 * Animal Basket, Block Pong-Pong and WaiWai Drive are made for an upright monitor: the core does not rotate the picture.
 * Starting a game takes a while: Main_MiSTer unpacks up to 320 MB of ROM, then the BIOS shows its own screens.
 
 Every release is first run at 115.7 MHz on the owner's MiSTer in all 27 games that boot (each watched for two and a half
-minutes), and all 28 games' MRAs load byte for byte what MAME's driver loads (`tools/aw_rom/mkmra.py --check`).
+minutes), and all 28 games' MRAs load byte for byte what MAME's driver loads (`tools/aw_rom/mkmra.py --check`), but for
+the BIOS's one patched branch that keeps the settings and high scores (the BIOS otherwise wipes its backup memory at every
+start).
 
 ## Install
 
