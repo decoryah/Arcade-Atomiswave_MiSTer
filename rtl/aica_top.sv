@@ -252,39 +252,39 @@ module aica_top
 	// none, and each read's beats back to whoever made it (m_rvalid's beats come in the order the reads were taken).
 	logic        wc_rd, e_rd, e_we, e_busy, e_rvalid, wc_rvalid;
 	logic [25:0] wc_addr, e_addr;
-	logic [7:0]  e_burst, e_be;
+	logic [7:0]  wc_burst, e_burst, e_be;
 	logic [63:0] e_wdata;
 	logic [1:0]  wc_dbg;
 	aica_wcache #(.SND_BASE(SND_BASE)) u_wcache (.clk, .rst, .w_req, .w_addr, .w_byte, .w_ack, .w_data, .snd_wr,
-		.snd_wr_word, .m_rd(wc_rd), .m_addr(wc_addr), .m_busy, .m_rvalid(wc_rvalid), .m_rdata, .dbg(wc_dbg));
+		.snd_wr_word, .m_rd(wc_rd), .m_addr(wc_addr), .m_burst(wc_burst), .m_busy, .m_rvalid(wc_rvalid), .m_rdata, .dbg(wc_dbg));
 	assign m_rd = wc_rd || e_rd;
 	assign m_we = !wc_rd && e_we;
 	assign m_addr = wc_rd ? wc_addr : e_addr;
-	assign m_burst = wc_rd ? 8'd4 : e_burst;
+	assign m_burst = wc_rd ? wc_burst : e_burst;
 	assign m_wdata = e_wdata;
 	assign m_be = e_be;
 	assign e_busy = m_busy || wc_rd;
-	// the reads taken, oldest first: who made each (1: the wave cache) and its beats less one
+	// the reads taken, oldest first: who made each (1: the wave cache) and its beats less one (at most 8)
 	logic [7:0]  rr_w;
-	logic [15:0] rr_l;
+	logic [23:0] rr_l;
 	logic [3:0]  rr_n;
-	logic [1:0]  rr_b;                      // the oldest one's beats in
+	logic [2:0]  rr_b;                      // the oldest one's beats in
 	assign wc_rvalid = m_rvalid && rr_w[0];
 	assign e_rvalid = m_rvalid && !rr_w[0];
 	always_ff @(posedge clk)
 	begin
 		logic [7:0]  w;
-		logic [15:0] l;
+		logic [23:0] l;
 		logic [3:0]  n;
 		w = rr_w; l = rr_l; n = rr_n;
 		if (m_rvalid)
 		begin
-			if (rr_b == l[1:0]) begin w = {1'b0, w[7:1]}; l = {2'd0, l[15:2]}; n = n - 4'd1; rr_b <= 2'd0; end
-			else rr_b <= rr_b + 2'd1;
+			if (rr_b == l[2:0]) begin w = {1'b0, w[7:1]}; l = {3'd0, l[23:3]}; n = n - 4'd1; rr_b <= 3'd0; end
+			else rr_b <= rr_b + 3'd1;
 		end
 		if (m_rd && !m_busy)
 		begin
-			w[n[2:0]] = wc_rd; l[2 * n[2:0] +: 2] = wc_rd ? 2'd3 : 2'(e_burst - 8'd1);
+			w[n[2:0]] = wc_rd; l[3 * n[2:0] +: 3] = 3'((wc_rd ? wc_burst : e_burst) - 8'd1);
 			n = n + 4'd1;
 		end
 		rr_w <= w; rr_l <= l; rr_n <= n;

@@ -32,6 +32,7 @@ static Vaica_top *t;
 static uint64_t rs = 0x9e3779b97f4a7c15ull;
 static uint32_t rnd() { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return (uint32_t)rs; }
 static const uint32_t SND_BASE = 0x3320000;            // aw_pkg: sound RAM's first 64-bit word in DDR3
+static const uint32_t LINEW = 8;                        // aica_wcache: words a line (2^LW)
 static std::vector<uint64_t> mem(1 << 18);              // 2 MB
 struct Rd { uint64_t data; uint64_t due; };          // a read beat and the clock it comes back
 static std::deque<Rd> rq;
@@ -276,7 +277,7 @@ int main(int argc, char **argv)
 					if (n + isv > 0 && rnd() % 4096 == 0) {
 						const int k = (int)(rnd() % (uint32_t)(n + isv));
 						const uint32_t line = k < n ? r->aica_top__DOT__u_wcache__DOT__fl_a[k] : r->aica_top__DOT__u_wcache__DOT__is_a;
-						const uint32_t w = line * 4 + (rnd() & 3);
+						const uint32_t w = line * LINEW + (rnd() % LINEW);   // (aica_wcache LW: 2^LW words a line)
 						bool inPcm = false;
 						for (const Loop& l : loops) if (l.pcm && w * 8 >= l.lo && w * 8 < l.hi) inPcm = true;
 						bool inAdpcm = false;
