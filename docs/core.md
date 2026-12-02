@@ -225,11 +225,9 @@ Since then the SH-4 has SGR and DBR (found on the board, see above).
 
 ## Ideas for later
 
-- **An output level option in the OSD (e.g. 0 / -6 dB).** On a MiSTercade in a Sega Aero City (mono speaker, sound
-  through the JAMMA edge) the games' loudest voices and effects clipped after the core (2026-12-01: Fist of the North
-  Star, Guilty Gear Isuka, KOF NeoWave; Metal Slug 6 fine), and two notches of MiSTer's Core Volume cured it. That
-  volume is kept per game (`config/<setname>_volume.cfg`), so a cabinet needs it set in every game; a core option
-  would do it once. The core's mix already honours the AICA's own mono bit (`aica_top.sv`: left and right averaged).
-- **The CPU clock's PLL reconfiguration block replaced** (`cpu_clk.sv`, about 600 ALMs): the PLL makes all four clocks
-  on four outputs (810 MHz over 11, 9, 8 and 7) and the FPGA's clock switch picks one while the machine is held;
-  needs exclusive clock groups in the timing constraints and a check of every speed on the board.
+- **An output level option in the OSD.** Done as a fixed -6 dB before the core's clamp instead (257dcb5): the clipping
+  was inside the core, where MiSTer's Core Volume cannot reach it.
+- **The CPU clock's PLL reconfiguration block replaced:** done (`cpu_clk.sv`: the PLL makes all four clocks, a clock
+  switch picks one while the machine is held). Builds of the same design went from 98% to 95% of the chip (about
+  1,150 ALMs fewer) and met the system clock again; The Rumble Fish 2's round timer 150 s after the load read 67.6 at
+  73.6 MHz and 61.4 at 90 MHz on the board (58.5 at 115.7 MHz on `v8`).
