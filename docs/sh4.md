@@ -855,3 +855,9 @@ memory model, `-sys`):
 The 2D games' recordings: 1.000x to 1.014x. What is left of the FPU in The Rumble Fish's busy code: 16% of the clocks
 with an FPU move or arithmetic waiting in ID for a value (FMOV stores of fresh results the most, 141,000 clocks), 4%
 with arithmetic waiting in MA for the unit.
+
+**Then the exact register** (commit 06e589c): with FPSCR.SZ = 0 a move's field names one register, and comparing it
+with the pending result's by pair made a move wait for its neighbour's result (an FMUL to FR5, then a store of FR4).
+Compared exactly (by pair only with SZ = 1, and for FSCA, which writes two), the busy code against before the FPU
+change: Knights of Valour 1.199x, Demolish Fist 1.193x, Dolphin Blue 1.132x, The Rumble Fish 1.094x, The Rumble
+Fish 2 1.086x. Every recording matches; HS3's tests pass.
