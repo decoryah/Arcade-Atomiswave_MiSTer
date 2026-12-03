@@ -457,10 +457,13 @@ module aw2d_core #(
     reg           fl_fld;
     reg           p9_v;
     reg [TA-1:0]  p9_a;
-    reg  [31:0]   p9_z;
+    reg  [31:0]   p9_z, p9_dz;              // the pixel's depth, the depth it may leave as it was
+    reg           p9_dk;                    // the destination's factor whole (255) in every channel
     reg  [31:0]   bs, bd;                   // the blend's two products, per channel
     wire          p9_we = p9_v && ben;
-    wire [64:0]   p9_d  = {1'b1, p9_z, add8(bs[31:24], bd[31:24]), add8(bs[23:16], bd[23:16]),
+    // a pixel that adds nothing (the source's term zero, the destination kept whole) leaves the depth as it was
+    wire          p9_unseen = p9_dk && bs == 32'd0;
+    wire [64:0]   p9_d  = {1'b1, p9_unseen ? p9_dz : p9_z, add8(bs[31:24], bd[31:24]), add8(bs[23:16], bd[23:16]),
                            add8(bs[15:8], bd[15:8]), add8(bs[7:0], bd[7:0])};
     wire          w0 = rbuf ? fl_q : p9_we;
     wire          w1 = rbuf ? p9_we : fl_q;
@@ -515,14 +518,20 @@ module aw2d_core #(
     always_ff @(posedge clk) if (ben) begin
         p9_v <= p8_v && zpass;
         p9_a <= p8_a;
-        // a pixel blended source alpha / inverse source alpha with alpha 0 leaves the colour as it was, so it
-        // leaves the depth too: on the chip, which sorts translucent polygons per pixel, such a texel hides
+        // A pixel that adds nothing leaves the colour as it was, so it leaves the depth too (p9_unseen: the source's
+        // term zero and the destination's factor whole in every channel: source alpha / inverse source alpha with
+        // alpha 0, an added black, ...): on the chip, which sorts translucent polygons per pixel, such a texel hides
         // nothing; here, sorted per primitive, its depth kept what came after it out (NeoGeo Battle Coliseum's
-        // stages: black blocks around the sprites, black wedges across the backgrounds; 2026-12-01)
-        p9_z <= (c_nozw || (c_src == 3'd4 && c_dst == 3'd5 && p8_c[31:24] == 8'd0)) ? dst_z : pz;
+        // stages: black blocks around the sprites, black wedges across the backgrounds, 2026-12-01; Knights of
+        // Valour's summon: an added black wedge over its white glow, 2026-12-04). Opaque and punch-through pixels
+        // (one / zero) never are such.
+        p9_z  <= c_nozw ? dst_z : pz;
+        p9_dz <= dst_z;
+        p9_dk <= 1'b1;
         for (ch = 0; ch < 4; ch = ch + 1) begin
             bs[8 * ch +: 8] <= mul8(p8_c[8 * ch +: 8], factor(c_src, dst[8 * ch +: 8],  p8_c[31:24], dst[31:24]));
             bd[8 * ch +: 8] <= mul8(dst[8 * ch +: 8],  factor(c_dst, p8_c[8 * ch +: 8], p8_c[31:24], dst[31:24]));
+            if (factor(c_dst, p8_c[8 * ch +: 8], p8_c[31:24], dst[31:24]) != 8'hff) p9_dk <= 1'b0;
         end
     end
 

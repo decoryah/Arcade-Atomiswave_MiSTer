@@ -658,6 +658,23 @@ says which textures and polygons it leaves out and why. What was wrong, in the o
 
 8. Translucent pixels with alpha 0 wrote their depth (2026-12-01). The chip sorts translucent polygons per pixel, so a texel nothing can be seen of hides nothing; here, sorted per primitive, its depth kept out what came after it and lay behind. NeoGeo Battle Coliseum draws its whole picture translucent (its stages, the fighters, the people in the background): on the board black blocks around the sprites and black wedges across the stages, two demo fights in three. **Fixed**: a pixel blended source alpha / inverse source alpha with alpha 0, which leaves the colour as it was, now leaves the depth as it was too (`aw2d_core.sv`, the model in `tb_core.cpp`). 139 frames of its attract from Flycast (`~/awprof/dumps_ngbc`, every 300 vblanks): the pixels black here that `r3d` draws, 43,981 -> 171 at 8,400 vblanks, 41,367 -> 333 at 7,200, 38,136 -> 3,526 at 35,400. Of the other captured frames (266) about 40 change, all 3D: 1.42 million pixels nearer `r3d`, 90,000 farther (Block Pong-Pong, Bass Fishing, Extreme Hunting 2, Maximum Speed, Dolphin Blue, Demolish Fist); the 2D games' frames are unchanged. RTL = model on random scenes (240p too); `pvr_all.sh` 58 of 58.
 
+9. Knights of Valour's beast summon (its gameplay demo, and in play): grey and black wedges and boxes across the glow
+   and fire (the owner, 2026-12-04; Flycast's frames every 10 vblanks from 4,900, `~/awprof/dumps_kovdragon`, through
+   the bench reproduce it). The effect triangles pass the camera: two corners 2^19 to 2^23 pixels away with 1 / w = 1.0
+   (the nearest depth there is), the third on the screen at 1 / w near 0.0002. The planes are right (at a probed pixel
+   the model's depth and texel match `r3d`'s to a texel); the order is not: a translucent primitive is sorted by its
+   first corner's depth as sent, here a far corner's 1.0, so the glow tied with a full-screen veil at 1.0, was drawn
+   after it and failed its depth test against the 1.0 the veil wrote. **Fixed**: a far triangle is sorted by the depth
+   of its corner in range (the one its planes are worked out from: `aw2d_lb.sv`'s E_START after the corners are turned
+   round, `lbmodel.h`'s R[0]). A second cause, the same kind as 8.: a translucent triangle adding black (one / one with
+   texel 0) wrote its depth and hid the white glow behind it. **Fixed** in general: a pixel whose source term is zero
+   and whose destination factor is whole (255) in every channel, the colour left as it was, leaves the depth as it was
+   too (`aw2d_core.sv` p9_unseen, `tb_core.cpp`); 8.'s case is one of these; opaque and punch-through pixels (one /
+   zero) never are. RTL = model on random scenes (busy, 240p) and the list builder's random and captured streams, 0
+   differ. The summon's frames come close to `r3d` (what remains is the per-primitive order of stacked glows). Over
+   the captured frames, so far (312 of 896) every changed frame moved nearer `r3d`: Bass Fishing at 900 vblanks 6,535
+   pixels nearer, 1 farther; Knights of Valour at 2,100 468 nearer, 19 farther; Block Pong-Pong 205 nearer.
+
 The fixes keep the ten 2D games' frames exactly as they were (`regress.sh`: the list builder against its model and
 the core against its model on every captured frame, word for word and pixel for pixel; the pictures against the
 floating-point path's the same as before), and the random scenes now include mipmapped VQ textures.

@@ -17,6 +17,9 @@
 // 16; all integer, as the hardware does it.
 #pragma once
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -465,7 +468,7 @@ struct LbModel {
         if (q[0].bad || q[1].bad || q[2].bad || (rect && q[3].bad)) { nBad++; return; }
         // A triangle with far corners (beyond 32768 pixels: Knights of Valour's sky in its tower intro reaches 2.2
         // million) is worked out from a corner in range: the corners are turned round until the first one is (R; the
-        // record's depth and colours stay the first corner's as sent), and its deltas to a far corner are taken at the
+        // record's colours stay the first corner's as sent, its depth is R[0]'s), and its deltas to a far corner are taken at the
         // far corners' largest scale fs, a far corner's coordinates at it and the first corner's shifted down. The
         // products of two deltas keep their scale: the determinant's both have that of delta 1 and delta 2 together,
         // an attribute step's two are put on one before they are subtracted. A sprite with a far corner, or a
@@ -551,7 +554,10 @@ struct LbModel {
             static const uint32_t mip16[8] = { 0x6, 0x16, 0x56, 0x156, 0x556, 0x1556, 0x5556, 0x15556 };
             p.texaddr = (p.texaddr + (pal8 ? mip8[p.su] : mip16[p.su])) & 0x1fffff;
         }
-        p.depth = (q[0].z >> 31) ? 0 : q[0].z;
+        // the depth the entries are sorted by: the first corner's as sent, or a far triangle's corner in range (R[0]):
+        // its far corners' depths say nothing of the part on the screen (Knights of Valour's summon: 1 / w = 1.0 there,
+        // the nearest there is, so its glow sorted behind a full-screen veil drawn first and failed its depth test)
+        p.depth = (R[0].z >> 31) ? 0 : R[0].z;
 
         const Vert& last = rect ? q[3] : q[2];
         const bool same = q[1].col == q[0].col && q[2].col == q[0].col && (!rect || q[3].col == q[0].col);
@@ -637,6 +643,26 @@ struct LbModel {
             // a triangle whose corners' depths differ: depth per pixel. The depths as integers on the largest one's
             // scale (its mantissa: 24 bits), a plane like the colours', no rounding bias; a depth below zero is zero
             if (zgp) { p.zg = true; p.zexp = E; plane(9, zf[0], zf[1], zf[2], 0); }
+            // (debug: LBDBG=x,y prints every far triangle whose box holds that pixel: corners, scale, the planes there)
+            if (far) if (const char* dbg = getenv("LBDBG")) {
+                int px = -1, py = -1;
+                if (sscanf(dbg, "%d,%d", &px, &py) == 2 && px >= p.x0 && px <= p.x1 && py >= p.y0 && py <= p.y1) {
+                    auto at = [&](int k) { return (int64_t)p.ref[k] + (int64_t)p.ddx[k] * (px - p.x0) + (int64_t)p.ddy[k] * (py - p.y0); };
+                    printf("far tri: rot %d fs %d c1 %d c2 %d det %lld", rot, fs, c1, c2, (long long)det);
+                    for (int i = 0; i < 3; i++)
+                        printf(" | R%d x %.1f y %.1f%s z %08x u %d v %d", i, isFar(R[i]) && R[i].sx ? (double)R[i].fx * std::ldexp(1.0, R[i].sx - 141) : R[i].x / (double)(1 << FB),
+                               isFar(R[i]) && R[i].sy ? (double)R[i].fy * std::ldexp(1.0, R[i].sy - 141) : R[i].y / (double)(1 << FB), isFar(R[i]) ? " far" : "", R[i].z, R[i].u, R[i].v);
+                    printf("\n   d1 (%lld,%lld) d2 (%lld,%lld) E %d zf %lld %lld %lld; at (%d,%d): depth %lld (ddx %d ddy %d)", (long long)dx1, (long long)dy1,
+                           (long long)dx2, (long long)dy2, E, (long long)zf[0], (long long)zf[1], (long long)zf[2], px, py, (long long)at(9), p.ddx[9], p.ddy[9]);
+                    if (p.persp) printf(" u/w %lld v/w %lld (shu %d shv %d) -> u %.2f v %.2f", (long long)at(0), (long long)at(1), p.shu, p.shv,
+                                        (double)at(0) / at(9) * std::ldexp(1.0, p.shu) / 256.0, (double)at(1) / at(9) * std::ldexp(1.0, p.shv) / 256.0);
+                    printf("\n   edges at it:");
+                    for (int k = 6; k < 9; k++)
+                        printf(" %lld (ref %d ddx %d ddy %d)", (long long)((int64_t)(int32_t)((uint32_t)p.ref[k] + (uint32_t)(px - p.x0) * (uint32_t)p.ddx[k] + (uint32_t)(py - p.y0) * (uint32_t)p.ddy[k])),
+                               p.ref[k], p.ddx[k], p.ddy[k]);
+                    printf("\n");
+                }
+            }
         } else nRect++;
 
         cGrad += p.grad;

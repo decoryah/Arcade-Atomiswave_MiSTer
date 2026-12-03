@@ -96,6 +96,7 @@ static int factor(int f, int other, int sa, int da)
                  case 4: return sa; case 5: return 255 - sa; case 6: return da; default: return 255 - da; }
 }
 struct Px { bool valid; uint32_t z, argb; };
+static int probeX = -1, probeY = -1;       // -probe x,y: what the model draws at this pixel, primitive by primitive
 static void drawPixel(const Prim& p, int x, int y, Px& px)
 {
     int32_t at[10];
@@ -109,7 +110,10 @@ static void drawPixel(const Prim& p, int x, int y, Px& px)
         const int32_t v = at[1] >> 8, lo = p.vlo * 256, hi = (p.vlo + p.vspan) * 256;
         at[1] = (int32_t)((uint32_t)(v < lo ? lo : v > hi ? hi : v) << 8);
     }
-    if (p.tri && (at[6] < 0 || at[7] < 0 || at[8] < 0)) return;
+    const bool prb = x == probeX && y == probeY;
+    if (prb) printf("  draw: %s edges %d %d %d, texel (%d,%d)%s, depth %08x, ", p.tri ? "tri" : "rect", at[6], at[7], at[8],
+                    at[0] >> 16, at[1] >> 16, p.persp ? " persp" : "", p.zg ? zfloat(p.zexp, at[9]) : p.depth);
+    if (p.tri && (at[6] < 0 || at[7] < 0 || at[8] < 0)) { if (prb) printf("outside\n"); return; }
     uint32_t col = p.grad ? (uint32_t)sat8(at[2]) << 24 | sat8(at[3]) << 16 | sat8(at[4]) << 8 | sat8(at[5]) : p.flat;
     int ca = p.usea ? col >> 24 : 255;
     int s[4];   // b g r a
@@ -144,15 +148,22 @@ static void drawPixel(const Prim& p, int x, int y, Px& px)
     switch (p.zmode) { case 0: pass = false; break; case 1: pass = z < dz; break; case 2: pass = z == dz; break;
                        case 3: pass = z <= dz; break; case 4: pass = z > dz; break; case 5: pass = z != dz; break;
                        case 6: pass = z >= dz; break; default: pass = true; }
+    if (prb) printf("source %08x, depth test %d against %08x: %s\n", (uint32_t)s[3] << 24 | s[2] << 16 | s[1] << 8 | s[0], p.zmode, dz, pass ? "pass" : "fail");
     if (!pass) return;
     int d[4] = { (int)(dc & 255), (int)((dc >> 8) & 255), (int)((dc >> 16) & 255), (int)(dc >> 24) };
     uint32_t out = 0;
+    bool unseen = true;     // every channel: the source's term zero, the destination's factor whole
     for (int c = 0; c < 4; c++) {
-        int v = add8(mul8(s[c], factor(p.src, d[c], s[3], d[3])), mul8(d[c], factor(p.dst, s[c], s[3], d[3])));
-        out |= (uint32_t)v << (8 * c);
+        const int bs = mul8(s[c], factor(p.src, d[c], s[3], d[3])), fd = factor(p.dst, s[c], s[3], d[3]);
+        out |= (uint32_t)add8(bs, mul8(d[c], fd)) << (8 * c);
+        unseen = unseen && bs == 0 && fd == 255;
     }
-    // source alpha / inverse source alpha with alpha 0: the colour as it was, and so the depth (aw2d_core.sv)
-    px.valid = true; px.z = (p.nozw || (p.src == 4 && p.dst == 5 && s[3] == 0)) ? dz : z; px.argb = out;
+    // A pixel that adds nothing (the source's term zero, the destination kept whole: source alpha / inverse source
+    // alpha with alpha 0, an added black, ...) leaves the depth as it was (aw2d_core.sv): the chip sorts translucent
+    // layers per pixel, and one that cannot be seen hides nothing behind it; here, sorted per primitive, its depth
+    // kept out what came after it (NeoGeo Battle Coliseum, Knights of Valour's summon). Opaque and punch-through
+    // pixels (one / zero) never are such.
+    px.valid = true; px.z = (p.nozw || unseen) ? dz : z; px.argb = out;
 }
 
 // ---------------------------------------------------------------------------------------------- the scene
@@ -291,7 +302,6 @@ static uint32_t hdrBase;
 static bool p240;
 static bool smallCull;                      // -smallcull: the list builder's model also does the cull modes' small test
 static float cullVal;                       // FPU_CULL_VAL from the dump's registers
-static int probeX = -1, probeY = -1;       // -probe x,y: what the model draws at this pixel, primitive by primitive
 static bool listsFromFile;                  // lm came from a file (-lists): the model reads the primitives out of it
 static std::vector<int> recPrim;        // record address -> primitive
 static int maxEntries, droppedEntries, tileInstances, mostEntries;

@@ -348,8 +348,8 @@ module aw2d_lb (
 
     // Far corners (beyond 32768 pixels, below 2^23: Knights of Valour's sky in its tower intro reaches 2.2 million). A
     // triangle with one or two is worked out from a corner in range: the corners are turned round (E_ROT, a place a
-    // clock) until corner 0 is that one (rot_t), and E_START is done again (rotd: the record's depth and colours stay
-    // the first corner's as sent); its deltas to a far corner are taken at the far corners' largest scale fs_r (E_FD0..3: the
+    // clock) until corner 0 is that one (rot_t), and E_START is done again (rotd: the record's colours stay the first
+    // corner's as sent, its depth is the corner in range's); its deltas to a far corner are taken at the far corners' largest scale fs_r (E_FD0..3: the
     // far corner's coordinates at it, corner 0's shifted down). The determinant's two products then both have the
     // scale of delta 1 and delta 2 together; an attribute step's two are each shifted down by the other delta's scale
     // before they are subtracted (mp_f); the edges below. The corners are turned back in E_DONE. A sprite with a far
@@ -896,14 +896,17 @@ module aw2d_lb (
                 xl01 <= vx[0] < vx[1] ? vx[0] : vx[1]; xh01 <= vx[0] > vx[1] ? vx[0] : vx[1];
                 yl01 <= vy[0] < vy[1] ? vy[0] : vy[1]; yh01 <= vy[0] > vy[1] ? vy[0] : vy[1];
                 vl01 <= vv[0] < vv[1] ? vv[0] : vv[1]; vh01 <= vv[0] > vv[1] ? vv[0] : vv[1];
-                // (after the corners were turned round: the depth and colours stay the first corner's as sent)
+                // (after the corners were turned round: the colours stay the first corner's as sent, and the depth the
+                // entries are sorted by is the corner in range's: a far corner's says nothing of the part on the
+                // screen; Knights of Valour's summon has 1 / w = 1.0 there, the nearest there is, and its glow sorted
+                // behind a full-screen veil drawn first and failed its depth test)
                 if (!rotd) begin
                     bad_r   <= vbad[0] || vbad[1] || vbad[2] || (rect_r && vbad[3]) || far_bad;
                     grad_r  <= gour && !(vcq[1] && vcq[2] && (!rect_r || cq3));
                     flat_r  <= sprite ? sbase : gour ? vc[0] : rect_r ? vc[3] : vc[2];
                     ofs_r   <= sprite ? sofs  : gour ? vs[0] : rect_r ? vs[3] : vs[2];
-                    depth_r <= vz[0][31] ? 32'd0 : vz[0];
                 end
+                depth_r <= vz[0][31] ? 32'd0 : vz[0];
                 zg_r    <= zg_now;
                 pz_r    <= zg_now && g_tex;
                 shu_r   <= 6'd0; shv_r <= 6'd0;
