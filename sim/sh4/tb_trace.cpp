@@ -545,6 +545,18 @@ static void busWrite(u32 addr, u32 data, u32 strb)
 static u32 gpr[24];			// the core's registers by its physical number: 0-7 bank 0, 8-15 bank 1, 16-23 R8-R15
 static u32 rare[45];		// the trace's other registers, as they stand
 static u64 fvecChecked, fvecResync, nanResync;	// FIPRs and FTRVs checked against the chip; results where Flycast's differed
+// FPU arithmetic the core finishes in the background (int_pipe.sv): FADD FSUB FMUL FDIV FMAC FLOAT FSQRT FSRRA FIPR
+static bool isBgArith(u32 op)
+{
+	if ((op & 0xF000) != 0xF000) return false;
+	const u32 lo = op & 15, m = (op >> 4) & 15;
+	return lo <= 3 || lo == 0xE || (lo == 0xD && (m == 2 || m == 6 || m == 7 || m == 0xE));
+}
+static bool isNaN32(u32 v) { return (v & 0x7F800000) == 0x7F800000 && (v & 0x007FFFFF); }
+// the one result in the background: its physical register (bank << 4 | n), the trace's value after the instruction
+// (FIPR: also the chip's), the instruction
+static struct { bool on; int reg; u32 want; bool fipr; u32 chip; u32 k; } bgPend;
+static u64 bgDeferred;			// results checked when written rather than at their instruction
 static size_t rareCur, dmaCur;
 static u64 dmaReads, dmaReadBytes, dmaReadDiff;	// the trace's 'E' records checked
 static std::deque<std::pair<u32, u32>> last;	// the last instructions retired
@@ -714,6 +726,30 @@ int main(int argc, char **argv)
 		bus.isI = stPrev == 7;		// the cache is at S_IFILL_REQ
 		bus.edge(bValid, bWrite, bBurst, bAddr, bData, bStrb, bSize, bReady);
 
+		// a result from the background now in its register: the trace's value (FIPR: the chip's, then the trace's put in)
+		if (bgPend.on && !top->rootp->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgf_busy)
+		{
+			bgPend.on = false;
+			auto& fw = top->rootp->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__fpr;
+			const u32 got = top->fpr[bgPend.reg], want = bgPend.fipr ? bgPend.chip : bgPend.want;
+			if (got == want || (isNaN32(got) && isNaN32(want)))
+			{
+				if (got != bgPend.want)
+				{
+					fw[bgPend.reg] = bgPend.want; top->eval();
+					if (bgPend.fipr) fvecResync++; else nanResync++;
+				}
+			}
+			else
+			{
+				char b[160];
+				snprintf(b, sizeof b, "instruction %u: its result from the background, %s%d core %08X %s %08X", bgPend.k,
+						 (bgPend.reg >> 4) == (int)((ins[bgPend.k + 1].fpscr >> 21) & 1) ? "FR" : "XF", bgPend.reg & 15, got,
+						 bgPend.fipr ? "chip" : "trace", want);
+				why = b; result = 1; break;
+			}
+		}
+
 		// what the core did this clock
 		if (ackNow)
 		{
@@ -841,8 +877,30 @@ int main(int argc, char **argv)
 					chk("SSR", top->ssr, rare[40]);
 					chk("SPC", top->spc, rare[41]);
 				}
+				// FPU arithmetic finishing in the background (int_pipe.sv): its register is checked when the result is
+				// written (bgPend, at the top of the loop), against the trace's value after the instruction
+				const auto& ip = top->rootp;
+				const bool bgBusy = ip->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgf_busy;
+				const u32 bgDst = ip->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgf_dst;
+				const u32 bgFb = (e.fpscr >> 21) & 1;	// bgf_dst's bit 4 is the physical bank
+				const int bgReg = bgBusy ? (int)(bgDst & 31) : -1;
+				const bool fipr = (op & 0xF0FF) == 0xF0ED;
+				if (bgBusy && !bgPend.on && isBgArith(op))
+				{
+					const u32 i = bgDst & 15;
+					bgPend = { true, bgReg, ((bgDst >> 4) & 1) != bgFb ? rare[16 + i] : rare[i], fipr, 0, k };
+					if (fipr)
+					{
+						const u32 n = (op >> 10) & 3, m = (op >> 8) & 3;
+						u32 fvn[4], fvm[4];
+						for (u32 j = 0; j < 4; j++) { fvn[j] = frBefore[4 * n + j]; fvm[j] = frBefore[4 * m + j]; }
+						bgPend.chip = sh4_fipr(fvm, fvn, 0);
+						fvecChecked++;
+					}
+					bgDeferred++;
+				}
 				// FIPR FVm,FVn / FTRV XMTRX,FVn: the core's result against the chip's, then the trace's put in its place
-				if ((op & 0xF0FF) == 0xF0ED || (op & 0xF3FF) == 0xF1FD)
+				if (((op & 0xF0FF) == 0xF0ED && !(bgBusy && bgPend.on && bgPend.k == k)) || (op & 0xF3FF) == 0xF1FD)
 				{
 					const bool ftrv = (op & 0xF3FF) == 0xF1FD;
 					const u32 fb = (e.fpscr >> 21) & 1, n = (op >> 10) & 3, m = (op >> 8) & 3;
@@ -882,8 +940,8 @@ int main(int argc, char **argv)
 					for (u32 i = 0; i < 16; i++)
 					{
 						char nm[16];
-						snprintf(nm, sizeof nm, "FR%u", i); chkf(nm, (fb << 4) | i, rare[i]);
-						snprintf(nm, sizeof nm, "XF%u", i); chkf(nm, ((fb ^ 1) << 4) | i, rare[16 + i]);
+						if ((int)((fb << 4) | i) != bgReg) { snprintf(nm, sizeof nm, "FR%u", i); chkf(nm, (fb << 4) | i, rare[i]); }
+						if ((int)(((fb ^ 1) << 4) | i) != bgReg) { snprintf(nm, sizeof nm, "XF%u", i); chkf(nm, ((fb ^ 1) << 4) | i, rare[16 + i]); }
 					}
 				}
 				chk("GBR", top->gbr, e.gbr);
@@ -993,6 +1051,7 @@ int main(int argc, char **argv)
 		   bus.gap, (unsigned long long)bus.lineReads, (unsigned long long)bus.lineWrites, (unsigned long long)bus.singles);
 	printf("  FIPR and FTRV checked against the chip %llu, results where Flycast's differs (put in) %llu; NaNs in another encoding (put in) %llu\n",
 		   (unsigned long long)fvecChecked, (unsigned long long)fvecResync, (unsigned long long)nanResync);
+	printf("  FPU results from the background, checked when written: %llu\n", (unsigned long long)bgDeferred);
 	printf("  interrupts taken %llu, register-pair FMOVs and FSCAs %llu, FSCA table reads %llu\n",
 		   (unsigned long long)irqTaken, (unsigned long long)pairHalves, (unsigned long long)fscaReads);
 	printf("  I/O reads %llu, writes %llu (%llu differ), unmatched %llu, trace's not made %llu; BIOS-area writes %llu\n",

@@ -259,6 +259,9 @@ typedef struct packed {
     logic           fpu_rd;      //reads an FPU register's value in ID (FPU stores, STS FPUL/FPSCR, FSCA)
     logic           fpu_rd_ma;   //FPU arithmetic: reads its operands in MA
     logic           fpu_mode;    //decode depends on FPSCR (SZ selects the FMOV memory width)
+    //Against an FPU result still being computed (int_pipe.sv, "FPU arithmetic in the background"):
+    logic           fbg_n;       //the n field names an FR this instruction reads or writes (not arithmetic)
+    logic           fbg_m;       //the m field names an FR it reads
 } pd_route_t;
 
 //IF/ID means the register between instruction-fetch and instruction-decode stages.
@@ -744,6 +747,15 @@ function automatic pd_route_t pd_route(input logic [15:0] inst);
                                                            inst[7:4] == 4'hE)) ||                     //FIPR
                              (hi == 4'hF && inst[9:0] == 10'h1FD);                                  //FTRV
         pd_route.fpu_mode = hi == 4'hF && lo >= 4'h6 && lo <= 4'hB;
+        //Background FPU classes: FMOV loads (F.6/8/9) write FRn, FMOV FRm,FRn (F.C) both, the F.D moves
+        //(FSTS, FLDS, FNEG, FABS, FLDI0/1) FRn, FSCA the pair FRn, FRn+1 (FnFD, n even); FMOV stores
+        //(F.7/A/B) and FMOV read FRm. A bank or mode change (FRCHG, FSCHG, LDS FPSCR) need not wait: the
+        //result's register, bank included, is fixed when it starts.
+        pd_route.fbg_n   = hi == 4'hF && (lo == 4'h6 || lo == 4'h8 || lo == 4'h9 || lo == 4'hC ||
+                                          (lo == 4'hD && (inst[7:5] == 3'b000 || inst[7:5] == 3'b010 ||
+                                                          inst[7:5] == 3'b100 ||
+                                                          (inst[7:4] == 4'hF && !inst[8]))));
+        pd_route.fbg_m   = hi == 4'hF && (lo == 4'h7 || lo == 4'hA || lo == 4'hB || lo == 4'hC);
         //bpc: BT (8.9) / BF (8.B) / BT/S (8.D) / BF/S (8.F) / BRA (A) / BSR (B) - the ID
         //immediate is the full target. bctl: RTS (000B) / RTE (002B) - PR / SPC base.
         pd_route.bpc  = (hi == 4'h8 && (nn == 4'h9 || nn == 4'hB || nn == 4'hD || nn == 4'hF)) ||

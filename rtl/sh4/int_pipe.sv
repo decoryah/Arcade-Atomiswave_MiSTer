@@ -665,6 +665,17 @@ logic   [127:0] fpu_res4;               //SH-4 port: FTRV's four results (sh4_fp
 logic   [31:0]  fpul_r;
 logic   [31:0]  fpscr_r;        //RM [1:0], flags, enables, cause, DN 18, PR 19, SZ 20, FR 21
 
+//FPU arithmetic in the background (see "FPU arithmetic" below): one operation whose packet has left MA
+//and whose result is not yet in its register. bgf_dst is its register: FRn, or FR(n+3) for FIPR, with
+//bit 4 the physical bank it had at the start (FRCHG and FPSCR loads behind it need not wait).
+logic           bgf_busy /*verilator public_flat_rd*/;
+logic           bgf_armed;      //its packet is in WB (an interrupt there drops it)
+logic           bgf_ready;      //the unit is done; the result waits for the register write port
+logic   [5:0]   bgf_dst /*verilator public_flat_rd*/;
+wire            bgf_wr;         //the result is written this clock
+logic   [31:0]  fpu_res;
+logic           fpu_done;
+
 //Register-pair FMOV micro-ops (FPSCR.SZ = 1, F.6-F.B): the first issue leaves the instruction in
 //IF/ID and sets split_q; the second consumes it. Every IF/ID-free test uses id_consume. The first
 //half carries fpu_first: no interrupt is accepted after it (the delayed-branch defer).
@@ -722,14 +733,23 @@ wire            wb_fr = fpscr_r[21];
 wire            wb_sz = fpscr_r[20];
 wire            wb_pr = fpscr_r[19];
 
+//One write port for single registers: a packet's word at WB (FOP_DATA), or else a result from the
+//background (bgf_wr waits for a clock with no such write; never the same register, see id_hazard_early).
+wire            fw_wb   = fpu_commit && mawb.fpu_op == FOP_DATA && !mawb.fpu_dst[5];
+assign          bgf_wr  = (bgf_ready || (fpu_done && bgf_busy && !bgf_armed)) && !fw_wb;
+wire    [5:0]   fw_dst  = fw_wb ? mawb.fpu_dst : bgf_dst;
+wire    [31:0]  fw_data = fw_wb ? mawb.gpr0_data : fpu_res;
+
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) begin
         for(int i = 0; i < 32; i++) fpr[i] <= 32'd0;
         fpul_r  <= 32'd0;
         fpscr_r <= 32'h0004_0001;   //SH-4 reset value
     end
-    else if(fpu_commit) begin
-        if(mawb.fpu_op == FOP_DATA) begin
+    else if(fpu_commit || bgf_wr) begin
+        if(fw_wb || bgf_wr) fpr[{fw_wb ? wb_fr ^ fw_dst[4] : fw_dst[4], fw_dst[3:0]}] <= fw_data;
+        if(!fpu_commit) begin end
+        else if(mawb.fpu_op == FOP_DATA) begin
             if(mawb.fpu_dst[5:4] == 2'b11) begin
                 //SH-4 port: FTRV's four results, straight from the unit (nothing can start it again before
                 //this commit: every FPU reader waits in ID for it)
@@ -739,7 +759,6 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 if(mawb.fpu_dst[0]) fpscr_r <= mawb.gpr0_data & 32'h003F_FFFF;
                 else                fpul_r  <= mawb.gpr0_data;
             end
-            else fpr[{wb_fr ^ mawb.fpu_dst[4], mawb.fpu_dst[3:0]}] <= mawb.gpr0_data;
         end
         else if(mawb.inst[3:0] == 4'hC) begin
             //FMOV FRm,FRn; with SZ = 1 a pair, bit 0 of each field picking XD (the other bank)
@@ -1688,7 +1707,8 @@ always_comb begin
                     (exma.mem_op != MEM_RMW && exma.mem_op != MEM_MAC && mac_dsp_operation) ||
                     (exma.mem_op != MEM_RMW && !mac_dsp_operation && exma.fpu_op != FOP_ARITH &&
                      (exma.mem_op == MEM_NONE || exma.mem_op == MEM_STORE)) ||
-                    (exma.fpu_op == FOP_ARITH && fpu_done);     //SH-4 port: FPU arithmetic
+                    //SH-4 port: FPU arithmetic, done, or one for the background starting
+                    (exma.fpu_op == FOP_ARITH && ((fpu_started && fpu_done) || (fpu_bg_op && !bgf_busy)));
     ma_cpl_on_rsp = (exma.mem_op == MEM_RMW && exma.byte_op != BYTE_TST && ma_second_access) ||
                     (exma.mem_op == MEM_MAC && ma_second_access) ||
                     (exma.mem_op != MEM_RMW && !mac_dsp_operation &&
@@ -1701,6 +1721,16 @@ end
 assign  ma_complete = ma_cpl_now || (ma_cpl_on_rsp  && data_response) ||
                       (ma_cpl_on_frsp && data_response && d_rsp_fault);
 assign  exma_allow  = !exma.valid || ma_complete;
+
+//SH-4 port: an FPU move against arithmetic finishing in the background (id_hazard_early): the one in
+//the unit (bgf_busy) and any in EX or MA that has not started (it will be in the background when the
+//move reaches WB). Fields compared by register pair and either bank.
+function automatic logic fbg_names(input pd_route_t pd, input logic [15:0] inst, input logic [2:0] r);
+    fbg_names = (pd.fbg_n && inst[11:9] == r) || (pd.fbg_m && inst[7:5] == r);
+endfunction
+wire            fpu_bg_hz = (bgf_busy && fbg_names(ifid.pd, ifid.inst, bgf_dst[3:1])) ||
+                            (idex.valid && idex.fpu_op == FOP_ARITH && fbg_names(ifid.pd, ifid.inst, idex.fpu_dst[3:1])) ||
+                            (exma.valid && exma.fpu_op == FOP_ARITH && fbg_names(ifid.pd, ifid.inst, exma.fpu_dst[3:1]));
 
 always_comb begin
     //Only two cases serialize every younger instruction: an LDC ...,SR (it may
@@ -1773,6 +1803,10 @@ always_comb begin
         ifid.pd.fpu_mode && (fpu_writes_fpscr(idex.valid, idex.fpu_op, idex.fpu_dst, idex.inst) ||
                              fpu_writes_fpscr(exma.valid, exma.fpu_op, exma.fpu_dst, exma.inst) ||
                              fpu_writes_fpscr(mawb.valid, mawb.fpu_op, mawb.fpu_dst, mawb.inst)),
+        //SH-4 port: an FPU result in the background (bgf_busy, bgf_dst), or arithmetic in EX or MA that
+        //will be: a move naming its register waits (fields compared by register pair and either bank: an
+        //SZ = 1 move names a pair, XD the other bank).
+        fpu_bg_hz,
         //Load-use interlock reads the PREDECODED source identities (ifid.pd/hz_*_id), so the
         //~3-level ID decode leaves this cone - the decode->issue->cache victim_tag limiter.
         source_matches_load(ifid.pd.a_used, hz_a_id,
@@ -1817,7 +1851,8 @@ wire    [6:0]   dbg_hz_terms = {
                          fpu_writes_fpscr(mawb.valid, mawb.fpu_op, mawb.fpu_dst, mawb.inst)),
     (ifid.pd.fpu_rd && ((idex.valid && idex.fpu_op != FOP_NONE) || (exma.valid && exma.fpu_op != FOP_NONE) ||
                         (mawb.valid && mawb.fpu_op != FOP_NONE))) ||
-    (ifid.pd.fpu_rd_ma && ((idex.valid && idex.fpu_op != FOP_NONE) || (exma.valid && exma.fpu_op != FOP_NONE))),
+    (ifid.pd.fpu_rd_ma && ((idex.valid && idex.fpu_op != FOP_NONE) || (exma.valid && exma.fpu_op != FOP_NONE))) ||
+    fpu_bg_hz,
     id_uses_mac_state && ((idex.valid && idex.mac_cmd != MAC_NONE) || (exma.valid && exma.mac_cmd != MAC_NONE) ||
                           (mawb.valid && mawb.mac_cmd != MAC_NONE) || mac_armed || (mac_dsp_busy && !mac_dsp_fwd)),
     id_reads_sr && ((idex.valid && (idex.t_write_decode || idex.s_write_decode || idex.div_op != DIV_NONE)) ||
@@ -3406,6 +3441,7 @@ always_comb begin
             ma_result.t_we   = 1'b1;
             ma_result.t_data = fpu_t;
         end
+        else if(fpu_bg_op) ma_result.fpu_op = FOP_NONE;     //the result comes from the background
         else ma_result.fpu_op = FOP_DATA;
     end
     ma_result.event_trapa   = exma.event_trapa;
@@ -3446,17 +3482,27 @@ end
 ///////////////////////////////////////////////////////////
 //////  FPU arithmetic (SH-4 port)
 ////
-//An FOP_ARITH packet holds MA while sh4_fpu.sv works. Its operands come straight from the FPU
-//registers: exact, because it left ID only with no older FPU write in EX or MA (fpu_rd_ma), so every
-//older one has committed by the time it reaches MA, and nothing younger commits ahead of it. Started once; the done clock completes MA and the result leaves
-//with the packet (ma_result). A redirect or WB fault that drops the packet cancels the unit.
-//The unit runs on every clock: it assumes i_CEN = 1, as the 2D core has it.
+//An FOP_ARITH packet starts sh4_fpu.sv in MA once the unit has no operation of an older one, running
+//or with its result unwritten (bgf_busy). Its operands come straight from the FPU registers: exact,
+//because it left ID only with no older FPU write in EX or MA (fpu_rd_ma), so every older one has
+//committed by the time it starts, and nothing younger commits ahead of it.
+//Most arithmetic finishes in the background (2026-12-03): FADD, FSUB, FMUL, FDIV, FMAC, FSQRT, FSRRA,
+//FLOAT and FIPR leave MA in the clock they start, with nothing for WB to write; the unit's result goes
+//to its one register when done, through the single-register port in a clock WB leaves it free
+//(bgf_wr). Until then a younger FPU move naming that register waits in ID (id_hazard_early), and the
+//next arithmetic in MA. The unit reads every operand of these in its first clock. FCMP (T), FTRC
+//(FPUL) and FTRV (four registers; it reads its operands over four clocks) hold MA until done as
+//before, their result leaving with the packet (ma_result). A redirect or WB fault that drops the
+//packet cancels the unit: in MA before it starts, or for one in the background in its WB clock
+//(bgf_armed). The unit runs on every clock: it assumes i_CEN = 1, as the 2D core has it.
 logic           fpu_started;
-logic           fpu_done, fpu_t;
-logic   [31:0]  fpu_res;
+logic           fpu_t;
 wire            fpu_arith_ma = exma.valid && !exma.fault && exma.fpu_op == FOP_ARITH;
-wire            fpu_go       = fpu_arith_ma && !fpu_started;
+wire            fpu_bg_op    = !exma.fpu_dst[5] && !fpu_is_fcmp(exma.inst);  //(FTRC: FPUL, FTRV: 11_00nn)
+wire            fpu_go       = fpu_arith_ma && !fpu_started && !bgf_busy;
 wire            fpu_kill     = i_REDIRECT_VALID || wb_fault_kill;
+wire            fpu_bg_go    = fpu_go && fpu_bg_op && !fpu_kill;
+wire            bgf_kill     = bgf_armed && i_REDIRECT_VALID;
 wire    [3:0]   ma_fn = exma.inst[11:8];
 wire    [3:0]   ma_fm = exma.inst[7:4];
 wire            ma_fb = fpscr_r[21];
@@ -3490,7 +3536,7 @@ sh4_fpu u_fpu (
     .clk    (i_CLK),
     .rst    (!i_RST_n),
     .start  (fpu_go && !fpu_kill),
-    .cancel (fpu_kill && fpu_started),
+    .cancel ((fpu_kill && fpu_started) || bgf_kill),
     .op     (fpu_opc),
     .a      (fpr[{ma_fb, exma.inst[3:0] == 4'hD ? ma_fn : ma_fm}]),  //FRm (FTRC's sits in the n field)
     .b      (fpr[{ma_fb, ma_fn}]),                                   //FRn
@@ -3508,7 +3554,28 @@ sh4_fpu u_fpu (
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) fpu_started <= 1'b0;
     else if(fpu_kill || !fpu_arith_ma || fpu_done) fpu_started <= 1'b0;
-    else if(fpu_go) fpu_started <= 1'b1;
+    else if(fpu_go && !fpu_bg_op) fpu_started <= 1'b1;
+end
+//The operation in the background: its result is written in the done clock, or the first after it in
+//which WB does not write a single register (bgf_ready). Done never comes in the WB clock (bgf_armed):
+//the quickest, FMUL and FLOAT, take 2.
+always_ff @(posedge i_CLK or negedge i_RST_n) begin
+    if(!i_RST_n) begin
+        bgf_busy  <= 1'b0;
+        bgf_armed <= 1'b0;
+        bgf_ready <= 1'b0;
+        bgf_dst   <= 6'd0;
+    end
+    else begin
+        bgf_armed <= fpu_bg_go;
+        if(fpu_bg_go) begin
+            bgf_busy <= 1'b1;
+            bgf_dst  <= {exma.fpu_dst[5], ma_fb ^ exma.fpu_dst[4], exma.fpu_dst[3:0]};
+        end
+        else if(bgf_kill || bgf_wr) bgf_busy <= 1'b0;
+        if(bgf_kill || bgf_wr)         bgf_ready <= 1'b0;
+        else if(fpu_done && bgf_busy)  bgf_ready <= 1'b1;
+    end
 end
 
 ///////////////////////////////////////////////////////////
