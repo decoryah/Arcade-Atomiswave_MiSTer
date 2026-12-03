@@ -880,3 +880,10 @@ is WB's whenever WB holds an FPU data packet, killed or not, so the background w
 The exact compare is out again (none of four seeds met timing with it). `tb_fpu`: 2.6 million operations, 0 differ;
 every recording matches; HS3's tests pass. The busy code against before the FPU change: Demolish Fist 1.109x, Knights
 of Valour 1.094x, Dolphin Blue 1.060x, the Rumble Fishes 1.047x.
+
+**Tried and left out** (the trace bench's busy code, 2026-12-03): every FPU move waiting for any result in the
+background, with no register compare (no new pre-decoding, the least logic in decode): Knights of Valour 1.005x,
+Demolish Fist 1.050x, most of the gain gone. The register moves (FMOV FRm,FRn, FNEG, FABS, FLDI, FSTS, FLDS) waiting
+in MA instead of ID, since they touch the registers only at WB: 0.2 to 0.7% over `20261203f`, the waits being real
+dependencies; not worth the logic on MA's completion. What is left is the operations' latency itself: a pipelined
+unit (a new operation every clock, results after 3 to 5) is the next step that would show.
