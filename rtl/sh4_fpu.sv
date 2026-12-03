@@ -64,6 +64,8 @@ module sh4_fpu (
 	                           S_VEC } st_t;
 	st_t         st;
 	logic [3:0]  o;
+	logic [31:0] a_l, b_l, c_l, i_l;      // the operands, latched at start
+	logic [3:0]  op_l;
 	logic        rs;                    // result sign
 	logic signed [10:0] re;            // result exponent (worth m * 2^(re - 176))
 	logic [50:0] rm;                    // result magnitude
@@ -122,25 +124,31 @@ module sh4_fpu (
 	always_ff @(posedge clk) begin
 		done <= 1'b0;
 		case (st)
-			// The operation starts in the clock it arrives: its first step works from the inputs themselves (they are
-			// the FPU's registers), and start alone decides whether the state moves on, so nothing but the state waits
-			// for it. (The operands were latched first and the work began a clock later, to close at 90 MHz alone.)
+			// The operands are latched as the operation starts (a_l .. op_l) and the work begins a clock later (S_START):
+			// the FPU registers through their bank and register muxes straight into the multiplier was too long a path
+			// at 115.7 MHz once the pipeline no longer waited for the unit (2026-12-03). FIPR and FTRV start in sh4_fvec
+			// at once, as before (it takes its operands itself).
 			S_IDLE:
+				if (start) begin
+					a_l <= a; b_l <= b; c_l <= c; i_l <= i; op_l <= op;
+					st <= (op == FIPR || op == FTRV) ? S_VEC : S_START;
+				end
+			S_START:
 				begin
 					fp_t A, B, C;
-					A = unpack(a); B = unpack(b); C = unpack(c);
-					o <= op;
+					A = unpack(a_l); B = unpack(b_l); C = unpack(c_l);
+					o <= op_l;
 					sp <= 1'b0; rst_k <= 1'b0; t <= 1'b0;
-					case (op)
+					case (op_l)
 						FADD, FSUB: begin
 							logic as_;
-							as_ = A.s ^ (op == FSUB);
+							as_ = A.s ^ (op_l == FSUB);
 							if (A.nan || B.nan || (A.inf && B.inf && as_ != B.s)) begin sp <= 1'b1; spec <= QNAN; end
 							else if (B.inf) begin sp <= 1'b1; spec <= {B.s, 8'hff, 23'd0}; end
 							else if (A.inf) begin sp <= 1'b1; spec <= {as_, 8'hff, 23'd0}; end
 							else if (A.zero && B.zero) begin sp <= 1'b1; spec <= {as_ & B.s, 31'd0}; end
-							else if (A.zero) begin sp <= 1'b1; spec <= {B.s, b[30:0]}; end
-							else if (B.zero) begin sp <= 1'b1; spec <= {as_, a[30:0]}; end
+							else if (A.zero) begin sp <= 1'b1; spec <= {B.s, b_l[30:0]}; end
+							else if (B.zero) begin sp <= 1'b1; spec <= {as_, a_l[30:0]}; end
 							// the larger magnitude first
 							if ({B.e, B.m} >= {A.e, A.m}) begin
 								xs <= B.s; xe <= {3'd0, B.e}; xm <= {1'b0, B.m, 26'd0};
@@ -155,7 +163,7 @@ module sh4_fpu (
 							logic ps;
 							logic [47:0] pr;
 							ps = C.s ^ A.s;
-							if (op == FMUL) begin
+							if (op_l == FMUL) begin
 								ps = B.s ^ A.s;
 								if (A.nan || B.nan || (A.inf && B.zero) || (B.inf && A.zero)) begin sp <= 1'b1; spec <= QNAN; end
 								else if (A.inf || B.inf) begin sp <= 1'b1; spec <= {ps, 8'hff, 23'd0}; end
@@ -170,7 +178,7 @@ module sh4_fpu (
 								else if (A.inf || C.inf) begin sp <= 1'b1; spec <= {ps, 8'hff, 23'd0}; end
 								else if (B.inf) begin sp <= 1'b1; spec <= {B.s, 8'hff, 23'd0}; end
 								else if ((A.zero || C.zero) && B.zero) begin sp <= 1'b1; spec <= {ps & B.s, 31'd0}; end
-								else if (A.zero || C.zero) begin sp <= 1'b1; spec <= {B.s, b[30:0]}; end
+								else if (A.zero || C.zero) begin sp <= 1'b1; spec <= {B.s, b_l[30:0]}; end
 								// the product with its leading one at bit 49, as b's: the two then compare by exponent
 								// and magnitude, and the sum's carry fits
 								pr = 48'(C.m) * 48'(A.m);
@@ -212,11 +220,11 @@ module sh4_fpu (
 						end
 						FLOAT: begin
 							logic [31:0] mag;
-							mag = i[31] ? 32'(-i) : i;
-							rs <= i[31];
+							mag = i_l[31] ? 32'(-i_l) : i_l;
+							rs <= i_l[31];
 							re <= 11'sd157;
 							rm <= {mag, 19'd0};
-							if (i == 32'd0) begin sp <= 1'b1; spec <= 32'd0; end
+							if (i_l == 32'd0) begin sp <= 1'b1; spec <= 32'd0; end
 							st <= S_LZ;
 						end
 						FTRC: begin
@@ -234,22 +242,21 @@ module sh4_fpu (
 						end
 						FCMPEQ, FCMPGT: begin
 							logic eq, gt;
-							eq = !A.nan && !B.nan && ((A.zero && B.zero) || (a == b));
+							eq = !A.nan && !B.nan && ((A.zero && B.zero) || (a_l == b_l));
 							// b > a, with zeros equal and denormals as zero
 							gt = 1'b0;
 							if (!A.nan && !B.nan && !(A.zero && B.zero)) begin
 								if (B.zero) gt = A.s;
 								else if (A.zero) gt = !B.s;
 								else if (B.s != A.s) gt = !B.s;
-								else gt = B.s ? (b[30:0] < a[30:0]) : (b[30:0] > a[30:0]);
+								else gt = B.s ? (b_l[30:0] < a_l[30:0]) : (b_l[30:0] > a_l[30:0]);
 							end
-							t <= (op == FCMPEQ) ? eq : gt;
+							t <= (op_l == FCMPEQ) ? eq : gt;
 							sp <= 1'b1; spec <= 32'd0;
 							st <= S_DONE;
 						end
 						default: begin sp <= 1'b1; spec <= QNAN; st <= S_DONE; end
 					endcase
-									if (!start) st <= S_IDLE;
 				end
 			// FMAC: put the larger term first
 			S_SUM: begin
