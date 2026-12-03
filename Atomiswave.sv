@@ -92,6 +92,7 @@ localparam CONF_STR = {
 `endif
 	"P1,CPU clock (overclock);",
 	"P1O[9:8],Clock,73.6 MHz: No OC (Safe),90 MHz: Min OC,101 MHz: Avg OC,115.7 MHz: Max OC;",
+	"P1O[13],Test clock,Off,125 MHz (may not work);",
 	"P1R0,Reset to apply;",
 	"P1-;",
 	"P1-,Above 73.6 MHz the CPU runs;",
@@ -105,6 +106,10 @@ localparam CONF_STR = {
 	"P1-,is raised (no voltage) so it;",
 	"P1-,should not harm the MiSTer.;",
 	"P1-,Use it at your own risk.;",
+	"P1-;",
+	"P1-,Test clock: 125 MHz in place;",
+	"P1-,of Clock. Beyond Max OC: it;",
+	"P1-,may not work on every board.;",
 	"-;",
 	"O[10],Autosave NVRAM,On,Off;",
 	"T[11],Save NVRAM;",
@@ -124,7 +129,7 @@ localparam CONF_STR = {
 ////////////////////   CLOCKS   ///////////////////
 
 wire clk_sys;           // 81 MHz: the machine (pixels 81 / 6 = 13.5 MHz)
-wire clk_cpu;           // the SH-4: 101.25, 73.6, 90 or 115.7 MHz by the OSD (cpu_clk.sv), set while the machine is held
+wire clk_cpu;           // the SH-4: 73.6, 90, 101.25, 115.7 or 125 MHz by the OSD (cpu_clk.sv), set while the machine is held
 wire pll_locked;
 
 pll pll
@@ -136,10 +141,13 @@ pll pll
 );
 
 wire       cpu_clk_busy;
-wire [7:0] cpu_pclk;    // the timers' tick: cpu_pclk / 81 of the CPU's clocks
+wire [8:0] cpu_pclk;    // the timers' tick: cpu_pclk / 405 of the CPU's clocks
 reg        hold = 1'b1;
-cpu_clk u_cpuclk (.clk_50(CLK_50M), .sel(status[9:8]), .hold(hold), .clk_cpu(clk_cpu), .busy(cpu_clk_busy),
-	.pclk_num(cpu_pclk));
+// the test clock (the OSD's "Test clock": 125 MHz in place of Clock's choice), a PLL of its own (pll_cpu125.v)
+wire       clk_cpu125, cpu125_locked;
+pll_cpu125 u_pll125 (.refclk(CLK_50M), .rst(1'b0), .outclk_0(clk_cpu125), .locked(cpu125_locked));
+cpu_clk u_cpuclk (.clk_50(CLK_50M), .sel(status[13] ? 3'd4 : {1'b0, status[9:8]}), .c4(clk_cpu125),
+	.c4_locked(cpu125_locked), .hold(hold), .clk_cpu(clk_cpu), .busy(cpu_clk_busy), .pclk_num(cpu_pclk));
 
 ///////////////////////////////////////////////////
 
@@ -274,8 +282,8 @@ wire [191:0] dbg2;
 wire [31:0] dbg3;
 wire        hdr_ok;
 wire signed [15:0] audio_l, audio_r;
-// the timers' 50 MHz against the CPU's clock: 5 x divider / 81 of it (cpu_clk.sv)
-aw_sys #(.PCLK_NUM(55), .PCLK_DEN(81), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
+// the timers' 50 MHz against the CPU's clock: 25 x divider / 405 of it, 162 / 405 at 125 MHz (cpu_clk.sv)
+aw_sys #(.PCLK_NUM(275), .PCLK_DEN(405), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
 (
 	.clk_cpu(clk_cpu), .clk(clk_sys), .rst_mem(~pll_locked), .rst(hold), .hdr_ok(hdr_ok), .pclk_num(cpu_pclk),
 	.pad(pad), .pad_present(4'b0011), .coin(coin),

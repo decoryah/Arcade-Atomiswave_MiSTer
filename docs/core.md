@@ -84,7 +84,9 @@ connected in this build.
   An HDMI build, later, keeps them.
 - **CPU clock (overclock)**, a page of its own (since 2026-11-30, the owner's wording): **Clock** with `73.6 MHz: No OC
   (Safe)` (the default: a game with no settings yet starts on the clock timing analysis signs off), `90 MHz: Min OC`,
-  `101 MHz: Avg OC` and `115.7 MHz: Max OC`, **Reset to apply**, and under them the owner's warning: above 73.6 MHz
+  `101 MHz: Avg OC` and `115.7 MHz: Max OC`; **Test clock** (since 2026-12-04, the owner's request: Off, or 125 MHz in place of
+  Clock's choice, "may not work on every board": a PLL of its own, `pll_cpu125.v`, 50 MHz x 15 / 6; the timers' tick
+  is pclk_num / 405 of the CPU's clocks so that it stays exact); **Reset to apply**, and under them the owner's warning: above 73.6 MHz
   the CPU runs faster than the design is verified for, games may hang, restart or glitch (then lower the clock for that
   game); overclocking is generally safe to try, as only the clock is raised (no voltage), so it should not harm
   the MiSTer; use it at your own risk. **If a game hangs or restarts at a raised clock, switch the MiSTer off and on before

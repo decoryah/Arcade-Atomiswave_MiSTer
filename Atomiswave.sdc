@@ -4,7 +4,7 @@ derive_clock_uncertainty
 # the SH-4's clock (cpu_clk.sv: one of its PLL's four outputs, picked from the OSD at reset) and the machine's (the main
 # PLL's 81 MHz) meet only through cpu_bridge.sv's dual-clock FIFOs and synchronizers
 set_clock_groups -asynchronous \
-	-group [get_clocks {*u_cpuclk*divclk}] \
+	-group [get_clocks {*u_cpuclk*divclk *u_pll125*divclk}] \
 	-group [get_clocks {*pll_inst|altera_pll_i*general[0]*divclk}]
 
 # cpu_clk.sv's four clocks (810 MHz over 11, 9, 8 and 7) are never on at once: only 73.6 MHz's paths (output 0) are
@@ -14,9 +14,11 @@ set_clock_groups -exclusive \
 	-group [get_clocks {*u_cpuclk*general[0]*divclk}] \
 	-group [get_clocks {*u_cpuclk*general[1]*divclk}] \
 	-group [get_clocks {*u_cpuclk*general[2]*divclk}] \
-	-group [get_clocks {*u_cpuclk*general[3]*divclk}]
-set_false_path -from [get_clocks {*u_cpuclk*general[1]*divclk *u_cpuclk*general[2]*divclk *u_cpuclk*general[3]*divclk}]
-set_false_path -to [get_clocks {*u_cpuclk*general[1]*divclk *u_cpuclk*general[2]*divclk *u_cpuclk*general[3]*divclk}]
+	-group [get_clocks {*u_cpuclk*general[3]*divclk}] \
+	-group [get_clocks {*u_pll125*divclk}]
+# (the OSD's test clock, 125 MHz from pll_cpu125.v outside u_cpuclk, the same: never on with another, not analysed)
+set_false_path -from [get_clocks {*u_cpuclk*general[1]*divclk *u_cpuclk*general[2]*divclk *u_cpuclk*general[3]*divclk *u_pll125*divclk}]
+set_false_path -to [get_clocks {*u_cpuclk*general[1]*divclk *u_cpuclk*general[2]*divclk *u_cpuclk*general[3]*divclk *u_pll125*divclk}]
 set_false_path -from [get_registers {*u_cpuclk|cs[*] *u_cpuclk|ena}]
 
 # cpu_clk.sv's choice and the machine's hold cross into the 50 MHz reference's clock, its busy and the timers' ratio out

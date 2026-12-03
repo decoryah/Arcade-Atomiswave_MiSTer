@@ -124,7 +124,8 @@ with Test, so map both in the OSD's input mapping to use it.
 * **Video**: 480i (the default) or 240p; **480i fields** (normal or swapped) and **480i flicker filter** (the games' own
   vertical filter), greyed out in 240p.
 * **CPU clock (overclock)**, a page of its own: **Clock** 73.6 MHz (No OC, safe: the default), 90 MHz (Min OC), 101 MHz
-  (Avg OC) or 115.7 MHz (Max OC), kept per game; **Reset to apply**. Above 73.6 MHz the CPU runs faster than the FPGA
+  (Avg OC) or 115.7 MHz (Max OC), kept per game; **Test clock** 125 MHz in place of the Clock (beyond Max OC: it may not
+  work on every board); **Reset to apply**. Above 73.6 MHz the CPU runs faster than the FPGA
   design is verified for: games may hang, restart or show glitches, and then the clock is lowered for that game.
   Overclocking only raises the clock (no voltage) and should not harm the MiSTer, but it is at your own risk. **If a game
   hangs or restarts at a raised clock, switch the MiSTer off and on** before playing on: a failure at 115.7 MHz can leave
