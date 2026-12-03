@@ -810,3 +810,48 @@ What the bench had to learn on the way:
 - `tb_trace -list <from> <n>` prints the trace's instructions (PC, opcode, R0-R15, FPUL, FPSCR) and its store-queue
   transfers; `-sqwatch <from> <n>` prints the core's two store queues after each of those instructions (`sq` in
   `sh4_cache.sv` is `public_flat_rd` for it).
+
+## Speed work: FPU arithmetic in the background (2026-12-03)
+
+**Measured first** (2026-12-02, `../work/sh4/fpumodel.py` on the trace bench's recordings): in the fights of The
+Rumble Fish and The Rumble Fish 2, Demolish Fist's demo and Dolphin Blue's first stage, 24 to 39% of the busy code's
+clocks went to the FPU, nearly all of it with an arithmetic instruction holding MA (the unit iterates: FMUL and FLOAT 2
+clocks, FADD 4, FMAC 5, FIPR 11, FTRV 14, FDIV 17) and the instructions behind it waiting although most do not use its
+result. The model's estimate for letting the pipeline run on past the same unit: 1.09x to 1.23x on the busy code.
+
+**The change** (`rtl/sh4/int_pipe.sv`, "FPU arithmetic"; commits 9265a5e and 0a7505e):
+- FADD, FSUB, FMUL, FDIV, FMAC, FSQRT, FSRRA, FLOAT and FIPR start in MA as before, once the unit has no older
+  operation (`bgf_busy`), and leave MA in that clock with nothing for WB to write. The unit reads all their operands in
+  its first clock. When it is done its result goes to the register through the single-register write port, in a clock
+  WB does not use it (`bgf_wr`); the register, bank included, was fixed at the start (`bgf_dst`), so FRCHG and FPSCR
+  loads behind it need not wait.
+- FTRV reads its operands over four clocks (a row of XMTRX each, `sh4_fvec.sv`): it holds MA for those four (`fv_n`)
+  instead of all 17, then finishes the same way, its four results written together (`bgf_dst` bit 5).
+- FCMP (T) and FTRC (FPUL) still hold MA until done (one clock each), their result leaving with the packet.
+- In ID a younger FPU move (the pre-decoded `fbg_n` / `fbg_m`: FMOV loads, stores and register moves, FSTS, FLDS,
+  FNEG, FABS, FLDI, FSCA) waits while it names the register of the operation in the background, or of arithmetic in EX
+  or MA that has not started (an FTRV there holds every move). Fields are compared by register pair and either bank,
+  which covers SZ = 1 pairs and XD. The next arithmetic waits in MA for the unit as before.
+- An interrupt in the WB clock of an operation in the background (`bgf_armed`) drops it with the packet; after that
+  the operation is committed and finishes whatever the pipeline does.
+- The trace bench (`tb_trace.cpp`) checks such a result when it is written rather than at its instruction's
+  retirement, against the trace's value (FIPR and FTRV: against the chip's formula, then the trace's value put in).
+
+**Checked:** all 20 recordings replay exactly as Flycast ran them (175,502 results in Knights of Valour's checked when
+written, the same 16,037 FIPR/FTRV results against the chip's formula as before); HS3's testbench passes (122 tests,
+its interrupt torture among them).
+
+**Result** (the busy code's clocks, the hot idle loop left out; memory answering the clock after / the machine's
+memory model, `-sys`):
+
+| Recording | Before | After | |
+|---|---|---|---|
+| Demolish Fist, demo (field 3600) | 2,985,462 / 3,673,064 | 2,565,919 / 3,225,302 | 1.164x / 1.139x |
+| Knights of Valour (field 1999) | 3,245,796 / 3,569,133 | 2,797,968 / 3,098,048 | 1.160x / 1.152x |
+| Dolphin Blue, first stage (1426) | 3,776,250 / 4,608,194 | 3,403,166 / 4,227,837 | 1.110x / 1.090x |
+| The Rumble Fish, fight (3600) | 2,014,771 / 2,492,915 | 1,869,545 / 2,340,767 | 1.078x / 1.065x |
+| The Rumble Fish 2, fight (3300) | 1,946,841 / 2,378,615 | 1,814,381 / 2,239,810 | 1.073x / 1.062x |
+
+The 2D games' recordings: 1.000x to 1.014x. What is left of the FPU in The Rumble Fish's busy code: 16% of the clocks
+with an FPU move or arithmetic waiting in ID for a value (FMOV stores of fresh results the most, 141,000 clocks), 4%
+with arithmetic waiting in MA for the unit.
