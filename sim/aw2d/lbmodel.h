@@ -178,6 +178,11 @@ struct LbModel {
     int nPolyWhy[3] = {};   // polygons not read: [1] two volumes ([0] float colours and [2] an offset intensity are read)
     int nRect = 0, nTri = 0, nDegenerate = 0, nEmpty = 0, nBad = 0, nBig = 0, nUnsup = 0, nUnsupTex = 0, nClamped = 0,
         nNotFlat = 0, nEntries = 0, nDropped = 0, nRecFull = 0, maxEntries = 0, nVerts = 0, nParams = 0;
+    // the cull modes' small test (a bench option; the list builder does not do it): a triangle whose polygon has a cull
+    // mode, and whose area (det, twice it, 1/65536 pixel squared) is below FPU_CULL_VAL, left out as the chip does
+    bool smallCull = false;
+    float cullVal = 0.0f;
+    int nSmall = 0;
     // which paths the stream took: sprites as one rectangle and as two triangles, primitives with colour
     // gradients, vertices with intensity colours and 16-bit texture coordinates, strips ended by another parameter
     // or by the picture's end, second halves of 64-byte polygon parameters
@@ -405,20 +410,28 @@ struct LbModel {
     static int ch(uint32_t c, int k) { return (c >> (24 - 8 * k)) & 255; }     // a r g b
     // Is S[0..3] a screen-aligned rectangle whose fourth vertex continues the plane of the first three? As a strip
     // (S[1] and S[2] next to S[0], S[3] opposite) or, for a sprite, around the perimeter.
+    // A strip's rectangle with a far corner is one only if its look is the same everywhere (no texture, one colour, one depth):
+    // its corners saturated to the 24 bits then cover the same pixels, the steps all 0 (a fade's full-screen quad,
+    // Dolphin Blue's title going white: corners at +-128,000 pixels). Its corners compared exactly: a far coordinate
+    // by its mantissa and scale too, as two different far values saturate to the same.
+    static bool eqX(const Vert& a, const Vert& b) { return a.x == b.x && a.sx == b.sx && (a.sx == 0 || a.fx == b.fx); }
+    static bool eqY(const Vert& a, const Vert& b) { return a.y == b.y && a.sy == b.sy && (a.sy == 0 || a.fy == b.fy); }
     bool isRect(bool perimeter) const
     {
         const Vert *q = S;
         if (q[0].bad || q[1].bad || q[2].bad || q[3].bad) return false;
-        if (isFar(q[0]) || isFar(q[1]) || isFar(q[2]) || isFar(q[3])) return false;
+        if (isFar(q[0]) || isFar(q[1]) || isFar(q[2]) || isFar(q[3]))
+            if (perimeter || ((gpcw >> 3) & 1) || (gouraud() &&
+                (q[1].col != q[0].col || q[2].col != q[1].col || q[3].col != q[2].col))) return false;
         if (q[1].z != q[0].z || q[2].z != q[0].z) return false;
         if (perimeter) {
-            const bool h = q[0].y == q[1].y && q[1].x == q[2].x && q[2].y == q[3].y && q[3].x == q[0].x && q[0].x != q[1].x && q[1].y != q[2].y;
-            const bool v = q[0].x == q[1].x && q[1].y == q[2].y && q[2].x == q[3].x && q[3].y == q[0].y && q[0].y != q[1].y && q[1].x != q[2].x;
+            const bool h = eqY(q[0], q[1]) && eqX(q[1], q[2]) && eqY(q[2], q[3]) && eqX(q[3], q[0]) && !eqX(q[0], q[1]) && !eqY(q[1], q[2]);
+            const bool v = eqX(q[0], q[1]) && eqY(q[1], q[2]) && eqX(q[2], q[3]) && eqY(q[3], q[0]) && !eqY(q[0], q[1]) && !eqX(q[1], q[2]);
             return h || v;
         }
         if (q[3].z != q[0].z) return false;
-        const bool h = q[1].y == q[0].y && q[2].x == q[0].x && q[3].x == q[1].x && q[3].y == q[2].y && q[1].x != q[0].x && q[2].y != q[0].y;
-        const bool v = q[1].x == q[0].x && q[2].y == q[0].y && q[3].y == q[1].y && q[3].x == q[2].x && q[1].y != q[0].y && q[2].x != q[0].x;
+        const bool h = eqY(q[1], q[0]) && eqX(q[2], q[0]) && eqX(q[3], q[1]) && eqY(q[3], q[2]) && !eqX(q[1], q[0]) && !eqY(q[2], q[0]);
+        const bool v = eqX(q[1], q[0]) && eqY(q[2], q[0]) && eqY(q[3], q[1]) && eqX(q[3], q[2]) && !eqY(q[1], q[0]) && !eqX(q[2], q[0]);
         if (!h && !v) return false;
         if ((gpcw >> 3) & 1) {
             const int32_t du = q[3].u - (q[1].u + q[2].u - q[0].u), dv = q[3].v - (q[1].v + q[2].v - q[0].v);
@@ -466,7 +479,8 @@ struct LbModel {
         const Vert R[3] = { q[rot], q[(rot + 1) % 3], q[(rot + 2) % 3] };
         int fs = 0;
         for (int i = 0; i < 3; i++) fs = std::max(fs, std::max(R[i].sx, R[i].sy));
-        const bool c1 = isFar(R[1]), c2 = isFar(R[2]);      // delta 1 (to R[1]), delta 2 (to R[2]) at scale fs
+        const bool c1 = far && isFar(R[1]), c2 = far && isFar(R[2]);  // delta 1 (to R[1]), delta 2 (to R[2]) at scale fs
+        // (a far triangle's: a rectangle with far corners takes its saturated deltas, as the list builder does)
         auto coarse = [&](int32_t fine, int32_t fc, int sc) -> int64_t { return sc ? fc >> (fs - sc) : fine >> fs; };
         const int64_t dx1 = c1 ? coarse(R[1].x, R[1].fx, R[1].sx) - (R[0].x >> fs) : R[1].x - R[0].x;
         const int64_t dy1 = c1 ? coarse(R[1].y, R[1].fy, R[1].sy) - (R[0].y >> fs) : R[1].y - R[0].y;
@@ -478,10 +492,11 @@ struct LbModel {
         // Culling by orientation, as the chip (and Flycast) does: the ISP word's cull mode 2 drops a triangle whose
         // area (det, corners as sent; the far corners' turning round and scale keep its sign) is negative, 3 one whose
         // area is positive, the other way round for every other triangle of a strip, whose corners turn the other way.
-        // A sprite (A B C, A C D) as a strip's first triangle. Games cull their models' back faces and triangles that
-        // cross behind the camera (corners far off screen; Demolish Fist's intro 1,855 in 91 captured frames). The
-        // mode's "small" test (|area| below FPU_CULL_VAL) is not done: such a triangle covers a pixel centre only rarely.
+        // A sprite (A B C, A C D) as a strip's first triangle. No captured Atomiswave frame asks for it (their 3D games
+        // use mode 1, the small test alone). The small test (|area| below FPU_CULL_VAL, every mode but 0) is a bench
+        // option here (smallCull), not in the list builder: such a triangle is a sliver that covers few pixel centres.
         const int cm = (isp >> 27) & 3;
+        if (smallCull && cm >= 1 && !far && std::fabs((double)det) < (double)cullVal * 65536.0) { nSmall++; return; }
         if (cm >= 2 && ((odd ^ (cm & 1)) ? det > 0 : det < 0)) { nCulled++; return; }
         // the pixels whose centres are inside the bounding box
         const int32_t xl = std::min(q[0].x, std::min(q[1].x, q[2].x)), xh = std::max(q[0].x, std::max(q[1].x, q[2].x));

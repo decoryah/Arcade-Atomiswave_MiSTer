@@ -205,10 +205,22 @@ module aw2d_lb (
     // could the four be one rectangle?
     wire         zq3 = vz[3] == vz[2];
     wire         cq3 = vc[3] == vc[2];
-    wire         x10 = vx[1] == vx[0], x20 = vx[2] == vx[0], x30 = vx[3] == vx[0];
-    wire         x21 = vx[2] == vx[1], x31 = vx[3] == vx[1], x32 = vx[3] == vx[2];
-    wire         y10 = vy[1] == vy[0], y20 = vy[2] == vy[0], y30 = vy[3] == vy[0];
-    wire         y21 = vy[2] == vy[1], y31 = vy[3] == vy[1], y32 = vy[3] == vy[2];
+    // corners compared exactly: a far coordinate by its mantissa and scale too (two far values saturate alike)
+    function automatic ceq(input [23:0] a, input [23:0] b, input [3:0] sa, input [3:0] sb, input [23:0] fa,
+                           input [23:0] fb);
+        ceq = a == b && sa == sb && (sa == 4'd0 || fa == fb);
+    endfunction
+    wire         x10 = ceq(vx[1], vx[0], vsx[1], vsx[0], vfx[1], vfx[0]), x20 = ceq(vx[2], vx[0], vsx[2], vsx[0], vfx[2], vfx[0]);
+    wire         x30 = ceq(vx[3], vx[0], vsx[3], vsx[0], vfx[3], vfx[0]), x21 = ceq(vx[2], vx[1], vsx[2], vsx[1], vfx[2], vfx[1]);
+    wire         x31 = ceq(vx[3], vx[1], vsx[3], vsx[1], vfx[3], vfx[1]), x32 = ceq(vx[3], vx[2], vsx[3], vsx[2], vfx[3], vfx[2]);
+    wire         y10 = ceq(vy[1], vy[0], vsy[1], vsy[0], vfy[1], vfy[0]), y20 = ceq(vy[2], vy[0], vsy[2], vsy[0], vfy[2], vfy[0]);
+    wire         y30 = ceq(vy[3], vy[0], vsy[3], vsy[0], vfy[3], vfy[0]), y21 = ceq(vy[2], vy[1], vsy[2], vsy[1], vfy[2], vfy[1]);
+    wire         y31 = ceq(vy[3], vy[1], vsy[3], vsy[1], vfy[3], vfy[1]), y32 = ceq(vy[3], vy[2], vsy[3], vsy[2], vfy[3], vfy[2]);
+    // A strip's rectangle with a far corner is one only if it looks the same everywhere (no texture; one colour if
+    // Gouraud shaded): saturated to the 24 bits, its corners cover the same pixels and its steps are all 0 (a fade's
+    // full-screen quad: Dolphin Blue's title going white, corners at +-128,000 pixels). A sprite with a far corner is
+    // still left out (its third corner's y is converted on its own, saturating to a bad corner).
+    wire         far_ok = !sprite && !g_tex && (!gour || (vcq[1] && vcq[2] && cq3));
     wire         strip_rect = (y10 && x20 && x31 && y32 && !x10 && !y20) || (x10 && y20 && y31 && x32 && !y10 && !x20);
     wire         perim_rect = (y10 && x21 && y32 && x30 && !x10 && !y21) || (x10 && y21 && x32 && y30 && !y10 && !x21);
     function automatic col_cont(input [7:0] c0, input [7:0] c1, input [7:0] c2, input [7:0] c3);
@@ -860,7 +872,7 @@ module aw2d_lb (
             end
             // a strip of four or a sprite: one rectangle?
             M_CHK0: begin
-                pos_ok <= vbad == 4'd0 && vfar == 4'd0 && vzq[1] && vzq[2] && (sprite ? perim_rect : zq3 && strip_rect);
+                pos_ok <= vbad == 4'd0 && (vfar == 4'd0 || far_ok) && vzq[1] && vzq[2] && (sprite ? perim_rect : zq3 && strip_rect);
                 cc_ok  <= gour ? cols_cont : cq3;
                 ak <= 3'd0; st <= M_CHK1;
             end

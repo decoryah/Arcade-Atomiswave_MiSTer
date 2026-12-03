@@ -148,6 +148,16 @@ static void genList(int list, int npolys)
                 if (chance(8)) vs[rnd() % 4].x += 1.0f;         // spoiled
                 if (chance(8)) vs[3].u += 0.01f;
                 if (chance(5)) vs[rnd() % 4].z *= 1.5f;
+                if (chance(6)) {
+                    // a fade's quad: the corners far off screen (33,000 to 200,000 pixels), mostly one look
+                    const float fx0 = -(float)rndi(33000, 200000), fy0 = -(float)rndi(33000, 200000);
+                    const float fx1 = (float)rndi(33000, 200000), fy1 = (float)rndi(33000, 200000);
+                    vs[0].x = fx0; vs[0].y = fy0; vs[1].x = vert ? fx0 : fx1; vs[1].y = vert ? fy1 : fy0;
+                    vs[2].x = vert ? fx1 : fx0; vs[2].y = vert ? fy0 : fy1; vs[3].x = fx1; vs[3].y = fy1;
+                    for (auto& v : vs) v.z = vs[0].z;
+                    if (chance(70)) for (int i = 1; i < 4; i++) { vs[i].col = vs[0].col; vs[i].inten = vs[0].inten; }
+                    if (chance(25)) vs[rnd() % 4].y += 1000.0f;     // no rectangle, though it saturates like one
+                }
             }
             const int vt = tex ? (col == 0 ? 3 : col == 1 ? 5 : 7) : (col == 0 ? 0 : col == 1 ? 1 : 2);
             const bool v64 = tex && (col == 1 || vol);

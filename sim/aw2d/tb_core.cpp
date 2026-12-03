@@ -289,6 +289,8 @@ static std::pair<uint32_t, int> writeRecord(const Prim& p)
 
 static uint32_t hdrBase;
 static bool p240;
+static bool smallCull;                      // -smallcull: the list builder's model also does the cull modes' small test
+static float cullVal;                       // FPU_CULL_VAL from the dump's registers
 static int probeX = -1, probeY = -1;       // -probe x,y: what the model draws at this pixel, primitive by primitive
 static bool listsFromFile;                  // lm came from a file (-lists): the model reads the primitives out of it
 static std::vector<int> recPrim;        // record address -> primitive
@@ -596,7 +598,10 @@ static bool loadDump(const char *path)
     if (fread(vram.data(), 1, std::min<size_t>(head[10], vram.size()), f) == 0) return false;
     taStream.clear();
     uint32_t n;
-    if (head[0] == 0x32445741 && fread(&n, 4, 1, f) == 1 && fseek(f, n, SEEK_CUR) == 0 && fread(&n, 4, 1, f) == 1) {
+    std::vector<uint8_t> regs;
+    if (head[0] == 0x32445741 && fread(&n, 4, 1, f) == 1 && (regs.resize(n), fread(regs.data(), 1, n, f) == n) &&
+        fread(&n, 4, 1, f) == 1) {
+        if (regs.size() >= 0x7c) memcpy(&cullVal, &regs[0x78], 4);      // FPU_CULL_VAL
         taStream.resize(n / 4);
         if (fread(taStream.data(), 4, taStream.size(), f) != taStream.size()) return false;
     }
@@ -638,6 +643,7 @@ static bool buildFromStream()
     if (taStream.empty()) { fprintf(stderr, "the dump holds no polygon stream\n"); return false; }
     lbm.reset();
     lbm.p240 = p240;
+    lbm.smallCull = smallCull; lbm.cullVal = cullVal;
     for (uint32_t w : taStream) lbm.word(w);
     lbm.finish();
     lm = lbm.lm;
@@ -647,6 +653,7 @@ static bool buildFromStream()
     for (size_t i = 0; i < prims.size(); i++) recPrim[lbm.primAddr[i]] = (int)i;
     nRect = lbm.nRect; nTri = lbm.nTri; nNotFlat = lbm.nNotFlat; nUnsupTex = lbm.nUnsupTex; nClampedStep = lbm.nClamped;
     nSkipped = lbm.nDegenerate + lbm.nEmpty + lbm.nBad + lbm.nBig + lbm.nUnsup;
+    if (smallCull) printf("small test: %d triangles below FPU_CULL_VAL %g left out\n", lbm.nSmall, cullVal);
     tileInstances = lbm.nEntries; maxEntries = lbm.maxEntries; droppedEntries = lbm.nDropped;
     bgArgb = bgPlaneArgb; bgDepth = bgPlaneDepth;
     listsReady = true;
@@ -817,6 +824,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-books")) manyBooks = true;
         else if (!strcmp(argv[i], "-quiet")) quiet = true;
         else if (!strcmp(argv[i], "-ta")) useTa = true;
+        else if (!strcmp(argv[i], "-smallcull")) smallCull = true;
         else if (!strcmp(argv[i], "-p240")) p240 = true;
         else if (!strcmp(argv[i], "-lists")) lists = argv[++i];
         else if (!strcmp(argv[i], "-probe")) sscanf(argv[++i], "%d,%d", &probeX, &probeY);
