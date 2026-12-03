@@ -906,6 +906,15 @@ recording matches; HS3's tests pass. Busy code:
 | The Rumble Fish, fight | 1,902,956 | 1,850,215 | 1.028x (1.089x) |
 | The Rumble Fish 2, fight | 1,846,085 | 1,801,217 | 1.025x (1.081x) |
 
+Built as `20261203g` it did not fit (4,198 LABs needed, 4,191 on the chip): synthesis estimated 39,896 ALMs against
+38,533, all of the growth in the pipeline's own logic, with every FPU register's write multiplexer at 21 inputs
+instead of 7. Synthesis-only runs of variants (`../work/exp/mapV.sh`, about 5 minutes each) took it apart: no part of
+the change was the cause by itself, but every variant that read `bgf_wr` outside the register file (the port's
+forwarding, or a check of a background write for `fpu_pre`) grew the same 1,100 to 1,400 ALMs, and every one that did
+not stayed at 38,500. Commit a796c9f gives the port a copy of that condition kept as a net of its own (`op_bgwr`):
+38,771 ALMs. It also runs `S_START`'s work in every idle clock, so `go` only takes the next state and reaches no data
+register. The same benches pass, with the same clocks.
+
 **Tried and left out** (the trace bench's busy code, 2026-12-03): every FPU move waiting for any result in the
 background, with no register compare (no new pre-decoding, the least logic in decode): Knights of Valour 1.005x,
 Demolish Fist 1.050x, most of the gain gone. The register moves (FMOV FRm,FRn, FNEG, FABS, FLDI, FSTS, FLDS) waiting
