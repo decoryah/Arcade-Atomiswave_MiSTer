@@ -861,3 +861,9 @@ with the pending result's by pair made a move wait for its neighbour's result (a
 Compared exactly (by pair only with SZ = 1, and for FSCA, which writes two), the busy code against before the FPU
 change: Knights of Valour 1.199x, Demolish Fist 1.193x, Dolphin Blue 1.132x, The Rumble Fish 1.094x, The Rumble
 Fish 2 1.086x. Every recording matches; HS3's tests pass.
+
+**On the board** (build `t8`, 0a7505e): both placements that met timing froze one game each at 115.7 MHz, at a fixed
+point about 70 s in and again on a second try (seed 1 The King of Fighters XI, seed 8 Demolish Fist), and ran those
+games at 73.6 MHz; `s8`, the same source without this change, runs every game at 115.7 MHz. Not yet explained: the
+likeliest is a path the change made too slow for the overclock (the decode stage's new compares sit on the CPU's
+tightest path, the hazard into issue), not the logic, which the recordings and HS3's tests pass.
