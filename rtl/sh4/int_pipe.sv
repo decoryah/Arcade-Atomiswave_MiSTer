@@ -667,7 +667,8 @@ logic   [31:0]  fpscr_r;        //RM [1:0], flags, enables, cause, DN 18, PR 19,
 
 //FPU arithmetic in the background (see "FPU arithmetic" below): one operation whose packet has left MA
 //and whose result is not yet in its register. bgf_dst is its register: FRn, or FR(n+3) for FIPR, with
-//bit 4 the physical bank it had at the start (FRCHG and FPSCR loads behind it need not wait).
+//bit 4 the physical bank it had at the start (FRCHG and FPSCR loads behind it need not wait); bit 5 for
+//FTRV's four, FR(n)..FR(n+3) (bits 3:2 n).
 logic           bgf_busy /*verilator public_flat_rd*/;
 logic           bgf_armed;      //its packet is in WB (an interrupt there drops it)
 logic           bgf_ready;      //the unit is done; the result waits for the register write port
@@ -747,15 +748,14 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         fpscr_r <= 32'h0004_0001;   //SH-4 reset value
     end
     else if(fpu_commit || bgf_wr) begin
-        if(fw_wb || bgf_wr) fpr[{fw_wb ? wb_fr ^ fw_dst[4] : fw_dst[4], fw_dst[3:0]}] <= fw_data;
+        if(fw_wb || (bgf_wr && !bgf_dst[5])) fpr[{fw_wb ? wb_fr ^ fw_dst[4] : fw_dst[4], fw_dst[3:0]}] <= fw_data;
+        //SH-4 port: FTRV's four results from the background, straight from the unit (it holds them until
+        //the next FTRV, which cannot start before this write)
+        if(bgf_wr && bgf_dst[5])
+            for(int k = 0; k < 4; k++) fpr[{bgf_dst[4], bgf_dst[3:2], 2'(k)}] <= fpu_res4[32 * k +: 32];
         if(!fpu_commit) begin end
         else if(mawb.fpu_op == FOP_DATA) begin
-            if(mawb.fpu_dst[5:4] == 2'b11) begin
-                //SH-4 port: FTRV's four results, straight from the unit (nothing can start it again before
-                //this commit: every FPU reader waits in ID for it)
-                for(int k = 0; k < 4; k++) fpr[{wb_fr, mawb.fpu_dst[1:0], 2'(k)}] <= fpu_res4[32 * k +: 32];
-            end
-            else if(mawb.fpu_dst[5]) begin
+            if(mawb.fpu_dst[5]) begin
                 if(mawb.fpu_dst[0]) fpscr_r <= mawb.gpr0_data & 32'h003F_FFFF;
                 else                fpul_r  <= mawb.gpr0_data;
             end
@@ -1708,7 +1708,8 @@ always_comb begin
                     (exma.mem_op != MEM_RMW && !mac_dsp_operation && exma.fpu_op != FOP_ARITH &&
                      (exma.mem_op == MEM_NONE || exma.mem_op == MEM_STORE)) ||
                     //SH-4 port: FPU arithmetic, done, or one for the background starting
-                    (exma.fpu_op == FOP_ARITH && ((fpu_started && fpu_done) || (fpu_bg_op && !bgf_busy)));
+                    (exma.fpu_op == FOP_ARITH && ((fpu_started && fpu_done) || fv_last ||
+                                                  (fpu_bg_op && !ftrv_ma && !bgf_busy)));
     ma_cpl_on_rsp = (exma.mem_op == MEM_RMW && exma.byte_op != BYTE_TST && ma_second_access) ||
                     (exma.mem_op == MEM_MAC && ma_second_access) ||
                     (exma.mem_op != MEM_RMW && !mac_dsp_operation &&
@@ -1725,12 +1726,18 @@ assign  exma_allow  = !exma.valid || ma_complete;
 //SH-4 port: an FPU move against arithmetic finishing in the background (id_hazard_early): the one in
 //the unit (bgf_busy) and any in EX or MA that has not started (it will be in the background when the
 //move reaches WB). Fields compared by register pair and either bank.
-function automatic logic fbg_names(input pd_route_t pd, input logic [15:0] inst, input logic [2:0] r);
-    fbg_names = (pd.fbg_n && inst[11:9] == r) || (pd.fbg_m && inst[7:5] == r);
+//FTRV's result is a group of four (grp): any of them. An FTRV in EX or MA holds every move.
+function automatic logic fbg_names(input pd_route_t pd, input logic [15:0] inst, input logic [3:0] r,
+                                   input logic grp);
+    fbg_names = (pd.fbg_n && inst[11:10] == r[3:2] && (grp || inst[9] == r[1])) ||
+                (pd.fbg_m && inst[7:6] == r[3:2] && (grp || inst[5] == r[1]));
 endfunction
-wire            fpu_bg_hz = (bgf_busy && fbg_names(ifid.pd, ifid.inst, bgf_dst[3:1])) ||
-                            (idex.valid && idex.fpu_op == FOP_ARITH && fbg_names(ifid.pd, ifid.inst, idex.fpu_dst[3:1])) ||
-                            (exma.valid && exma.fpu_op == FOP_ARITH && fbg_names(ifid.pd, ifid.inst, exma.fpu_dst[3:1]));
+wire            fbg_any   = ifid.pd.fbg_n || ifid.pd.fbg_m;
+wire            fpu_bg_hz = (bgf_busy && fbg_names(ifid.pd, ifid.inst, bgf_dst[3:0], bgf_dst[5])) ||
+                            (idex.valid && idex.fpu_op == FOP_ARITH &&
+                             ((fbg_any && idex.fpu_dst[5:4] == 2'b11) || fbg_names(ifid.pd, ifid.inst, idex.fpu_dst[3:0], 1'b0))) ||
+                            (exma.valid && exma.fpu_op == FOP_ARITH &&
+                             ((fbg_any && exma.fpu_dst[5:4] == 2'b11) || fbg_names(ifid.pd, ifid.inst, exma.fpu_dst[3:0], 1'b0)));
 
 always_comb begin
     //Only two cases serialize every younger instruction: an LDC ...,SR (it may
@@ -3490,18 +3497,24 @@ end
 //FLOAT and FIPR leave MA in the clock they start, with nothing for WB to write; the unit's result goes
 //to its one register when done, through the single-register port in a clock WB leaves it free
 //(bgf_wr). Until then a younger FPU move naming that register waits in ID (id_hazard_early), and the
-//next arithmetic in MA. The unit reads every operand of these in its first clock. FCMP (T), FTRC
-//(FPUL) and FTRV (four registers; it reads its operands over four clocks) hold MA until done as
-//before, their result leaving with the packet (ma_result). A redirect or WB fault that drops the
+//next arithmetic in MA. The unit reads every operand of these in its first clock. FTRV reads its
+//operands over four clocks (one row of XMTRX each): it holds MA for those, then goes to the background
+//too, its four results written together. FCMP (T) and FTRC (FPUL) hold MA until done as before, their
+//result leaving with the packet (ma_result). A redirect or WB fault that drops the
 //packet cancels the unit: in MA before it starts, or for one in the background in its WB clock
 //(bgf_armed). The unit runs on every clock: it assumes i_CEN = 1, as the 2D core has it.
 logic           fpu_started;
 logic           fpu_t;
 wire            fpu_arith_ma = exma.valid && !exma.fault && exma.fpu_op == FOP_ARITH;
-wire            fpu_bg_op    = !exma.fpu_dst[5] && !fpu_is_fcmp(exma.inst);  //(FTRC: FPUL, FTRV: 11_00nn)
+wire            ftrv_ma      = exma.fpu_dst[5:4] == 2'b11;                    //FTRV: fpu_dst 11_00nn
+wire            fpu_bg_op    = !fpu_is_fcmp(exma.inst) && (!exma.fpu_dst[5] || exma.fpu_dst[4]);  //(not FTRC: FPUL)
 wire            fpu_go       = fpu_arith_ma && !fpu_started && !bgf_busy;
 wire            fpu_kill     = i_REDIRECT_VALID || wb_fault_kill;
-wire            fpu_bg_go    = fpu_go && fpu_bg_op && !fpu_kill;
+//FTRV's four rows read FVn and XMTRX in the start clock and the three after it (sh4_fvec.sv): it holds MA
+//through the last (fv_last), then goes to the background
+logic   [1:0]   fv_n;
+wire            fv_last      = ftrv_ma && fpu_started && fv_n == 2'd2;
+wire            fpu_bg_go    = !fpu_kill && fpu_arith_ma && (ftrv_ma ? fv_last : fpu_go && fpu_bg_op);
 wire            bgf_kill     = bgf_armed && i_REDIRECT_VALID;
 wire    [3:0]   ma_fn = exma.inst[11:8];
 wire    [3:0]   ma_fm = exma.inst[7:4];
@@ -3553,9 +3566,10 @@ sh4_fpu u_fpu (
 );
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) fpu_started <= 1'b0;
-    else if(fpu_kill || !fpu_arith_ma || fpu_done) fpu_started <= 1'b0;
-    else if(fpu_go && !fpu_bg_op) fpu_started <= 1'b1;
+    else if(fpu_kill || !fpu_arith_ma || fpu_done || fv_last) fpu_started <= 1'b0;
+    else if(fpu_go && (!fpu_bg_op || ftrv_ma)) fpu_started <= 1'b1;
 end
+always_ff @(posedge i_CLK) fv_n <= fpu_started ? fv_n + 2'd1 : 2'd0;
 //The operation in the background: its result is written in the done clock, or the first after it in
 //which WB does not write a single register (bgf_ready). Done never comes in the WB clock (bgf_armed):
 //the quickest, FMUL and FLOAT, take 2.
@@ -3570,7 +3584,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         bgf_armed <= fpu_bg_go;
         if(fpu_bg_go) begin
             bgf_busy <= 1'b1;
-            bgf_dst  <= {exma.fpu_dst[5], ma_fb ^ exma.fpu_dst[4], exma.fpu_dst[3:0]};
+            bgf_dst  <= ftrv_ma ? {1'b1, ma_fb, exma.fpu_dst[1:0], 2'b00}
+                                : {1'b0, ma_fb ^ exma.fpu_dst[4], exma.fpu_dst[3:0]};
         end
         else if(bgf_kill || bgf_wr) bgf_busy <= 1'b0;
         if(bgf_kill || bgf_wr)         bgf_ready <= 1'b0;

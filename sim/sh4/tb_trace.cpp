@@ -546,16 +546,17 @@ static u32 gpr[24];			// the core's registers by its physical number: 0-7 bank 0
 static u32 rare[45];		// the trace's other registers, as they stand
 static u64 fvecChecked, fvecResync, nanResync;	// FIPRs and FTRVs checked against the chip; results where Flycast's differed
 // FPU arithmetic the core finishes in the background (int_pipe.sv): FADD FSUB FMUL FDIV FMAC FLOAT FSQRT FSRRA FIPR
+// FTRV
 static bool isBgArith(u32 op)
 {
 	if ((op & 0xF000) != 0xF000) return false;
 	const u32 lo = op & 15, m = (op >> 4) & 15;
-	return lo <= 3 || lo == 0xE || (lo == 0xD && (m == 2 || m == 6 || m == 7 || m == 0xE));
+	return lo <= 3 || lo == 0xE || (lo == 0xD && (m == 2 || m == 6 || m == 7 || m == 0xE)) || (op & 0xF3FF) == 0xF1FD;
 }
 static bool isNaN32(u32 v) { return (v & 0x7F800000) == 0x7F800000 && (v & 0x007FFFFF); }
-// the one result in the background: its physical register (bank << 4 | n), the trace's value after the instruction
-// (FIPR: also the chip's), the instruction
-static struct { bool on; int reg; u32 want; bool fipr; u32 chip; u32 k; } bgPend;
+// the one operation in the background: its physical registers (bank << 4 | n; FTRV four), the trace's values after the
+// instruction, and for FIPR / FTRV the chip's (vec), the instruction
+static struct { bool on; int n; int reg[4]; u32 want[4]; bool vec; u32 chip[4]; u32 k; } bgPend;
 static u64 bgDeferred;			// results checked when written rather than at their instruction
 static size_t rareCur, dmaCur;
 static u64 dmaReads, dmaReadBytes, dmaReadDiff;	// the trace's 'E' records checked
@@ -731,23 +732,29 @@ int main(int argc, char **argv)
 		{
 			bgPend.on = false;
 			auto& fw = top->rootp->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__fpr;
-			const u32 got = top->fpr[bgPend.reg], want = bgPend.fipr ? bgPend.chip : bgPend.want;
-			if (got == want || (isNaN32(got) && isNaN32(want)))
+			bool bad = false;
+			for (int j = 0; j < bgPend.n && !bad; j++)
 			{
-				if (got != bgPend.want)
+				const int r = bgPend.reg[j];
+				const u32 got = top->fpr[r], want = bgPend.vec ? bgPend.chip[j] : bgPend.want[j];
+				if (got == want || (isNaN32(got) && isNaN32(want)))
 				{
-					fw[bgPend.reg] = bgPend.want; top->eval();
-					if (bgPend.fipr) fvecResync++; else nanResync++;
+					if (got != bgPend.want[j])
+					{
+						fw[r] = bgPend.want[j]; top->eval();
+						if (bgPend.vec) fvecResync++; else nanResync++;
+					}
+				}
+				else
+				{
+					char b[160];
+					snprintf(b, sizeof b, "instruction %u: its result from the background, %s%d core %08X %s %08X", bgPend.k,
+							 (r >> 4) == (int)((ins[bgPend.k + 1].fpscr >> 21) & 1) ? "FR" : "XF", r & 15, got,
+							 bgPend.vec ? "chip" : "trace", want);
+					why = b; result = 1; bad = true;
 				}
 			}
-			else
-			{
-				char b[160];
-				snprintf(b, sizeof b, "instruction %u: its result from the background, %s%d core %08X %s %08X", bgPend.k,
-						 (bgPend.reg >> 4) == (int)((ins[bgPend.k + 1].fpscr >> 21) & 1) ? "FR" : "XF", bgPend.reg & 15, got,
-						 bgPend.fipr ? "chip" : "trace", want);
-				why = b; result = 1; break;
-			}
+			if (bad) break;
 		}
 
 		// what the core did this clock
@@ -882,25 +889,32 @@ int main(int argc, char **argv)
 				const auto& ip = top->rootp;
 				const bool bgBusy = ip->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgf_busy;
 				const u32 bgDst = ip->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgf_dst;
-				const u32 bgFb = (e.fpscr >> 21) & 1;	// bgf_dst's bit 4 is the physical bank
-				const int bgReg = bgBusy ? (int)(bgDst & 31) : -1;
-				const bool fipr = (op & 0xF0FF) == 0xF0ED;
+				// (bgf_dst: bit 5 FTRV's group of four, bit 4 the physical bank, bits 3:0 the register)
+				const u32 bgFb = (e.fpscr >> 21) & 1, bgBank = (bgDst >> 4) & 1, bgGrp = (bgDst >> 5) & 1;
+				auto inBg = [&](u32 r) {
+					return bgBusy && (r >> 4) == bgBank && (bgGrp ? (r & 12) == (bgDst & 12) : (r & 15) == (bgDst & 15));
+				};
+				const bool fipr = (op & 0xF0FF) == 0xF0ED, ftrvOp = (op & 0xF3FF) == 0xF1FD;
 				if (bgBusy && !bgPend.on && isBgArith(op))
 				{
-					const u32 i = bgDst & 15;
-					bgPend = { true, bgReg, ((bgDst >> 4) & 1) != bgFb ? rare[16 + i] : rare[i], fipr, 0, k };
-					if (fipr)
+					bgPend.on = true; bgPend.k = k; bgPend.vec = fipr || ftrvOp; bgPend.n = bgGrp ? 4 : 1;
+					for (int j = 0; j < bgPend.n; j++)
 					{
-						const u32 n = (op >> 10) & 3, m = (op >> 8) & 3;
-						u32 fvn[4], fvm[4];
-						for (u32 j = 0; j < 4; j++) { fvn[j] = frBefore[4 * n + j]; fvm[j] = frBefore[4 * m + j]; }
-						bgPend.chip = sh4_fipr(fvm, fvn, 0);
-						fvecChecked++;
+						const u32 i = bgGrp ? (bgDst & 12) + j : bgDst & 15;
+						bgPend.reg[j] = (int)((bgBank << 4) | i);
+						bgPend.want[j] = bgBank != bgFb ? rare[16 + i] : rare[i];
 					}
+					const u32 n = (op >> 10) & 3, m = (op >> 8) & 3;
+					u32 fvn[4], fvm[4];
+					for (u32 j = 0; j < 4; j++) { fvn[j] = frBefore[4 * n + j]; fvm[j] = frBefore[4 * m + j]; }
+					if (fipr) bgPend.chip[0] = sh4_fipr(fvm, fvn, 0);
+					if (ftrvOp) { for (u32 j = 0; j < 4; j++) bgPend.chip[j] = fvn[j]; sh4_ftrv(frBefore + 16, bgPend.chip, 0); }
+					if (bgPend.vec) fvecChecked++;
 					bgDeferred++;
 				}
+				const bool vecLater = bgPend.on && bgPend.k == k;
 				// FIPR FVm,FVn / FTRV XMTRX,FVn: the core's result against the chip's, then the trace's put in its place
-				if (((op & 0xF0FF) == 0xF0ED && !(bgBusy && bgPend.on && bgPend.k == k)) || (op & 0xF3FF) == 0xF1FD)
+				if (((op & 0xF0FF) == 0xF0ED || (op & 0xF3FF) == 0xF1FD) && !vecLater)
 				{
 					const bool ftrv = (op & 0xF3FF) == 0xF1FD;
 					const u32 fb = (e.fpscr >> 21) & 1, n = (op >> 10) & 3, m = (op >> 8) & 3;
@@ -940,8 +954,8 @@ int main(int argc, char **argv)
 					for (u32 i = 0; i < 16; i++)
 					{
 						char nm[16];
-						if ((int)((fb << 4) | i) != bgReg) { snprintf(nm, sizeof nm, "FR%u", i); chkf(nm, (fb << 4) | i, rare[i]); }
-						if ((int)(((fb ^ 1) << 4) | i) != bgReg) { snprintf(nm, sizeof nm, "XF%u", i); chkf(nm, ((fb ^ 1) << 4) | i, rare[16 + i]); }
+						if (!inBg((fb << 4) | i)) { snprintf(nm, sizeof nm, "FR%u", i); chkf(nm, (fb << 4) | i, rare[i]); }
+						if (!inBg(((fb ^ 1) << 4) | i)) { snprintf(nm, sizeof nm, "XF%u", i); chkf(nm, ((fb ^ 1) << 4) | i, rare[16 + i]); }
 					}
 				}
 				chk("GBR", top->gbr, e.gbr);
