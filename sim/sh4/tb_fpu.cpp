@@ -63,19 +63,29 @@ static uint32_t round128(__float128 v)
     return s | ((uint32_t)be << 23) | ((uint32_t)m & 0x7fffff);
 }
 
-// an operation thrown away: started, then cancelled after `after` clocks (0: in the same clock as the start). No done
-// may come, then or in the two clocks after. Returns false if one does.
-static uint64_t cancels;
-static bool cancelled(int op, uint32_t a, uint32_t b, uint32_t c, uint32_t i, int after)
+// the operands presented in an idle clock first, for a go (the unit latches them; int_pipe.sv's read in EX)
+static void present()
 {
-    top->op = op; top->a = a; top->b = b; top->c = c; top->i = i; top->start = 1;
+    top->start = 0; top->go = 0; top->cancel = 0;
+    top->clk = 0; top->eval(); top->clk = 1; top->eval();
+}
+
+// an operation thrown away: started, then cancelled after `after` clocks (0: in the same clock as the start). No done
+// may come, then or in the two clocks after. Returns false if one does. early: started by go, the operands presented
+// the clock before; cancelled in the go clock, it has go without start, as the pipeline's kill gives it.
+static uint64_t cancels;
+static bool cancelled(int op, uint32_t a, uint32_t b, uint32_t c, uint32_t i, int after, bool early)
+{
+    top->op = op; top->a = a; top->b = b; top->c = c; top->i = i;
     for (int k = 0; k < 4; k++) { top->fvn[k] = operand(a); top->fvm[k] = operand(b); }
     for (int k = 0; k < 16; k++) top->xmtrx[k] = operand(c);
+    if (early) present();
+    top->start = !early || after != 0; top->go = early;
     bool ok = true;
     for (int clk = 0; clk <= after + 2; clk++) {
         top->cancel = clk == after;
         top->clk = 0; top->eval(); top->clk = 1; top->eval();
-        top->start = 0;
+        top->start = 0; top->go = 0;
         if (top->done && clk >= after) ok = false;     // a done before the cancel is the operation finishing first
         if (top->done && clk < after) { top->cancel = 0; cancels++; return ok; }
     }
@@ -85,13 +95,15 @@ static bool cancelled(int op, uint32_t a, uint32_t b, uint32_t c, uint32_t i, in
     return ok;
 }
 
-static int run(int op, uint32_t a, uint32_t b, uint32_t c, uint32_t i, uint32_t& res, bool& t)
+static int run(int op, uint32_t a, uint32_t b, uint32_t c, uint32_t i, uint32_t& res, bool& t, bool early)
 {
-    top->op = op; top->a = a; top->b = b; top->c = c; top->i = i; top->start = 1;
+    top->op = op; top->a = a; top->b = b; top->c = c; top->i = i;
+    if (early) present();
+    top->start = 1; top->go = early;
     int clk = 0;
     for (;;) {
         top->clk = 0; top->eval(); top->clk = 1; top->eval();
-        top->start = 0;
+        top->start = 0; top->go = 0;
         clk++;
         if (top->done) break;
         if (clk > 400) { fprintf(stderr, "no result\n"); exit(2); }
@@ -117,13 +129,13 @@ int main(int argc, char **argv)
     }
     _mm_setcsr(0x1f80 | 0x8000 | 0x0040);   // exceptions masked, FTZ, DAZ, round to nearest
     top = new Vsh4_fpu;
-    top->rst = 1; top->start = 0; top->cancel = 0;
+    top->rst = 1; top->start = 0; top->go = 0; top->cancel = 0;
     for (int k = 0; k < 4; k++) { top->clk = 0; top->eval(); top->clk = 1; top->eval(); }
     top->rst = 0;
     int bad = 0, badCancel = 0;
     for (int op = 0; op < NOPS; op++) {
         if (only >= 0 && op != only) continue;
-        int diff = 0, maxclk = 0;
+        int diff = 0, maxclk = 0, maxgo = 0;
         for (int k = 0; k < n; k++) {
             uint32_t a = operand(rnd()), b = operand(a), c = operand(a), i = rnd();
             if (one) { a = va; b = vb; c = vc; }
@@ -179,15 +191,17 @@ int main(int argc, char **argv)
             if (!one && rnd() % 8 == 0) {       // first an operation that is thrown away, at any point
                 uint32_t x = rnd();
                 int cop = (int)(rnd() % NOPS);
-                if (!cancelled(cop, operand(x), operand(x), operand(x), rnd(), (int)(rnd() % 36))) {
+                if (!cancelled(cop, operand(x), operand(x), operand(x), rnd(), (int)(rnd() % 36), rnd() & 1)) {
                     if (badCancel < 5) printf("  cancel: %s gave a done after the cancel, or stayed busy\n", names[cop]);
                     badCancel++;
                 }
             }
             for (int k = 0; k < 4; k++) { top->fvn[k] = vn[k]; top->fvm[k] = vm[k]; }   // again: a cancel above changed them
             for (int k = 0; k < 16; k++) top->xmtrx[k] = xm[k];
-            int clk = run(op, a, b, c, i, got, gt);
-            if (clk > maxclk) maxclk = clk;
+            const bool early = rnd() & 1;      // half of them by go
+            int clk = run(op, a, b, c, i, got, gt, early);
+            if (early && clk > maxgo) maxgo = clk;
+            if (!early && clk > maxclk) maxclk = clk;
             bool ok;
             if (op == 8 || op == 9) ok = gt == wt;          // the compares: T only
             else if (op == 7) ok = got == want;
@@ -208,7 +222,7 @@ int main(int argc, char **argv)
                 diff++;
             }
         }
-        printf("%-8s %d tests, %d differ, at most %d clocks\n", names[op], n, diff, maxclk);
+        printf("%-8s %d tests, %d differ, at most %d clocks (%d by go)\n", names[op], n, diff, maxclk, maxgo);
         bad += diff;
     }
     printf("cancelled operations: %llu, wrong %d\n", (unsigned long long)cancels, badCancel);

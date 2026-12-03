@@ -887,7 +887,7 @@ whatever SZ says now (it has no FPSCR interlock), so its fields are compared as 
 without it, but synthesis estimates the same logic (38,533 against 38,504 ALMs): the fitter spreads it while there is
 room.
 
-**The latch's clock back: tried, taken out again** (commits a18fce1, a796c9f; reverted 2026-12-04). An arithmetic packet's operands can change between EX and its start
+**The latch's clock back** (commits a18fce1, a796c9f; taken out and back, 2026-12-04, below). An arithmetic packet's operands can change between EX and its start
 only by a result written from the background: it left ID with no older FPU write in EX or MA, so none is in MA or WB
 while it is in EX, and none in WB while it waits in MA (FPSCR and FPUL writes among them). So one read port serves the
 arithmetic waiting in MA, or else the instruction in EX, the background result forwarded into it in the clock it is
@@ -916,7 +916,9 @@ not stayed at 38,500. Commit a796c9f gives the port a copy of that condition kep
 register. The same benches pass, with the same clocks. Built as `20261203h`, no placement met the system clock: six
 seeds (system over-constrained 0.15 ns, two at 0.3 ns) all missed it, by -0.106 to -0.683 ns (CPU slack -0.127 to
 +0.621), the failing paths the renderer's usual tight ones (texture unit addresses, list builder), at 96 to 98% of the
-chip; `20261203f` met both in two of three. So the change is out: its 2.5 to 6% waits for room on the chip.
+chip; `20261203f` met both in two of three. It was taken out for `20261204a` (the bug fixes on `f`'s FPU) and is
+back on top of the renderer's two tightest system paths shortened with the same logic (84ab87e: the texture unit's
+lane addresses, the list builder's edge shift), for `20261204b`.
 
 **Tried and left out** (the trace bench's busy code, 2026-12-03): every FPU move waiting for any result in the
 background, with no register compare (no new pre-decoding, the least logic in decode): Knights of Valour 1.005x,
