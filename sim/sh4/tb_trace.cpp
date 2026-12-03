@@ -727,9 +727,7 @@ int main(int argc, char **argv)
 		bus.isI = stPrev == 7;		// the cache is at S_IFILL_REQ
 		bus.edge(bValid, bWrite, bBurst, bAddr, bData, bStrb, bSize, bReady);
 
-		// a result from the background now in its register: the trace's value (FIPR: the chip's, then the trace's put in).
-		// Every write into fpr here also clears fpu_pre: the FPU's operand latch, read a clock before, has the old value
-		// (int_pipe.sv), so the next arithmetic reads again at its start
+		// a result from the background now in its register: the trace's value (FIPR: the chip's, then the trace's put in)
 		if (bgPend.on && !top->rootp->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgf_busy)
 		{
 			bgPend.on = false;
@@ -743,7 +741,7 @@ int main(int argc, char **argv)
 				{
 					if (got != bgPend.want[j])
 					{
-						fw[r] = bgPend.want[j]; top->rootp->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__fpu_pre = 0; top->eval();
+						fw[r] = bgPend.want[j]; top->eval();
 						if (bgPend.vec) fvecResync++; else nanResync++;
 					}
 				}
@@ -934,7 +932,7 @@ int main(int argc, char **argv)
 							snprintf(t, sizeof t, " %s FR%u core %08X chip %08X;", ftrv ? "FTRV" : "FIPR", 4 * n + i, top->fpr[r], hw[i]);
 							diff += t;
 						}
-						else if (hw[i] != rare[4 * n + i]) { fpr[r] = rare[4 * n + i]; top->rootp->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__fpu_pre = 0; fvecResync++; }
+						else if (hw[i] != rare[4 * n + i]) { fpr[r] = rare[4 * n + i]; fvecResync++; }
 					}
 					fvecChecked++;
 					top->eval();
@@ -949,7 +947,7 @@ int main(int argc, char **argv)
 					auto& fprw = top->rootp->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__fpr;
 					auto isNaN = [](u32 v) { return (v & 0x7F800000) == 0x7F800000 && (v & 0x007FFFFF); };
 					auto chkf = [&](const char *name, u32 r, u32 want) {
-						if (top->fpr[r] != want && isNaN(top->fpr[r]) && isNaN(want)) { fprw[r] = want; top->rootp->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__fpu_pre = 0; nanResync++; top->eval(); }
+						if (top->fpr[r] != want && isNaN(top->fpr[r]) && isNaN(want)) { fprw[r] = want; nanResync++; top->eval(); }
 						else chk(name, top->fpr[r], want);
 					};
 					const u32 fb = (e.fpscr >> 21) & 1;
