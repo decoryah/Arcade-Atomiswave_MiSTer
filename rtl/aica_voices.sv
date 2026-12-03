@@ -127,6 +127,14 @@ module aica_voices (
     logic [15:0] s0, s1, lsp;
     logic [14:0] q, lsq;
     logic        inl, lpd;
+    // LP read and cleared as one (the register read takes mon_lp in one clock, lp_clr comes the next). A voice in flight
+    // (from its Q_LOAD to its Q_STORE) when lp_clr comes for it: only a loop end of this sample's step (lpe) is written
+    // back, not the flag loaded before the read (the driver would see the same loop end twice). A voice stored in the
+    // read's clock (lps_*): the clear leaves the loop end it stored, which the read did not see (it would be lost)
+    logic        lpx, lpe;
+    wire         lpc_v = lp_clr && mslc == v;
+    logic        lps_hit, lps_e;
+    logic [5:0]  lps_v;
     logic [31:0] noise, aegv, fs;
     logic [1:0]  aegs, fegs;
     logic [28:0] fegv;
@@ -243,7 +251,7 @@ module aica_voices (
     aica_vstep u_step (
         .clk(clk), .rst(rst), .start(t_start), .kon(t_kon), .fmt(g_fmt), .sa(g_sa), .lsa(g_lsa), .lea(g_lea),
         .lpctl(g_lpctl), .lpslnk(g_lpslnk), .rate(g_rate), .plfo(g_plfo), .aeg_state(aegs), .ca(ca), .frac(frac),
-        .s0(s0), .s1(s1), .quant(q), .ls_quant(lsq), .ls_prev(lsp), .in_loop(inl), .looped(lpd), .noise(noise),
+        .s0(s0), .s1(s1), .quant(q), .ls_quant(lsq), .ls_prev(lsp), .in_loop(inl), .looped(1'b0), .noise(noise),
         .rd_req(rd_req), .rd_addr(rd_addr), .rd_byte(rd_byte), .rd_ack(rd_ack), .rd_data(rd_data),
         .done(t_done), .n_ca(t_ca), .n_frac(t_frac), .n_s0(t_s0), .n_s1(t_s1), .n_quant(t_q), .n_ls_quant(t_lsq),
         .n_ls_prev(t_lsp), .n_in_loop(t_inl), .n_looped(t_lpd), .n_noise(t_noise), .n_decay1(t_d1), .n_disable(t_dis)
@@ -294,12 +302,14 @@ module aica_voices (
         if (rst) begin
             qs <= Q_IDLE; kyonb <= 64'd0; lfo_rel <= {64{1'b1}}; lfo_res <= 64'd0; lfore <= 64'd0;
             for (int i = 0; i < 64; i++) pend[i] <= P_NONE;
-            s_lpd <= 64'd0; env <= 64'd0; init <= 1'b1; ic <= 6'd0;
+            s_lpd <= 64'd0; env <= 64'd0; init <= 1'b1; ic <= 6'd0; lps_hit <= 1'b0;
         end else if (init) begin
             ic <= ic + 6'd1;
             if (ic == 6'd63) init <= 1'b0;
         end else begin
-            if (lp_clr) s_lpd[mslc] <= 1'b0;        // between samples, as the register reads come
+            if (lp_clr) s_lpd[mslc] <= lps_hit && lps_v == mslc && lps_e;   // (a voice in flight: lpx, below)
+            if (lpc_v) lpx <= 1'b1;
+            lps_hit <= 1'b0;
             // register writes and their side effects
             if (wreg) begin
                 if (wi == 5'd0 && wbe[1]) begin
@@ -328,7 +338,7 @@ module aica_voices (
                 Q_LOAD: begin
                     for (int i = 0; i < 18; i++) rl[i] <= cqb[16 * i +: 16];
                     rl[0] <= {1'b0, kyonb[v], cqb[13:0]};
-                    en <= env[v]; lpd <= s_lpd[v];
+                    en <= env[v]; lpd <= s_lpd[v] && !lpc_v; lpx <= lpc_v; lpe <= 1'b0;
                     {ca, frac, s0, s1, lsp, q, lsq, inl, noise, aegv, fs, aegs, fegs, fegv, p1, p2, lcnt, lst} <= sq;
                     pv <= kx ? fold(pend[v], kb[v]) : pend[v]; pend[v] <= P_NONE;    // (with this clock's KYONEX)
                     lfo_now_rel <= lfo_rel[v] || (lw && wv == v);
@@ -394,7 +404,7 @@ module aica_voices (
                         if (d_dis) begin en <= 1'b0; ca <= '0; qs <= Q_STORE; end
                         else begin
                             ca <= t_ca; frac <= t_frac; s0 <= t_s0; s1 <= t_s1; q <= t_q; lsq <= t_lsq; lsp <= t_lsp;
-                            inl <= t_inl; lpd <= t_lpd; noise <= t_noise;
+                            inl <= t_inl; lpd <= lpd || t_lpd; lpe <= t_lpd; noise <= t_noise;
                             if (t_dis) begin en <= 1'b0; aegs <= RELEASE; aegv <= 32'h03ff_0000; kyonb_clr <= 1'b1; end
                             else if (t_d1) aegs <= DECAY1;
                             qs <= Q_LSTEP;
@@ -409,7 +419,8 @@ module aica_voices (
                 Q_STORE: begin
                     s_we <= 1'b1; sw_a <= v;
                     sd <= {ca, frac, s0, s1, lsp, q, lsq, inl, noise, aegv, fs, aegs, fegs, fegv, p1, p2, lcnt, lst};
-                    s_lpd[v] <= lpd;
+                    s_lpd[v] <= (lpx || lpc_v) ? lpe : lpd;
+                    lps_hit <= 1'b1; lps_v <= v; lps_e <= lpe;
                     env[v] <= en;
                     if (kyonb_clr) kyonb[v] <= 1'b0;
                     if (v == 6'd63) qs <= Q_DONE;

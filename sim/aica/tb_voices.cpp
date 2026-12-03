@@ -18,6 +18,9 @@
 #include <vector>
 
 static Vaica_voices *top;
+// -lpread: the driver's LP reads at random clocks of the voices' pass (the register read takes the flag in one clock and
+// clears it the next, as aica_top does), aimed at playing voices; every loop end must be read as 1 exactly once
+static bool lpRead;
 static std::vector<uint8_t> ram;
 static uint64_t clocks;
 static uint64_t rs = 88172645463325252ull;
@@ -87,6 +90,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-prefetch")) cPre = 1;
         else if (!strcmp(argv[i], "-states")) qsStat = true;
         else if (!strcmp(argv[i], "-dump") && i + 1 < argc) dumpF = fopen(argv[++i], "wb");
+        else if (!strcmp(argv[i], "-lpread")) lpRead = true;
     }
     if (cWords) { cTag.assign(cWords / cLine, ~0u); cReady.assign(cWords / cLine, 0); }
     long over = 0; uint64_t sumClk = 0;
@@ -110,6 +114,8 @@ int main(int argc, char **argv)
     model.dspEnabled = head[3] & 1;
     model.init();
     long samples = 0, bad = 0, writes = 0, badMon = 0, monPlaying = 0;
+    std::vector<uint64_t> lpReads(64, 0), lpOnes(64, 0), lpEnds0(64, 0), lpGapMin(64, ~0ull), lpLast(64, 0);
+    long lpBad = 0;
     uint64_t maxClk = 0;
     uint32_t sample = head[1];
     for (;;) {
@@ -137,7 +143,20 @@ int main(int argc, char **argv)
         } else if (t == 'V') {
             const uint64_t c0 = clocks;
             top->sample = 1; tick(); top->sample = 0;
-            while (!top->done && clocks - c0 < 1000000) tick();
+            while (!top->done && clocks - c0 < 1000000) {
+                if (lpRead && rnd() % 24 == 0) {
+                    int m = (int)(rnd() % 64), pl[64], np = 0;
+                    for (int i = 0; i < 64; i++) if (model.v[i].enabled) pl[np++] = i;
+                    if (np) m = pl[rnd() % np];
+                    top->mslc = m; tick();          // the select
+                    top->clk = 0; top->eval();
+                    const bool lp = top->mon_lp;    // the read's clock
+                    tick();
+                    top->lp_clr = 1; tick(); top->lp_clr = 0;      // the clear, the next clock
+                    lpReads[m]++; lpOnes[m] += lp;
+                }
+                tick();
+            }
             maxClk = std::max<uint64_t>(maxClk, clocks - c0);
             if (clocks - c0 > 1836) over++;
             if (dumpF) { const uint32_t m = 0x80000000u | (uint32_t)std::min<uint64_t>(clocks - c0, 0x7fffffff); fwrite(&m, 4, 1, dumpF); }
@@ -156,7 +175,20 @@ int main(int argc, char **argv)
             }
             // the monitor registers of a voice, against the model's state after the same sample
             int32_t ml, mr, ms[16];
+            std::vector<uint32_t> le0(64);
+            for (int i = 0; i < 64; i++) le0[i] = model.v[i].loopEnds;
             model.step(ml, mr, ms);
+            if (lpRead)
+                for (int i = 0; i < 64; i++) {
+                    const uint32_t d = model.v[i].loopEnds - le0[i];
+                    if (d) { if (lpLast[i]) lpGapMin[i] = std::min<uint64_t>(lpGapMin[i], samples - lpLast[i]); lpLast[i] = samples; }
+                    lpEnds0[i] += d;
+                    if (lpOnes[i] > lpEnds0[i]) {   // a loop end read twice
+                        if (lpBad < 5) printf("sample %u voice %d: LP read as 1 %llu times, %llu loop ends\n", sample, i,
+                                              (unsigned long long)lpOnes[i], (unsigned long long)lpEnds0[i]);
+                        lpBad++; lpOnes[i] = lpEnds0[i];
+                    }
+                }
             int m = (int)(rnd() % 64), playing[64], np = 0;  // mostly a playing voice, when there is one
             for (int i = 0; i < 64; i++) if (model.v[i].enabled) playing[np++] = i;
             if (np && rnd() % 4) m = playing[rnd() % np];
@@ -180,6 +212,20 @@ int main(int argc, char **argv)
     fclose(f);
     printf("%ld samples, %ld voice register writes; %ld differ; at most %llu clocks a sample; monitor: %ld checked "
            "(%ld of a playing voice), %ld differ\n", samples, writes, bad, (unsigned long long)maxClk, samples, monPlaying, badMon);
+    if (lpRead) {
+        // loop ends lost: voices whose loop ends are 32 samples or more apart and whose flag was read often enough
+        uint64_t ends = 0, ones = 0, reads = 0; long lost = 0;
+        for (int i = 0; i < 64; i++) {
+            reads += lpReads[i];
+            if (lpGapMin[i] < 32 || lpEnds0[i] < 2) continue;
+            ends += lpEnds0[i]; ones += lpOnes[i];
+            if (lpOnes[i] + 1 < lpEnds0[i]) { if (lost < 5) printf("voice %d: %llu loop ends (32+ samples apart), read as 1 %llu times in %llu reads\n", i,
+                (unsigned long long)lpEnds0[i], (unsigned long long)lpOnes[i], (unsigned long long)lpReads[i]); lost++; }
+        }
+        printf("LP reads: %llu; voices with spaced loop ends: %llu ends, %llu read as 1; read twice %ld, voices losing ends %ld\n",
+               (unsigned long long)reads, (unsigned long long)ends, (unsigned long long)ones, lpBad, lost);
+        bad += lpBad + lost;
+    }
     if (qsStat) {
         static const char *qn[] = { "IDLE", "NEXT", "RD", "LOAD", "REGS", "KEY", "KON", "LFO", "LFOW", "DP", "DPW", "STEP",
                                     "STEPW", "LSTEP", "LSTEP2", "STORE", "DONE" };

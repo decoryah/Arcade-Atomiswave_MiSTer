@@ -77,6 +77,7 @@ struct Voice {
     uint32_t CA = 0, stepFull = 0;
     int32_t s0 = 0, s1 = 0;
     bool looped = false;
+    uint32_t loopEnds = 0;      // (benches: loop ends counted, for the LP flag's read-and-clear)
     int32_t lastQuant = 0, loopstartQuant = 0, loopstartPrev = 0;
     bool inLoop = false;
     uint32_t noise = 0;
@@ -304,8 +305,8 @@ struct Voice {
             const uint32_t lea = fmt == ADPCM_LONG ? alignedLEA : LEA;
             if (LPSLNK() && aegState == ATTACK && ca >= LSA) aegState = DECAY1;
             if (ca >= lea) {
-                if (LSA > lea) { if (ca >= LSA) { looped = true; ca = 0; disable(); } }
-                else { looped = true; if (!LPCTL()) { ca = 0; disable(); } else ca = LSA; }
+                if (LSA > lea) { if (ca >= LSA) { looped = true; loopEnds++; ca = 0; disable(); } }
+                else { looped = true; loopEnds++; if (!LPCTL()) { ca = 0; disable(); } else ca = LSA; }
             }
             CA = ca;
             decode(CA, n == 0);

@@ -232,8 +232,10 @@ Since then the SH-4 has SGR and DBR (found on the board, see above).
 
 ## Ideas for later
 
-- **An output level option in the OSD.** Done as a fixed -6 dB before the core's clamp instead (257dcb5): the clipping
-  was inside the core, where MiSTer's Core Volume cannot reach it.
+- **An output level option in the OSD.** Done as a fixed level before the core's clamp instead: the clipping was inside
+  the core, where MiSTer's Core Volume cannot reach it. -6 dB (257dcb5) still clipped in the fighting games' hits (The
+  Rumble Fish 2's demo fight 5,446 clipped samples on the owner's Aero City, Demolish Fist's attract up to 3.5 times full
+  scale in Flycast's voices); -18 dB since 2026-12-04, chosen by the owner's ears from three versions of Demolish Fist.
 - **The CPU clock's PLL reconfiguration block replaced:** done (`cpu_clk.sv`: the PLL makes all four clocks, a clock
   switch picks one while the machine is held). Builds of the same design went from 98% to 95% of the chip (about
   1,150 ALMs fewer) and met the system clock again; The Rumble Fish 2's round timer 150 s after the load read 67.6 at

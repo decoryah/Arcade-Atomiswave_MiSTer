@@ -421,9 +421,13 @@ module aica_top
 		endcase
 	endfunction
 	// in three clocks (81 MHz): the mono mix, the master volume's products, the shift and clamp. The output is the mix
-	// at half (-6 dB) before the clamp: at Flycast's level the games' loudest scenes go past full scale (thousands of
-	// clipped samples a second in The Rumble Fish 2's demo fight, by the audio build; the owner heard it clip on both
-	// setups, better with the core volume two steps down, which cannot undo a clip made in here)
+	// at an eighth (-18 dB) of Flycast's level before the clamp. At Flycast's level the games' loudest scenes go far past
+	// full scale, and at -6 dB still (Flycast's voices through this stage: Demolish Fist's attract up to 3.5 times full
+	// scale, 56,600 clipped samples in three minutes; The Rumble Fish 2.1 times; on the owner's Aero City the audio
+	// build's recording of The Rumble Fish 2's demo fight 5,446 clipped samples, the hits heard distorted). At -18 dB the
+	// largest of eight games' traces reach 0.88 (Demolish Fist), and the owner chose it by ear over -12 dB with a
+	// limiter (2026-12-04). The games' music goes mostly through the DSP (sends 11 to 21 dB above the direct mix in
+	// Demolish Fist's and The Rumble Fish's intro songs), which is missing here: with it the output gets louder again
 	logic signed [31:0] ml, mr;
 	logic signed [47:0] pl, pr;
 	logic [2:0] mph;
@@ -446,7 +450,7 @@ module aica_top
 		if (mph[1])
 		begin
 			logic signed [31:0] l, r;
-			l = 32'(pl >>> 16); r = 32'(pr >>> 16);    // (>>> 15, then -6 dB)
+			l = 32'(pl >>> 18); r = 32'(pr >>> 18);    // (>>> 15, then -18 dB)
 			if (common0[8]) begin l = l >>> 2; r = r >>> 2; end
 			audio_l <= (l > 32'sd32767) ? 16'sd32767 : (l < -32'sd32768) ? -16'sd32768 : 16'(l);
 			audio_r <= (r > 32'sd32767) ? 16'sd32767 : (r < -32'sd32768) ? -16'sd32768 : 16'(r);
