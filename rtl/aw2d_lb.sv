@@ -513,7 +513,11 @@ module aw2d_lb (
     reg   [2:0]  es_r;
     always_ff @(posedge clk) begin eAs_r <= eAs[21:0]; eBs_r <= eBs[21:0]; es_r <= es_q; end
     wire         e_cf = c1_r && c2_r && ek == 2'd1;
-    wire signed [52:0] e_sh = sum_r >>> (4'd8 + {1'b0, es_r} - (e_cf ? fs_r : 4'd0));
+    // the shift's amount as a register: its inputs are the edge's (es_r from G_M2 on, ek, the far scale) and settled
+    // a clock before G_W0 uses it (it took the shift's adder off the system clock's tightest list builder path)
+    reg   [3:0]  e_sa;
+    always_ff @(posedge clk) e_sa <= 4'd8 + {1'b0, es_r} - (e_cf ? fs_r : 4'd0);
+    wire signed [52:0] e_sh = sum_r >>> e_sa;
     wire  [31:0] e_ref = (e_sh > 53'sd1073741824) ? 32'h40000000 : (e_sh < -53'sd1073741824) ? 32'hC0000000 : e_sh[31:0];
     wire signed [24:0] ex_f = e_cf ? ex >>> fs_r : ex, ey_f = e_cf ? ey >>> fs_r : ey;
     wire signed [25:0] e_x = $signed({ex_f[24], ex_f}) - eox;  // a pixel from a corner: within 25 bits

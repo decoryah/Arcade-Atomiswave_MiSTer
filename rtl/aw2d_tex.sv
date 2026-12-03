@@ -378,16 +378,23 @@ module aw2d_tex #(
 
     // What is read: the pixel coming into B2, or while B2 waits, the one in B2. A lane is read at the word of the
     // first texel that still needs it.
+    // Both pixels' lane addresses are made side by side (the one coming in, every texel; the one in B2, the texels it
+    // still needs) and the stall (src2) picks between them at the lanes' address: it no longer comes before the
+    // texel-to-lane choice (the system clock's tightest path ran ben -> src2 -> that choice -> the lanes' address)
     wire        src2 = !ben;
-    wire  [3:0] use_ = src2 ? ~have : 4'hf;
     reg  [11:0] la [0:3];           // lane addresses
+    reg  [11:0] la1 [0:3], la2 [0:3];
     reg  [22:0] as_ [0:3];
     always_comb begin
         for (int i = 0; i < 4; i = i + 1) as_[i] = src2 ? a2[i] : a1[i];
         for (int i = 0; i < 4; i = i + 1) begin
-            la[i] = as_[0][14:3];
-            for (int j = 3; j >= 0; j = j - 1)
-                if (use_[j] && as_[j][2:1] == i[1:0]) la[i] = as_[j][14:3];
+            la1[i] = a1[0][14:3];
+            la2[i] = a2[0][14:3];
+            for (int j = 3; j >= 0; j = j - 1) begin
+                if (a1[j][2:1] == i[1:0]) la1[i] = a1[j][14:3];
+                if (!have[j] && a2[j][2:1] == i[1:0]) la2[i] = a2[j][14:3];
+            end
+            la[i] = src2 ? la2[i] : la1[i];
         end
     end
 
