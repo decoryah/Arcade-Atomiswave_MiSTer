@@ -867,3 +867,16 @@ point about 70 s in and again on a second try (seed 1 The King of Fighters XI, s
 games at 73.6 MHz; `s8`, the same source without this change, runs every game at 115.7 MHz. Not yet explained: the
 likeliest is a path the change made too slow for the overclock (the decode stage's new compares sit on the CPU's
 tightest path, the hazard into issue), not the logic, which the recordings and HS3's tests pass.
+
+**Why it froze, and the change for it (commit 6f41658).** On the board the game stopped sending pictures (the
+renderer's list buffers and frame buffer unchanged, main RAM and sound RAM changing: the CPU ran on), on all three
+placements tried, each at its own moment: the mark of a path too slow for the overclock, not of the logic. Timing
+analysis at the slow 0C corner with the CPU clock at 115.7 MHz listed two FPU paths among those that miss it: FPSCR.FR
+through the register muxes into the multiplier in `sh4_fpu`'s first clock (a wrong FMUL can leave a game's loop
+running for ever), and the interrupt redirect through the WB commit into every FPU register's write select (the
+background write waited on the commit). Now `sh4_fpu` latches its operands as an operation starts and works a clock
+later (every scalar operation a clock longer; FIPR and FTRV start in `sh4_fvec` at once), and the single-register port
+is WB's whenever WB holds an FPU data packet, killed or not, so the background write no longer waits on the redirect.
+The exact compare is out again (none of four seeds met timing with it). `tb_fpu`: 2.6 million operations, 0 differ;
+every recording matches; HS3's tests pass. The busy code against before the FPU change: Demolish Fist 1.109x, Knights
+of Valour 1.094x, Dolphin Blue 1.060x, the Rumble Fishes 1.047x.
