@@ -199,6 +199,7 @@ int main(int argc, char **argv)
 	// the voices' data: random from 0x40000 up
 	for (uint32_t w = 0x40000 >> 3; w < (1u << 18); w++) mem[w] = ((uint64_t)rnd() << 32) | rnd();
 	for (uint32_t w = 0; w < (1u << 18); w++) for (int b = 0; b < 8; b++) model.ram[8 * w + b] = (uint8_t)(mem[w] >> 8 * b);
+	model.hwRules = true;   // the RTL's ADPCM step terms and key rate scaling (voice.h, as the chip has them)
 	model.init();
 	t = new Vaica_top;
 	t->rst = 1; t->r_req = 0; t->t_req = 0; t->snd_wr = 0;

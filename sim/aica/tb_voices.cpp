@@ -21,6 +21,9 @@ static Vaica_voices *top;
 // -lpread: the driver's LP reads at random clocks of the voices' pass (the register read takes the flag in one clock and
 // clears it the next, as aica_top does), aimed at playing voices; every loop end must be read as 1 exactly once
 static bool lpRead;
+// -hw: the model takes the chip's rules where Flycast differs (voice.h, Chip::hwRules: ADPCM's step terms, key rate
+// scaling), as the RTL does since 2026-12-04, and the engine's output is compared with the model's instead of the trace's
+static bool hwRules;
 static std::vector<uint8_t> ram;
 static uint64_t clocks;
 static uint64_t rs = 88172645463325252ull;
@@ -91,6 +94,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-states")) qsStat = true;
         else if (!strcmp(argv[i], "-dump") && i + 1 < argc) dumpF = fopen(argv[++i], "wb");
         else if (!strcmp(argv[i], "-lpread")) lpRead = true;
+        else if (!strcmp(argv[i], "-hw")) hwRules = true;
     }
     if (cWords) { cTag.assign(cWords / cLine, ~0u); cReady.assign(cWords / cLine, 0); }
     long over = 0; uint64_t sumClk = 0;
@@ -112,6 +116,7 @@ int main(int argc, char **argv)
     model.ram = ram;
     memcpy(model.reg, regs.data(), 0x8000);
     model.dspEnabled = head[3] & 1;
+    model.hwRules = hwRules;
     model.init();
     long samples = 0, bad = 0, writes = 0, badMon = 0, monPlaying = 0;
     std::vector<uint64_t> lpReads(64, 0), lpOnes(64, 0), lpEnds0(64, 0), lpGapMin(64, ~0ull), lpLast(64, 0);
@@ -161,11 +166,17 @@ int main(int argc, char **argv)
             if (clocks - c0 > 1836) over++;
             if (dumpF) { const uint32_t m = 0x80000000u | (uint32_t)std::min<uint64_t>(clocks - c0, 0x7fffffff); fwrite(&m, 4, 1, dumpF); }
             sumClk += clocks - c0;
+            // the model's sample (its monitor registers are checked below; with -hw also its output)
+            int32_t ml, mr, ms[16];
+            std::vector<uint32_t> le0(64);
+            for (int i = 0; i < 64; i++) le0[i] = model.v[i].loopEnds;
+            model.step(ml, mr, ms);
+            if (hwRules) { v[0] = (uint32_t)ml; v[1] = (uint32_t)mr; for (int i = 0; i < 16; i++) v[2 + i] = (uint32_t)ms[i]; }
             bool ok = (uint32_t)top->mixl == v[0] && (uint32_t)top->mixr == v[1];
             for (int i = 0; i < 16; i++) ok = ok && (uint32_t)top->mixs[i] == v[2 + i];
             if (!ok) {
                 if (bad < 8) {
-                    printf("sample %u: engine %d %d, Flycast %d %d;", sample, (int32_t)top->mixl, (int32_t)top->mixr,
+                    printf(hwRules ? "sample %u: engine %d %d, model %d %d;" : "sample %u: engine %d %d, Flycast %d %d;", sample, (int32_t)top->mixl, (int32_t)top->mixr,
                            (int32_t)v[0], (int32_t)v[1]);
                     for (int i = 0; i < 16; i++)
                         if ((uint32_t)top->mixs[i] != v[2 + i]) printf(" MIXS%d %d/%d", i, (int32_t)top->mixs[i], (int32_t)v[2 + i]);
@@ -174,10 +185,6 @@ int main(int argc, char **argv)
                 bad++;
             }
             // the monitor registers of a voice, against the model's state after the same sample
-            int32_t ml, mr, ms[16];
-            std::vector<uint32_t> le0(64);
-            for (int i = 0; i < 64; i++) le0[i] = model.v[i].loopEnds;
-            model.step(ml, mr, ms);
             if (lpRead)
                 for (int i = 0; i < 64; i++) {
                     const uint32_t d = model.v[i].loopEnds - le0[i];

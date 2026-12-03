@@ -64,13 +64,14 @@ module aica_vregs (
     wire        lpoff  = r[10][5];
     wire [7:0]  tl     = r[10][15:8];
 
-    // the effective rate with key rate scaling (§8)
+    // the effective rate with key rate scaling (§8), as caique-rtl measured it on the chip (all 320 combinations; Flycast
+    // differs): a rate of 0 holds; k = KRS + OCT adds 2 * min(k, 15) + FNS[9] when k is 0 or more, nothing below
     function automatic [5:0] eff(input logic [4:0] rr);
         logic signed [7:0] e, k;
         e = {2'b00, rr, 1'b0};
-        if (krs != 4'hf) begin
-            k = $signed({4'd0, krs}) + $signed({4'd0, oct ^ 4'd8}) - 8'sd8;   // KRS + OCT as -8..7
-            e = e + {7'd0, fns[9]} + ((k > 0) ? (k <<< 1) : 8'sd0);
+        if (krs != 4'hf && rr != 5'd0) begin
+            k = $signed({4'd0, krs}) + $signed({4'd0, oct ^ 4'd8}) - 8'sd8;   // KRS + OCT as -8..22
+            if (k >= 8'sd0) e = e + {7'd0, fns[9]} + ((k > 8'sd15) ? 8'sd30 : (k <<< 1));
         end
         eff = (e > 8'sd63) ? 6'd63 : 6'(e);
     endfunction

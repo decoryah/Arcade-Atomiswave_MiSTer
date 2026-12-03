@@ -27,6 +27,7 @@ int main(int argc, char **argv)
     top->rst = 0;
     static aicav::Chip chip;
     chip.ram.assign(1 << 21, 0);
+    chip.hwRules = true;    // (the rates the RTL is given: as the chip has them)
     long bad = 0, filtered = 0, attacks = 0, ends = 0;
     for (long k = 0; k < n && bad < 10; k++) {
         aicav::Voice& v = chip.v[0];

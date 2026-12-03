@@ -117,6 +117,12 @@ struct Voice {
 
     // §8: the effective rate with key rate scaling
     int effRate(int R) const {
+        if (hw()) {             // the chip: rate 0 holds; KRS + OCT below 0 adds nothing, above 15 counts as 15
+            if (R == 0) return 0;
+            const int k = KRS() + ((OCT() ^ 8) - 8);
+            const int sc = KRS() == 0xF || k < 0 ? 0 : 2 * std::min(k, 15) + ((FNS() >> 9) & 1);
+            return std::min(2 * R + sc, 63);
+        }
         int eff = 2 * R;
         if (KRS() != 0xF) eff += ((FNS() >> 9) & 1) + std::max(0, 2 * (KRS() + ((OCT() ^ 8) - 8)));
         return std::min(eff, 63);
@@ -187,9 +193,12 @@ struct Voice {
     // §5
     uint16_t rd16(uint32_t a) const;
     uint8_t rd8(uint32_t a) const;
+    bool hw() const;            // the chip's measured rules where Flycast differs (Chip::hwRules)
     int32_t adpcmDec(int n, int32_t prev, int32_t& quant) const {
         const int d = n & 7;
-        int32_t diff = (quant * adpcmScale[d]) >> 3;
+        // Flycast: (2n + 1) * step >> 3; the chip (caique-rtl's measurements): each term shifted on its own, up to 3 less
+        int32_t diff = hw() ? (quant >> 3) + ((d & 1) ? quant >> 2 : 0) + ((d & 2) ? quant >> 1 : 0) + ((d & 4) ? quant : 0)
+                            : (quant * adpcmScale[d]) >> 3;
         if (diff > 0x7FFF) diff = 0x7FFF;
         int32_t out = ((n & 8) ? -diff : diff) + prev;
         out = std::min(32767, std::max(-32768, out));
@@ -340,6 +349,7 @@ struct Chip {
     std::vector<uint8_t> ram;
     Voice v[64];
     bool dspEnabled = false;
+    bool hwRules = false;       // ADPCM's step terms and key rate scaling as caique-rtl measured them on the chip (the RTL's)
     Chip() { for (int i = 0; i < 64; i++) { v[i].chip = this; v[i].idx = i; } }
     // after the registers are loaded: every channel as Flycast's Init leaves it (§1)
     void init() {
@@ -365,6 +375,7 @@ inline uint16_t Voice::r(int off) const { const uint8_t* p = &chip->reg[idx * 0x
 inline void Voice::setR(int off, uint16_t val) { uint8_t* p = &chip->reg[idx * 0x80 + off]; p[0] = (uint8_t)val; p[1] = (uint8_t)(val >> 8); }
 inline uint16_t Voice::rd16(uint32_t a) const { a &= (uint32_t)chip->ram.size() - 1; a &= ~1u; return (uint16_t)(chip->ram[a] | chip->ram[a + 1] << 8); }
 inline uint8_t Voice::rd8(uint32_t a) const { return chip->ram[a & (chip->ram.size() - 1)]; }
+inline bool Voice::hw() const { return chip->hwRules; }
 
 inline void Voice::regWrite(int reg, int size) {
     switch (reg) {

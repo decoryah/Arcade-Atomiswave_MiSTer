@@ -68,7 +68,8 @@ module aica_vstep (
         logic signed [17:0] o;
         logic [24:0] nq;
         logic [9:0]  qs;
-        diff = 19'(qq * {nb[2:0], 1'b1}) >> 3;          // scale: 1, 3, 5, ... 15
+        // each term shifted on its own (caique-rtl's measurement of the chip; Flycast's (2n + 1) * step >> 3 is up to 3 more)
+        diff = 19'(qq >> 3) + (nb[0] ? 19'(qq >> 2) : 19'd0) + (nb[1] ? 19'(qq >> 1) : 19'd0) + (nb[2] ? 19'(qq) : 19'd0);
         if (diff > 19'h7fff) diff = 19'h7fff;
         o = nb[3] ? 18'(p) - 18'(diff) : 18'(p) + 18'(diff);
         if (o > 18'sd32767) o = 18'sd32767; else if (o < -18'sd32768) o = -18'sd32768;

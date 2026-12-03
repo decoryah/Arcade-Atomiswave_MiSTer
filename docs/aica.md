@@ -167,6 +167,33 @@ held below LEA − 3). One difference in timing remains: a key-on takes effect w
 sample (23 µs) after the write, where Flycast resets the voice at once; a monitor read in between sees the voice as
 it was.
 
+**Two rules as the chip has them** (2026-12-04, from caique-rtl's hardware measurements, github.com/skmp/caique-rtl
+`model/NOTES.md`; Flycast differs, and the voice engine was Flycast's until then):
+- ADPCM's step: each term shifted on its own, `step>>3 + (b0 ? step>>2) + (b1 ? step>>1) + (b2 ? step)`, where
+  Flycast floors `(2n+1) * step >> 3`, up to 3 more a nibble (measured: nibble 6 at step 127 gives 205, not 206); the
+  predictor adds the differences up, so a long ADPCM sample or stream wandered.
+- Key rate scaling (all 320 combinations measured): a rate of 0 holds; k = KRS + OCT adds 2 * min(k, 15) + FNS[9] when
+  k is 0 or more and nothing below; Flycast added FNS[9] for any k, never capped k, and scaled a rate of 0 too, so a
+  held envelope decayed (to its end in about 15 s at k = 7).
+The model has both behind `Chip::hwRules` (off: exactly Flycast's, which the earlier checks hold). `tb_voices -hw`
+compares the engine with the model under the chip's rules: 1 million samples of each of five games' traces, 0 differ
+(against Flycast The Rumble Fish's first 400,000 samples now differ in 75,520, its ADPCM voices); `tb_vstep`,
+`tb_vregs`, `tb_vdp` and `tb_aicawave` take the model the same way.
+
+**LP read and cleared as one** (2026-12-04). The register read takes LP in one clock and clears it the next, and a
+voice's flag is loaded when its pass starts and written back at its end (about 30 of a sample's 1,836 clocks). Before,
+a read landing inside that pass had its clear undone by the write-back, so the driver saw the same loop end again at
+its next poll; and a loop end the voice stored in the read's own clock was wiped by the clear, unseen. Fist of the
+North Star plays every song as a long-stream ADPCM voice looping an 8 KB ring that the SH-4 refills by halves (G2 DMA
+every 0.37 s), and its sound driver reads all 64 voices' monitors about 375 times a second: on the owner's Aero City
+MiSTercade the rankings song stuck 3 times in 4 (the audio build: the same 0.74 s 30 times over; the rings' refills,
+`../work/board6/fsrun2.py`, stopped 3 s into the song), on the MMS2 never; memory timing differs between the boards,
+and with it where in a pass the reads land. Now a voice in flight when the clear comes writes back only a loop end of
+its own step in this sample, and the clear leaves a loop end stored in the read's clock. Found comparing with
+caique-rtl's hardware notes (github.com/skmp/caique-rtl, its `model/NOTES.md`: a read clears LP). `tb_voices -lpread`
+reads LP at random clocks of the pass, aimed at playing voices, and counts the reads that see 1 against the model's
+loop ends (never more, and none lost where loop ends are 32 samples or more apart).
+
 **Checked** (`sim/aica/tb_voices.cpp`, `run_voices.sh`) the way the model was: the AICA traces replayed into it,
 register writes through its port and sound RAM writes into the bench's memory, and at every sample its 18 numbers
 against Flycast's (`../work/aica/voices_all.sh`, results in `voices_all.txt`):

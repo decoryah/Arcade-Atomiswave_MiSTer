@@ -23,6 +23,7 @@ int main(int argc, char **argv)
     const aicav::Tables& tb = aicav::tables();
     static aicav::Chip chip;
     chip.ram.resize(1 << 21);
+    chip.hwRules = true;    // the RTL's ADPCM step terms (voice.h, as the chip has them)
     for (auto& b : chip.ram) b = (uint8_t)rnd();
     Vaica_vstep *top = new Vaica_vstep;
     top->rst = 1; top->start = 0; top->kon = 0; top->rd_ack = 0;

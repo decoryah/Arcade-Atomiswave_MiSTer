@@ -19,6 +19,7 @@ int main(int argc, char **argv)
     }
     static aicav::Chip chip;
     chip.ram.assign(1 << 21, 0);
+    chip.hwRules = true;    // the RTL's key rate scaling (voice.h, as the chip has it)
     Vaica_vregs *top = new Vaica_vregs;
     long bad = 0, fegOn = 0, reloads = 0, steps = 0;
     for (long k = 0; k < n && bad < 10; k++) {
