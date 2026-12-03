@@ -1726,18 +1726,22 @@ assign  exma_allow  = !exma.valid || ma_complete;
 //SH-4 port: an FPU move against arithmetic finishing in the background (id_hazard_early): the one in
 //the unit (bgf_busy) and any in EX or MA that has not started (it will be in the background when the
 //move reaches WB). Fields compared by register pair and either bank.
-//FTRV's result is a group of four (grp): any of them. An FTRV in EX or MA holds every move.
-function automatic logic fbg_names(input pd_route_t pd, input logic [15:0] inst, input logic [3:0] r,
-                                   input logic grp);
-    fbg_names = (pd.fbg_n && inst[11:10] == r[3:2] && (grp || inst[9] == r[1])) ||
-                (pd.fbg_m && inst[7:6] == r[3:2] && (grp || inst[5] == r[1]));
+//FTRV's result is a group of four (grp): any of them. An FTRV in EX or MA holds every move. A field names
+//one register, or a pair with FPSCR.SZ = 1 (bit 0 then picks the bank) and for FSCA.
+function automatic logic fbg_names(input pd_route_t pd, input logic [15:0] inst, input logic sz,
+                                   input logic [3:0] r, input logic grp);
+    fbg_names = (pd.fbg_n && inst[11:10] == r[3:2] &&
+                 (grp || (inst[9] == r[1] && (sz || pd.fbg_pair || inst[8] == r[0])))) ||
+                (pd.fbg_m && inst[7:6] == r[3:2] && (grp || (inst[5] == r[1] && (sz || inst[4] == r[0]))));
 endfunction
 wire            fbg_any   = ifid.pd.fbg_n || ifid.pd.fbg_m;
-wire            fpu_bg_hz = (bgf_busy && fbg_names(ifid.pd, ifid.inst, bgf_dst[3:0], bgf_dst[5])) ||
+wire            fpu_bg_hz = (bgf_busy && fbg_names(ifid.pd, ifid.inst, fpscr_r[20], bgf_dst[3:0], bgf_dst[5])) ||
                             (idex.valid && idex.fpu_op == FOP_ARITH &&
-                             ((fbg_any && idex.fpu_dst[5:4] == 2'b11) || fbg_names(ifid.pd, ifid.inst, idex.fpu_dst[3:0], 1'b0))) ||
+                             ((fbg_any && idex.fpu_dst[5:4] == 2'b11) ||
+                              fbg_names(ifid.pd, ifid.inst, fpscr_r[20], idex.fpu_dst[3:0], 1'b0))) ||
                             (exma.valid && exma.fpu_op == FOP_ARITH &&
-                             ((fbg_any && exma.fpu_dst[5:4] == 2'b11) || fbg_names(ifid.pd, ifid.inst, exma.fpu_dst[3:0], 1'b0)));
+                             ((fbg_any && exma.fpu_dst[5:4] == 2'b11) ||
+                              fbg_names(ifid.pd, ifid.inst, fpscr_r[20], exma.fpu_dst[3:0], 1'b0)));
 
 always_comb begin
     //Only two cases serialize every younger instruction: an LDC ...,SR (it may
