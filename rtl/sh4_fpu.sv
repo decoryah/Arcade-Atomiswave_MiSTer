@@ -127,18 +127,19 @@ module sh4_fpu (
 	// ---------------------------------------------------------------- the sequence
 	// The work begins from the latched operands (a_l .. op_l, S_START): the FPU registers through their bank and register
 	// muxes straight into the multiplier was too long a path at 115.7 MHz once the pipeline no longer waited for the unit
-	// (2026-12-03). After start that is the next clock; after go it is this one (S_START's work in the idle clock, se).
+	// (2026-12-03). After start that is the next clock; after go it is this one: S_START's work runs in every idle
+	// clock, and go only takes its next state, so go reaches no data register (and the state machine stays one).
 	// FIPR and FTRV start in sh4_fvec at once (it takes its operands itself).
 	wire  go_now = st == S_IDLE && go && !(op_l == FIPR || op_l == FTRV);
-	st_t  se;
-	assign se = go_now ? S_START : st;
 	always_ff @(posedge clk) begin
+		st_t nx;
+		nx = S_IDLE;
 		done <= 1'b0;
 		if (st == S_IDLE) begin a_l <= a; b_l <= b; c_l <= c; i_l <= i; op_l <= op; end
-		case (se)
-			S_IDLE:
-				if (start) st <= (op == FIPR || op == FTRV) ? S_VEC : S_START;
-			S_START:
+		case (st)
+			// S_START's work runs in the idle clocks too, on the latched operands (its registers are free then);
+			// it takes effect when the state moves on: from S_START, or from S_IDLE with go
+			S_IDLE, S_START:
 				begin
 					fp_t A, B, C;
 					A = unpack(a_l); B = unpack(b_l); C = unpack(c_l);
@@ -162,7 +163,7 @@ module sh4_fpu (
 								xs <= as_; xe <= {3'd0, A.e}; xm <= {1'b0, A.m, 26'd0};
 								ys <= B.s; ye <= {3'd0, B.e}; ym <= {1'b0, B.m, 26'd0};
 							end
-							st <= S_ALIGN;
+							nx = S_ALIGN;
 						end
 						FMUL, FMAC: begin
 							logic ps;
@@ -175,7 +176,7 @@ module sh4_fpu (
 								else if (A.zero || B.zero) begin sp <= 1'b1; spec <= {ps, 31'd0}; end
 								rs <= ps; re <= 11'(B.e) + 11'(A.e) - 11'sd127;
 								rm <= {48'(B.m) * 48'(A.m), 3'd0};
-								st <= S_LZ;
+								nx = S_LZ;
 							end else begin
 								// c * a + b: the product exact, then the sum, rounded once
 								if (A.nan || B.nan || C.nan || (A.inf && C.zero) || (C.inf && A.zero) ||
@@ -191,7 +192,7 @@ module sh4_fpu (
 								if (pr[47]) begin xe <= 11'(C.e) + 11'(A.e) - 11'sd126; xm <= {1'b0, pr, 2'd0}; end
 								else        begin xe <= 11'(C.e) + 11'(A.e) - 11'sd127; xm <= {1'b0, pr[46:0], 3'd0}; end
 								ys <= B.s; ye <= B.zero ? -11'sd512 : 11'(B.e); ym <= {1'b0, B.m, 26'd0};
-								st <= S_SUM;    // order the two terms first (S_SUM swaps if need be)
+								nx = S_SUM;    // order the two terms first (S_SUM swaps if need be)
 							end
 						end
 						FDIV: begin
@@ -204,9 +205,9 @@ module sh4_fpu (
 							dd <= {1'b0, A.m};
 							q <= 28'd0;
 							it <= 6'd0;
-							st <= S_DIV;
+							nx = S_DIV;
 						end
-						FIPR, FTRV: st <= S_VEC;        // sh4_fvec started in this clock
+						FIPR, FTRV: nx = S_VEC;        // sh4_fvec started in this clock
 						FSQRT, FSRRA: begin      // FSRRA: the root first (ph 0), then 1 / it
 							logic signed [10:0] E;
 							logic odd;
@@ -221,7 +222,7 @@ module sh4_fpu (
 							re <= ((E - (odd ? 11'sd29 : 11'sd30)) >>> 1) + 11'sd153;
 							sq <= 27'd0; srem <= 29'd0;
 							it <= 6'd0;
-							st <= S_SQRT;
+							nx = S_SQRT;
 						end
 						FLOAT: begin
 							logic [31:0] mag;
@@ -230,7 +231,7 @@ module sh4_fpu (
 							re <= 11'sd157;
 							rm <= {mag, 19'd0};
 							if (i_l == 32'd0) begin sp <= 1'b1; spec <= 32'd0; end
-							st <= S_LZ;
+							nx = S_LZ;
 						end
 						FTRC: begin
 							logic [31:0] v;
@@ -243,7 +244,7 @@ module sh4_fpu (
 								if (A.s) v = -v;
 							end
 							sp <= 1'b1; spec <= v;
-							st <= S_DONE;
+							nx = S_DONE;
 						end
 						FCMPEQ, FCMPGT: begin
 							logic eq, gt;
@@ -258,10 +259,12 @@ module sh4_fpu (
 							end
 							t <= (op_l == FCMPEQ) ? eq : gt;
 							sp <= 1'b1; spec <= 32'd0;
-							st <= S_DONE;
+							nx = S_DONE;
 						end
-						default: begin sp <= 1'b1; spec <= QNAN; st <= S_DONE; end
+						default: begin sp <= 1'b1; spec <= QNAN; nx = S_DONE; end
 					endcase
+					if (st == S_START || go_now) st <= nx;
+					else if (start) st <= (op == FIPR || op == FTRV) ? S_VEC : S_START;
 				end
 			// FMAC: put the larger term first
 			S_SUM: begin

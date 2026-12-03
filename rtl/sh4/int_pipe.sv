@@ -3536,6 +3536,9 @@ wire            ma_fb = fpscr_r[21];
 //from start; sh4_fpu checks the promise in simulation. FIPR and FTRV still read in MA (fvn, fvm, xmtrx).
 logic           fpu_pre /*verilator public_flat_rw*/;  //(the trace bench clears it when it writes fpr)
 logic           fpu_busy;
+//The background write for this port, kept as a net of its own: with bgf_wr itself read here, synthesis
+//builds every FPU register's write multiplexer anew, 21 inputs instead of 7 (+1,300 ALMs, the build did not fit)
+(* keep *) wire op_bgwr = (bgf_ready || (fpu_done && bgf_busy && !bgf_armed)) && !fw_hold;
 wire            op_ma  = fpu_arith_ma && !fpu_started;
 wire    [15:0]  op_i   = op_ma ? exma.inst : idex.inst;
 wire    [3:0]   op_fn  = op_i[11:8];
@@ -3586,9 +3589,9 @@ sh4_fpu u_fpu (
     .go     (fpu_go && fpu_pre),                    //(no kill in it: a kill cancels in the same clock)
     .cancel ((fpu_kill && (fpu_started || fpu_go)) || bgf_kill),
     .op     (fpu_opc),
-    .a      (fpu_opnd(op_ra, fpr[op_ra], bgf_wr, bgf_dst, fpu_res, fpu_res4)),
-    .b      (fpu_opnd(op_rb, fpr[op_rb], bgf_wr, bgf_dst, fpu_res, fpu_res4)),
-    .c      (fpu_opnd(op_rc, fpr[op_rc], bgf_wr, bgf_dst, fpu_res, fpu_res4)),
+    .a      (fpu_opnd(op_ra, fpr[op_ra], op_bgwr, bgf_dst, fpu_res, fpu_res4)),
+    .b      (fpu_opnd(op_rb, fpr[op_rb], op_bgwr, bgf_dst, fpu_res, fpu_res4)),
+    .c      (fpu_opnd(op_rc, fpr[op_rc], op_bgwr, bgf_dst, fpu_res, fpu_res4)),
     .i      (fpul_r),                                                //FPUL (FLOAT)
     .fvn    (fpu_fvn),
     .fvm    (fpu_fvm),
