@@ -191,9 +191,11 @@ module aica_vdp (
                     il <= idx(ofs, att_l); ir <= idx(ofs, att_r); id <= idx(ofs, att_d);
                     st <= V_O1;
                 end
-                V_O1: begin ma <= {{14{y[19]}}, y}; mb <= {5'd0, tl_lut(il)}; st <= V_O2; end
-                V_O2: begin o_l <= 32'(mp >>> 19); mb <= {5'd0, tl_lut(ir)}; st <= V_O3; end
-                V_O3: begin o_r <= 32'(mp >>> 19); mb <= {5'd0, tl_lut(id)}; st <= V_ENV; end
+                // one attenuation table for the three levels: il, ir, id move up through il (one copy of the 256 x 16
+                // table in logic, not three)
+                V_O1: begin ma <= {{14{y[19]}}, y}; mb <= {5'd0, tl_lut(il)}; il <= ir; ir <= id; st <= V_O2; end
+                V_O2: begin o_l <= 32'(mp >>> 19); mb <= {5'd0, tl_lut(il)}; il <= ir; st <= V_O3; end
+                V_O3: begin o_r <= 32'(mp >>> 19); mb <= {5'd0, tl_lut(il)}; st <= V_ENV; end
                 V_ENV: if (!div_busy) begin
                     logic signed [31:0] v;
                     logic [1:0]         s;
