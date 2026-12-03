@@ -687,3 +687,19 @@ value: 40,517 of Demolish Fist's intro's 546,313 triangles (91 frames), 6,536 of
 22,058, 204 of the 2D games' 17,214. The list builder already leaves out a triangle within 2 x 2 pixels that covers none
 of their centres; whether the longer slivers show is not measured yet. So the change draws every captured Atomiswave frame
 as before; it is there for the scenes and games the captures do not hold.
+
+The small test is a bench option (`tb_core -smallcull`, FPU_CULL_VAL from the dump's registers): every 3D capture (422
+frames) drawn with and without it, 0 pixels differ, and the tile entries and clocks a field are the same within 0.04%
+(the triangles it drops cover no pixel centre, and most were left out already as such). It stays out of the list builder.
+
+## Far rectangles (2026-12-03)
+
+Dolphin Blue's title fades to white under a full-screen quad, a strip of four untextured vertices of one colour with its
+corners 128,000 pixels off the screen: its two triangles have no corner in range and were left out, so the title cut
+to the game instead (the one primitive in all the captures left out while covering pixels: `farcov.py`, 59 frames of
+the game's start from Flycast). A strip's rectangle with a far corner is now a rectangle when it looks the same
+everywhere (no texture; one colour when Gouraud shaded; one depth): saturated to the 24 bits its corners cover the same
+pixels and every step is 0. Its corners are compared exactly (a far coordinate by its mantissa and scale too, as two
+far values saturate alike). A sprite with a far corner is still left out. `tb_lb`'s random streams now hold such quads
+(some textured, some of two colours, some one corner off by 1,000 pixels), RTL equal to the model; every capture as
+before; the title's fading frame against `r3d`: 286,576 pixels differing, now 0.
