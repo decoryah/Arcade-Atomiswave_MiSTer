@@ -144,13 +144,14 @@ int main(int argc, char **argv)
 	}
 	if (argc < 3) { printf("usage: tb_pvr dump.bin out.ppm [-ref ref.ppm] [-cpu] [-p240]\n"); return 2; }
 	const char *ref = nullptr;
-	bool viaCpu = false, p240 = false, again = false, idle = false, palAfter = false;
+	bool viaCpu = false, p240 = false, again = false, idle = false, palAfter = false, srLate = false;
 	int loopN = 0, loopHalf = 0, aheadN = 0;
 	for (int i = 3; i < argc; i++)
 	{
 		if (!strcmp(argv[i], "-ref")) ref = argv[++i];
 		else if (!strcmp(argv[i], "-again")) again = true;
 		else if (!strcmp(argv[i], "-palafter")) palAfter = true;
+		else if (!strcmp(argv[i], "-srlate")) srLate = true;
 		else if (!strcmp(argv[i], "-idle")) idle = true;
 		else if (!strcmp(argv[i], "-loop")) loopN = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "-ahead")) aheadN = atoi(argv[++i]);
@@ -233,7 +234,15 @@ int main(int argc, char **argv)
 		for (int f = 0; f < loopN; f++)
 		{
 			for (int k = 0; k <= loopHalf; k++) { while (t->vblank) tick(); while (!t->vblank) tick(); }
-			for (int i = 0; i < 20000; i++) tick();
+			// -srlate: STARTRENDER about 300 clocks before the next blank begins, as a game that sends it late in the
+			// field (the field's length taken from the last two blanks)
+			static u64 fieldLen = 0;
+			if (srLate && !fieldLen) {      // a field's length: from this blank's start to the next one's
+				const u64 b0 = clocks; while (t->vblank) tick(); while (!t->vblank) tick(); fieldLen = clocks - b0;
+			}
+			const u64 lastBlank = clocks;
+			if (srLate && fieldLen > 40000) { while (clocks - lastBlank < fieldLen - 300 - 60) tick(); }
+			else for (int i = 0; i < 20000; i++) tick();
 			reg(true, 0x050, (f & 1) ? 0x06A000 : 0x46A000);
 			reg(true, 0x054, ((f & 1) ? 0x06A000 : 0x46A000) + 0x500);
 			reg(true, 0x060, (f & 1) ? 0x46A000 : 0x06A000);

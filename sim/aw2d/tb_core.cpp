@@ -296,6 +296,7 @@ static bool listsFromFile;                  // lm came from a file (-lists): the
 static std::vector<int> recPrim;        // record address -> primitive
 static int maxEntries, droppedEntries, tileInstances, mostEntries;
 static uint64_t walkPx, coverPx, recBeats;  // per field: pixels walked, pixels inside their primitive, record beats
+static uint64_t coverOp, coverTr;          // per field: inside pixels of opaque and translucent primitives
 static std::vector<uint32_t> vqSeq;         // per field: the VQ texture of each tile entry that has one, in drawing order
 
 // how often a codebook would be loaded if the last n used were kept (lru) or the last n loaded (fifo)
@@ -356,7 +357,7 @@ static void buildLists()
 static void renderModel(int field, std::vector<uint32_t>& img)
 {
     img.assign(W * H, 0xdeadbeef);
-    walkPx = coverPx = recBeats = 0;
+    walkPx = coverPx = recBeats = coverOp = coverTr = 0;
     vqSeq.clear();
     for (int t = 0; t < TW * TH; t++) {
         uint64_t h = lm[hdrBase + t];
@@ -382,12 +383,12 @@ static void renderModel(int field, std::vector<uint32_t>& img)
                 if ((y & 1) != field) continue;
                 for (int x = std::max(p->x0, tx0); x <= std::min(p->x1, tx0 + 31); x++) {
                     walkPx++;
-                    if (!p->tri) coverPx++;
+                    if (!p->tri) { coverPx++; (p->translucent ? coverTr : coverOp)++; }
                     else {
                         bool in = true;
                         for (int k = 6; k < 9; k++)
                             if ((int32_t)((uint32_t)p->ref[k] + (uint32_t)(x - p->x0) * (uint32_t)p->ddx[k] + (uint32_t)(y - p->y0) * (uint32_t)p->ddy[k]) < 0) in = false;
-                        coverPx += in;
+                        coverPx += in; if (in) (p->translucent ? coverTr : coverOp)++;
                     }
                     drawPixel(*p, x, y, tile[y - ty0][x - tx0]);
                     if (x == probeX && y == probeY) {
@@ -790,12 +791,14 @@ static void runScene(int s, const char *ppm)
         if (laneClash && !quiet) printf("  scene %d field %d: %llu clocks with a lane needed at two words\n", s, field, (unsigned long long)laneClash);
         laneClash = 0;
         differ += d; checked += W * H / 2;
-        if (!quiet)
+        if (!quiet) {
             printf("scene %d field %d: %llu clocks, %llu texture lines fetched, %llu pixels walked (%llu inside), "
                    "%llu record beats, %llu pixels differ%s\n", s, field,
                    (unsigned long long)(cycles - c0), (unsigned long long)(txFills - f0), (unsigned long long)walkPx,
                    (unsigned long long)coverPx, (unsigned long long)recBeats, (unsigned long long)d,
                    top->busy ? "  (timed out)" : "");
+            printf("  inside: opaque %llu, translucent %llu (a field %d pixels)\n", (unsigned long long)coverOp, (unsigned long long)coverTr, W * H / 2);
+        }
     }
     if (ppm) {
         FILE *f = fopen(ppm, "wb");

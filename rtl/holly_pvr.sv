@@ -553,7 +553,11 @@ module holly_pvr
 	logic [9:0]  pc_a, pp_a;
 	logic        pc_owed, pc_run, pc_v, pp_run, pp_v;
 	logic [1:0]  pal_ctrl_s;            // PAL_RAM_CTRL at STARTRENDER
-	assign pal_busy = pc_owed || pc_run || pc_v || pp_run || pp_v;
+	// (the STARTRENDER copy writes pal_pend only: it holds back the hand-over copy, not a picture's showing or a
+	// drawing. Counted as busy it held off the swap at a blank that came within its 1024 clocks: a game that sends
+	// STARTRENDER late in the field never had its pictures shown, Dolphin Blue's intro frozen on the board. A hand-over
+	// copy that waits past the next STARTRENDER takes that one's palette, as the copy of the moment did before.)
+	assign pal_busy = pc_owed || pc_run || pc_v;
 	always_ff @(posedge clk)
 	begin
 		if (plw_we) pal_live[plw_addr] <= plw_data;
