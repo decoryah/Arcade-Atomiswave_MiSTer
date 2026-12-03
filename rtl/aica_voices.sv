@@ -274,6 +274,7 @@ module aica_voices (
     logic [2:0]  pv;                        // this voice's pending key events, taken when it came up
     logic        off_after;
     logic        kyonb_clr;
+    logic        d_got, t_got;              // the arithmetic's and the step's done, in Q_DPW
 
     always_ff @(posedge clk) begin
         // A register write may come in any clock (the ARM's driver writes whenever it runs), the one that loads its
@@ -370,25 +371,35 @@ module aica_voices (
                 Q_LFOW: begin           // and the LFO's reload
                     qs <= Q_DP;
                 end
-                Q_DP: begin d_start <= 1'b1; qs <= Q_DPW; end
-                Q_DPW: if (d_done) begin
-                    logic signed [31:0] ol, orr;
-                    p1 <= d_p1; p2 <= d_p2; fs <= d_fs; aegv <= d_aegv; aegs <= d_aegs; fegv <= d_fegv; fegs <= d_fegs;
-                    mixs[g_isel] <= mixs[g_isel] + d_od;
-                    ol = d_ol; orr = d_or;
-                    if (ol + orr == 32'sd0 && !dsp_on) begin ol = d_od >>> 4; orr = d_od >>> 4; end
-                    mixl <= mixl + ol; mixr <= mixr + orr;
-                    if (d_rel || d_dis) kyonb_clr <= 1'b1;
-                    if (d_dis) begin en <= 1'b0; ca <= '0; qs <= Q_STORE; end
-                    else qs <= Q_STEP;
-                end
-                Q_STEP: begin t_start <= 1'b1; qs <= Q_STEPW; end
-                Q_STEPW: if (t_done) begin
-                    ca <= t_ca; frac <= t_frac; s0 <= t_s0; s1 <= t_s1; q <= t_q; lsq <= t_lsq; lsp <= t_lsp; inl <= t_inl;
-                    lpd <= t_lpd; noise <= t_noise;
-                    if (t_dis) begin en <= 1'b0; aegs <= RELEASE; aegv <= 32'h03ff_0000; kyonb_clr <= 1'b1; end
-                    else if (t_d1) aegs <= DECAY1;
-                    qs <= Q_LSTEP;
+                // The arithmetic (aica_vdp: this sample's output and envelope step, from the samples s0/s1 at frac) and
+                // the address step with its fetch (aica_vstep: the next position and samples) run side by side, about
+                // ten clocks each; one after the other a playing voice took 31 clocks of the 28.7 a sample has for each
+                // of 64, and The Rumble Fish 2's busiest passages lost samples (its demo fight's music wavered). Their
+                // results are taken once both are done, the arithmetic's first, as in Flycast's order: the step reads
+                // nothing the arithmetic writes but the envelope state, for LPSLNK's attack -> decay 1, and with
+                // LPSLNK the arithmetic never leaves attack itself, so the step sees the same state either way. A voice
+                // the arithmetic ends (d_dis) keeps none of the step's results, as when the step did not run.
+                Q_DP: begin d_start <= 1'b1; t_start <= 1'b1; d_got <= 1'b0; t_got <= 1'b0; qs <= Q_DPW; end
+                Q_DPW: begin
+                    if (d_done) d_got <= 1'b1;
+                    if (t_done) t_got <= 1'b1;
+                    if ((d_got || d_done) && (t_got || t_done)) begin
+                        logic signed [31:0] ol, orr;
+                        p1 <= d_p1; p2 <= d_p2; fs <= d_fs; aegv <= d_aegv; aegs <= d_aegs; fegv <= d_fegv; fegs <= d_fegs;
+                        mixs[g_isel] <= mixs[g_isel] + d_od;
+                        ol = d_ol; orr = d_or;
+                        if (ol + orr == 32'sd0 && !dsp_on) begin ol = d_od >>> 4; orr = d_od >>> 4; end
+                        mixl <= mixl + ol; mixr <= mixr + orr;
+                        if (d_rel || d_dis) kyonb_clr <= 1'b1;
+                        if (d_dis) begin en <= 1'b0; ca <= '0; qs <= Q_STORE; end
+                        else begin
+                            ca <= t_ca; frac <= t_frac; s0 <= t_s0; s1 <= t_s1; q <= t_q; lsq <= t_lsq; lsp <= t_lsp;
+                            inl <= t_inl; lpd <= t_lpd; noise <= t_noise;
+                            if (t_dis) begin en <= 1'b0; aegs <= RELEASE; aegv <= 32'h03ff_0000; kyonb_clr <= 1'b1; end
+                            else if (t_d1) aegs <= DECAY1;
+                            qs <= Q_LSTEP;
+                        end
+                    end
                 end
                 Q_LSTEP: qs <= Q_LSTEP2;    // the LFO steps (lfo_step is high here), after the fetch used its pitch step
                 Q_LSTEP2: begin         // its registered result
