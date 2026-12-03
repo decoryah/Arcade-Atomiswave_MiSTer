@@ -11,8 +11,11 @@
 //
 // One result at a time: start with the operands, then done for a clock with the result. cancel drops the operation in
 // progress (or one starting in the same clock): no done follows, and the unit takes a start the next clock. It is
-// for a pipeline that throws the instruction away (an exception or interrupt ahead of it). Clocks from start to done:
-// compares and FTRC 1; mul and float 2; add and sub 4; fmac 5; div 17 (two bits a clock); sqrt 30. The steps after the
+// for a pipeline that throws the instruction away (an exception or interrupt ahead of it). The unit latches its
+// operands and op in every idle clock and works from the latch: after start it begins a clock later, after go (the
+// operands and op of this operation presented in the clock before as well, the unit idle in both) at once. Clocks from
+// go to done: compares and FTRC 1; mul and float 2; add and sub 4; fmac 5; div 17 (two bits a clock); sqrt 30; from
+// start one more. go is for the scalar operations (FIPR and FTRV take start) and may come with a cancel. The steps after the
 // arithmetic: the leading zeros counted and shifted out in one clock, the rounding in the next (the first two were a
 // clock each, and a clock before them did nothing but for the square root, when this was to close at 90 MHz alone).
 //
@@ -31,6 +34,7 @@ module sh4_fpu (
 	input  logic        clk,
 	input  logic        rst,
 	input  logic        start,
+	input  logic        go,             // start at once, from the operands latched in the clock before
 	input  logic        cancel,
 	input  logic [3:0]  op,
 	input  logic [31:0] a, b, c, i,
@@ -64,7 +68,7 @@ module sh4_fpu (
 	                           S_VEC } st_t;
 	st_t         st;
 	logic [3:0]  o;
-	logic [31:0] a_l, b_l, c_l, i_l;      // the operands, latched at start
+	logic [31:0] a_l, b_l, c_l, i_l;      // the operands, latched in every idle clock
 	logic [3:0]  op_l;
 	logic        rs;                    // result sign
 	logic signed [10:0] re;            // result exponent (worth m * 2^(re - 176))
@@ -121,18 +125,19 @@ module sh4_fpu (
 	end
 
 	// ---------------------------------------------------------------- the sequence
+	// The work begins from the latched operands (a_l .. op_l, S_START): the FPU registers through their bank and register
+	// muxes straight into the multiplier was too long a path at 115.7 MHz once the pipeline no longer waited for the unit
+	// (2026-12-03). After start that is the next clock; after go it is this one (S_START's work in the idle clock, se).
+	// FIPR and FTRV start in sh4_fvec at once (it takes its operands itself).
+	wire  go_now = st == S_IDLE && go && !(op_l == FIPR || op_l == FTRV);
+	st_t  se;
+	assign se = go_now ? S_START : st;
 	always_ff @(posedge clk) begin
 		done <= 1'b0;
-		case (st)
-			// The operands are latched as the operation starts (a_l .. op_l) and the work begins a clock later (S_START):
-			// the FPU registers through their bank and register muxes straight into the multiplier was too long a path
-			// at 115.7 MHz once the pipeline no longer waited for the unit (2026-12-03). FIPR and FTRV start in sh4_fvec
-			// at once, as before (it takes its operands itself).
+		if (st == S_IDLE) begin a_l <= a; b_l <= b; c_l <= c; i_l <= i; op_l <= op; end
+		case (se)
 			S_IDLE:
-				if (start) begin
-					a_l <= a; b_l <= b; c_l <= c; i_l <= i; op_l <= op;
-					st <= (op == FIPR || op == FTRV) ? S_VEC : S_START;
-				end
+				if (start) st <= (op == FIPR || op == FTRV) ? S_VEC : S_START;
 			S_START:
 				begin
 					fp_t A, B, C;
@@ -364,6 +369,14 @@ module sh4_fpu (
 
 		if (rst || cancel) begin st <= S_IDLE; done <= 1'b0; end
 	end
+
+`ifdef VERILATOR
+	// go's promise: what is presented now is what was latched (a pipeline's forwarding into the latch, checked in sim)
+	always_ff @(posedge clk)
+		if (!rst && !cancel && go_now && (a_l != a || b_l != b || c_l != c || i_l != i || op_l != op))
+			$fatal(1, "sh4_fpu: go with operands that changed (op %0d: a %08x/%08x b %08x/%08x c %08x/%08x i %08x/%08x)",
+			       op, a_l, a, b_l, b, c_l, c, i_l, i);
+`endif
 
 endmodule
 `default_nettype wire

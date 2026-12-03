@@ -3527,9 +3527,35 @@ wire            bgf_kill     = bgf_armed && i_REDIRECT_VALID;
 wire    [3:0]   ma_fn = exma.inst[11:8];
 wire    [3:0]   ma_fm = exma.inst[7:4];
 wire            ma_fb = fpscr_r[21];
+//The unit's scalar operands (2026-12-03): one read port, for the arithmetic waiting in MA (op_ma) or else
+//the instruction in EX, which the unit latches in every idle clock and works from. Between EX and its
+//start an arithmetic packet's operands change only by a result written from the background (bgf_wr),
+//forwarded here: it left ID with no older FPU write in EX or MA, so none is in MA or WB while it is in
+//EX, and none in WB while it waits in MA; FPSCR and FPUL writes are among those. So when the unit was idle
+//and read for this packet in the clock before (fpu_pre), it starts at once (go), a clock sooner than
+//from start; sh4_fpu checks the promise in simulation. FIPR and FTRV still read in MA (fvn, fvm, xmtrx).
+logic           fpu_pre /*verilator public_flat_rw*/;  //(the trace bench clears it when it writes fpr)
+logic           fpu_busy;
+wire            op_ma  = fpu_arith_ma && !fpu_started;
+wire    [15:0]  op_i   = op_ma ? exma.inst : idex.inst;
+wire    [3:0]   op_fn  = op_i[11:8];
+wire    [3:0]   op_fm  = op_i[7:4];
+wire    [4:0]   op_ra  = {ma_fb, op_i[3:0] == 4'hD ? op_fn : op_fm};   //FRm (FTRC's sits in the n field)
+wire    [4:0]   op_rb  = {ma_fb, op_fn};                                //FRn
+wire    [4:0]   op_rc  = {ma_fb, 4'd0};                                 //FR0 (FMAC)
+function automatic logic [31:0] fpu_opnd(input logic [4:0] r, input logic [31:0] v, input logic wr,
+                                         input logic [5:0] dst, input logic [31:0] res, input logic [127:0] res4);
+    if(wr && !dst[5] && r == dst[4:0])          fpu_opnd = res;
+    else if(wr && dst[5] && r[4:2] == dst[4:2]) fpu_opnd = res4[32 * r[1:0] +: 32];
+    else                                        fpu_opnd = v;
+endfunction
+always_ff @(posedge i_CLK or negedge i_RST_n) begin
+    if(!i_RST_n) fpu_pre <= 1'b0;
+    else         fpu_pre <= !fpu_busy && (op_ma ? !fpu_go : ex_advance);
+end
 logic   [3:0]   fpu_opc;
 always_comb begin
-    case(exma.inst[3:0])
+    case(op_i[3:0])
         4'h0:    fpu_opc = 4'd0;   //FADD
         4'h1:    fpu_opc = 4'd1;   //FSUB
         4'h2:    fpu_opc = 4'd2;   //FMUL
@@ -3537,11 +3563,11 @@ always_comb begin
         4'h4:    fpu_opc = 4'd8;   //FCMP/EQ
         4'h5:    fpu_opc = 4'd9;   //FCMP/GT
         4'hE:    fpu_opc = 4'd5;   //FMAC
-        default: fpu_opc = ma_fm == 4'h2 ? 4'd6 :      //FLOAT
-                           ma_fm == 4'h3 ? 4'd7 :      //FTRC
-                           ma_fm == 4'h7 ? 4'd10 :     //SH-4 port: FSRRA
-                           ma_fm == 4'hE ? 4'd11 :     //FIPR
-                           ma_fm == 4'hF ? 4'd12 : 4'd4; //FTRV, FSQRT
+        default: fpu_opc = op_fm == 4'h2 ? 4'd6 :      //FLOAT
+                           op_fm == 4'h3 ? 4'd7 :      //FTRC
+                           op_fm == 4'h7 ? 4'd10 :     //SH-4 port: FSRRA
+                           op_fm == 4'hE ? 4'd11 :     //FIPR
+                           op_fm == 4'hF ? 4'd12 : 4'd4; //FTRV, FSQRT
     endcase
 end
 //FIPR / FTRV operands: FVn and FVm of the current bank (inst[11:10], inst[9:8]), XMTRX the other bank
@@ -3557,16 +3583,17 @@ sh4_fpu u_fpu (
     .clk    (i_CLK),
     .rst    (!i_RST_n),
     .start  (fpu_go && !fpu_kill),
-    .cancel ((fpu_kill && fpu_started) || bgf_kill),
+    .go     (fpu_go && fpu_pre),                    //(no kill in it: a kill cancels in the same clock)
+    .cancel ((fpu_kill && (fpu_started || fpu_go)) || bgf_kill),
     .op     (fpu_opc),
-    .a      (fpr[{ma_fb, exma.inst[3:0] == 4'hD ? ma_fn : ma_fm}]),  //FRm (FTRC's sits in the n field)
-    .b      (fpr[{ma_fb, ma_fn}]),                                   //FRn
-    .c      (fpr[{ma_fb, 4'd0}]),                                    //FR0 (FMAC)
+    .a      (fpu_opnd(op_ra, fpr[op_ra], bgf_wr, bgf_dst, fpu_res, fpu_res4)),
+    .b      (fpu_opnd(op_rb, fpr[op_rb], bgf_wr, bgf_dst, fpu_res, fpu_res4)),
+    .c      (fpu_opnd(op_rc, fpr[op_rc], bgf_wr, bgf_dst, fpu_res, fpu_res4)),
     .i      (fpul_r),                                                //FPUL (FLOAT)
     .fvn    (fpu_fvn),
     .fvm    (fpu_fvm),
     .xmtrx  (fpu_xmtrx),
-    .busy   (),
+    .busy   (fpu_busy),
     .done   (fpu_done),
     .res    (fpu_res),
     .res4   (fpu_res4),
