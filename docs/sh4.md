@@ -881,6 +881,31 @@ The exact compare is out again (none of four seeds met timing with it). `tb_fpu`
 every recording matches; HS3's tests pass. The busy code against before the FPU change: Demolish Fist 1.109x, Knights
 of Valour 1.094x, Dolphin Blue 1.060x, the Rumble Fishes 1.047x.
 
+**The exact compare back** (`20261203f`, commit 0448d3b), with a fix: an FMOV FRm,FRn behind an FSCHG moves a pair
+whatever SZ says now (it has no FPSCR interlock), so its fields are compared as pairs (`fbg_pair`). Busy code 1.06x
+(the Rumble Fishes) to 1.13x (Demolish Fist, Knights of Valour). Its seeds report 96 to 98% of the chip against 94%
+without it, but synthesis estimates the same logic (38,533 against 38,504 ALMs): the fitter spreads it while there is
+room.
+
+**The latch's clock back (commit a18fce1).** An arithmetic packet's operands can change between EX and its start
+only by a result written from the background: it left ID with no older FPU write in EX or MA, so none is in MA or WB
+while it is in EX, and none in WB while it waits in MA (FPSCR and FPUL writes among them). So one read port serves the
+arithmetic waiting in MA, or else the instruction in EX, the background result forwarded into it in the clock it is
+written, and `sh4_fpu` latches what it reads in every idle clock. When it read for the packet that starts (`fpu_pre`:
+the unit idle, and the packet either waited in MA or came from EX at that edge), the work begins in the start clock
+(`go`) as it did before the latch; the multiplier still takes registered operands, and the redirect reaches only the
+unit's cancel. In simulation `sh4_fpu` stops if go's operands changed, and the trace bench clears `fpu_pre` when it
+writes a register itself. `tb_fpu`: half of 2.6 million operations by go, 0 differ, each a clock sooner; every
+recording matches; HS3's tests pass. Busy code:
+
+| Recording | `20261203f` | a18fce1 | |
+|---|---|---|---|
+| Demolish Fist, demo | 2,634,802 | 2,510,320 | 1.050x (1.189x against before the FPU change) |
+| Knights of Valour | 2,886,453 | 2,723,008 | 1.060x (1.192x) |
+| Dolphin Blue, first stage | 3,497,266 | 3,346,702 | 1.045x (1.128x) |
+| The Rumble Fish, fight | 1,902,956 | 1,850,215 | 1.028x (1.089x) |
+| The Rumble Fish 2, fight | 1,846,085 | 1,801,217 | 1.025x (1.081x) |
+
 **Tried and left out** (the trace bench's busy code, 2026-12-03): every FPU move waiting for any result in the
 background, with no register compare (no new pre-decoding, the least logic in decode): Knights of Valour 1.005x,
 Demolish Fist 1.050x, most of the gain gone. The register moves (FMOV FRm,FRn, FNEG, FABS, FLDI, FSTS, FLDS) waiting
