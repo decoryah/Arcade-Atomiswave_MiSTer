@@ -60,8 +60,11 @@ module holly_ch2 #(
 	logic [20:0] dst_w;                 // texture path: the next beat's 64-bit word (T64) or longword index (T32)
 	logic [31:0] len, stat0;
 
-	// the FIFO: 32 beats
-	(* ramstyle = "MLAB" *) logic [63:0] fm [0:31];
+	// the FIFO: 32 beats. no_rw_check: its head (frp) and the beat written (fwp) meet only empty, where the head is not
+	// used, or full, where no beat can come (requests keep fn + pend + n_q within 32), and the texture path reads its
+	// chunk out only after its last beat; without it Quartus would not infer the MLAB and built 2,048 flip-flops with
+	// their 32:1 read multiplexers (about 1,000 ALMs; found by a review of the synthesis report, 2026-12-04)
+	(* ramstyle = "MLAB, no_rw_check" *) logic [63:0] fm [0:31];
 	logic [5:0]  fwp, frp;
 	logic [5:0]  pend;                  // beats asked for and not yet come
 	wire  [5:0]  fn = fwp - frp;        // beats in the FIFO
