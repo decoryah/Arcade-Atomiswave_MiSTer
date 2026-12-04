@@ -70,7 +70,7 @@ module aw2d_lb (
         A_M0, A_M1, A_M2, A_M3, A_M4, A_M5, A_D0, A_D2, A_R0, A_R1, A_R2, A_R3, A_W0,
         G_M0, G_M1, G_M2, G_M3, G_W0,
         B_INIT, B_RD, B_CK, B_NEXT, E_DONE, F_RD, F_WR, F_NEXT,
-        E_ROT, E_FD0, E_FD1, E_FD2, E_FD3
+        E_ROT, E_FD0, E_FD1, E_FD2, E_FD3, Z_W3
     } state_t;
     state_t      st;
     // A word for the list memory is put out in one clock and the sequencer goes on; the next word waits until the
@@ -437,11 +437,23 @@ module aw2d_lb (
     always_ff @(posedge clk) den3 <= {2'd0, den} + {1'd0, den, 1'b0};
     wire         dvx_done, dvy_done;
     wire signed [25:0] dvx_res, dvy_res;
+    wire         dvx_sat, dvy_sat;          // the quotient saturated
     reg          dvx_ok, dvy_ok;            // its quotient is there
     aw2d_lb_div u_dvx (.clk(clk), .rst(rst), .go(dv_go), .n(dvx_n), .neg_d(sdet), .den(den), .den3(den3),
-                       .done(dvx_done), .res(dvx_res));
+                       .done(dvx_done), .res(dvx_res), .sat_o(dvx_sat));
     aw2d_lb_div u_dvy (.clk(clk), .rst(rst), .go(dv_go), .n(dvy_n), .neg_d(sdet), .den(den), .den3(den3),
-                       .done(dvy_done), .res(dvy_res));
+                       .done(dvy_done), .res(dvy_res), .sat_o(dvy_sat));
+    // A sliver's depth plane (a triangle a tenth of a pixel high whose depth changes by a tenth across it, as at a
+    // horizon) can change faster than the steps hold (2^25 a pixel, an eighth of its scale): its steps saturated, its
+    // depth came out far too near a pixel or two from its first corner, and it showed through what hides it (dots of
+    // what lies behind on an opaque plane in front, 2026-12-04). While a depth step saturates
+    // (z_halve), the divisor doubles and the division runs again (the steps halve), the first corner's depth halves,
+    // the scale goes one up (zexp_r) and a perspective triangle's shu_r and shv_r one down (u / w over the depth comes
+    // out the same); beat 3 is written again after the depth's words (zrs, Z_W3). Not past a divisor of 2^49, a zexp
+    // of 255 or a shift of 0. lbmodel.h does the same.
+    reg          zrs;
+    wire         z_halve = dk == 3'd6 && (dvx_sat || dvy_sat) && !pn_v && !den[49] && zexp_r != 8'd255 &&
+                           !(pz_r && (shu_r == 6'd0 || shv_r == 6'd0));
     wire         dv_both = !dv_go && (dvx_ok || dvx_done) && (dvy_ok || dvy_done);
     always_ff @(posedge clk) begin
         if (dv_go) begin dvx_ok <= 1'b0; dvy_ok <= 1'b0; end
@@ -690,7 +702,7 @@ module aw2d_lb (
             spar <= 1'b0; dv_inf <= 1'b0; pn_v <= 1'b0;
             fin_pend <= 1'b0; int_pend <= 1'b0; s_k <= 1'b0; s_f <= 1'b0; c2_v <= 1'b0; dropped <= 16'd0; vbad <= 4'd0;
             s_o <= 1'b0; s_ko <= 1'b0; ofs_pend <= 1'b0; s_c <= 1'b0;
-            rot_c <= 2'd0; rotd <= 1'b0; c1_r <= 1'b0; c2_r <= 1'b0;
+            rot_c <= 2'd0; rotd <= 1'b0; c1_r <= 1'b0; c2_r <= 1'b0; zrs <= 1'b0;
             for (i = 0; i < 4; i = i + 1) begin face[i] <= 8'hff; fofs[i] <= 8'h00; end
         end else if (start) begin
             st <= M_CLEAR; ci <= 9'd0; in_list <= 1'b0; kind <= K_NONE; half <= H_NONE; wi <= 3'd0; cnt <= 3'd0;
@@ -910,6 +922,7 @@ module aw2d_lb (
                 pz_r    <= zg_now && g_tex;
                 shu_r   <= 6'd0; shv_r <= 6'd0;
                 zexp_r  <= zg_now ? zE : 8'd0;
+                zrs     <= 1'b0;
                 ze_r[0] <= ze0; ze_r[1] <= ze1; ze_r[2] <= ze2; zE_r <= zE;
                 c1_r <= far_go && vfar[1]; c2_r <= far_go && vfar[2]; fs_r <= fs_n;
                 if (!rotd) rot_t <= rot_n;
@@ -1008,10 +1021,17 @@ module aw2d_lb (
             end
             // the steps are there: the waiting attribute's division starts
             A_D0: if (dv_both) begin
-                ddx_r <= dvx_res; ddy_r <= dvy_res; rk <= dk;
-                if (pn_v) begin dvx_n <= pnx; dvy_n <= pny; dv_go <= 1'b1; dk <= pn_k; pn_v <= 1'b0; end
-                else dv_inf <= 1'b0;
-                st <= A_D2;
+                if (z_halve) begin
+                    // a sliver's depth: divided again on a scale one up
+                    den <= {den[48:0], 1'b0}; zf[0] <= {1'b0, zf[0][23:1]}; zexp_r <= zexp_r + 8'd1;
+                    if (pz_r) begin shu_r <= shu_r - 6'd1; shv_r <= shv_r - 6'd1; end
+                    zrs <= 1'b1; dv_go <= 1'b1;
+                end else begin
+                    ddx_r <= dvx_res; ddy_r <= dvy_res; rk <= dk;
+                    if (pn_v) begin dvx_n <= pnx; dvy_n <= pny; dv_go <= 1'b1; dk <= pn_k; pn_v <= 1'b0; end
+                    else dv_inf <= 1'b0;
+                    st <= A_D2;
+                end
             end
             // and its value at the first pixel's centre; the second word (the step down) goes out meanwhile
             A_D2: if (wr_ok) begin
@@ -1030,7 +1050,12 @@ module aw2d_lb (
             end
             A_W0: if (wr_ok) begin
                 lw_valid <= 1'b1; lw_addr <= rec_ptr + {19'd0, beats}; lw_data <= {6'd0, ddx_r, ref_r};
-                beats <= beats + 5'd2; st <= disp(ak, pn_v, dv_inf, dk, ek, rect_r);
+                beats <= beats + 5'd2; st <= (rk == 3'd6 && zrs) ? Z_W3 : disp(ak, pn_v, dv_inf, dk, ek, rect_r);
+            end
+            // the depth went on a coarser scale: beat 3 again (zexp_r, shu_r, shv_r)
+            Z_W3: if (wr_ok) begin
+                lw_valid <= 1'b1; lw_addr <= rec_ptr + 24'd3; lw_data <= {vlo_r, shv_r, shu_r, zexp_r, flat_r};
+                zrs <= 1'b0; st <= disp(ak, pn_v, dv_inf, dk, ek, rect_r);
             end
             // a triangle's edge: its value at the first pixel's centre has 16 fraction bits and the core keeps 8;
             // rounding down keeps the sign, and the steps are whole
@@ -1162,7 +1187,8 @@ module aw2d_lb_div (
     input         [49:0]     den,
     input         [51:0]     den3,
     output reg               done,
-    output signed [25:0]     res
+    output signed [25:0]     res,
+    output                   sat_o          // the result saturated (held with it)
 );
     reg          busy, sat, neg, zero;
     reg   [1:0]  ph;
@@ -1177,6 +1203,7 @@ module aw2d_lb_div (
     wire [52:0]  t3 = {1'b0, t} - {1'b0, den3};
     wire [24:0]  mag = sat ? 25'h1ffffff : q[24:0];
     assign res = zero ? 26'sd0 : neg ? -$signed({1'b0, mag}) : $signed({1'b0, mag});
+    assign sat_o = sat && !zero;
     always_ff @(posedge clk) begin
         done <= 1'b0;
         if (rst) begin busy <= 1'b0; ph <= 2'd0; end

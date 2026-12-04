@@ -189,6 +189,8 @@ struct LbModel {
     // which paths the stream took: sprites as one rectangle and as two triangles, primitives with colour
     // gradients, vertices with intensity colours and 16-bit texture coordinates, strips ended by another parameter
     // or by the picture's end, second halves of 64-byte polygon parameters
+    int nZscaled = 0;       // depth planes put on a coarser scale (their steps saturated: slivers)
+    bool zRescaled = false; // this primitive's
     int nScaled = 0;        // triangles whose edges were scaled down (a corner beyond about 1024 pixels)
     int nSubpix = 0;        // triangles within 2 x 2 pixels covering none of their centres: no entries
     int nFar = 0;           // triangles with a corner beyond 32768 pixels (below 2^23), made from one in range
@@ -464,6 +466,7 @@ struct LbModel {
     {
         const Vert *q = S;
         Prim p{};
+        zRescaled = false;
         const bool tr = list == 2, g = gouraud();
         if (q[0].bad || q[1].bad || q[2].bad || (rect && q[3].bad)) { nBad++; return; }
         // A triangle with far corners (beyond 32768 pixels: Knights of Valour's sky in its tower intro reaches 2.2
@@ -641,7 +644,38 @@ struct LbModel {
             nTri++;
             // a triangle whose corners' depths differ: depth per pixel. The depths as integers on the largest one's
             // scale (its mantissa: 24 bits), a plane like the colours', no rounding bias; a depth below zero is zero
-            if (zgp) { p.zg = true; p.zexp = E; plane(9, zf[0], zf[1], zf[2], 0); }
+            // A sliver's depth can change faster than the steps hold (2^25 a pixel, an eighth of the scale): its steps
+            // saturated and its depth came out far too near away from its first corner (slivers at a horizon,
+            // 2026-12-04: dots of what lies behind through the opaque plane in front of them). While a step saturates, the
+            // divisor doubles (the steps halve, rounded to nearest), the first corner's depth halves (down), the scale
+            // goes one up and a perspective triangle's shu and shv one down (u / w over the depth comes out the same);
+            // not past a divisor of 2^49, a scale of 255 or a shift of 0. The list builder then writes beat 3 again.
+            if (zgp) {
+                p.zg = true; p.zexp = E;
+                const int nc = nClamped;
+                plane(9, zf[0], zf[1], zf[2], 0);
+                if (nClamped != nc) {
+                    const int64_t da1 = zf[1] - zf[0], da2 = zf[2] - zf[0];
+                    const int64_t nx = ((da1 * dy2) >> (c1 ? fs : 0)) - ((da2 * dy1) >> (c2 ? fs : 0));
+                    const int64_t ny = ((da2 * dx1) >> (c2 ? fs : 0)) - ((da1 * dx2) >> (c1 ? fs : 0));
+                    const int64_t ad = det < 0 ? -det : det;
+                    int s = 0;
+                    bool sat = true;
+                    while (sat && !((ad << s) >> 49) && E + s != 255 && !(p.persp && (p.shu == 0 || p.shv == 0))) {
+                        s++;
+                        if (p.persp) { p.shu--; p.shv--; }
+                        const int nc1 = nClamped;
+                        p.ddx[9] = divr((__int128)nx * ((int64_t)16 << FB), det * ((int64_t)1 << s));
+                        p.ddy[9] = divr((__int128)ny * ((int64_t)16 << FB), det * ((int64_t)1 << s));
+                        p.ref[9] = (int32_t)((uint32_t)((zf[0] >> s) << 4)
+                                 + (uint32_t)(((int64_t)p.ddx[9] * ex + (int64_t)p.ddy[9] * ey + (1 << (FB - 1))) >> FB));
+                        sat = nClamped != nc1;
+                    }
+                    p.zexp = E + s;
+                    zRescaled = s != 0;
+                    nZscaled += zRescaled;
+                }
+            }
             // (debug: LBDBG=x,y prints every far triangle whose box holds that pixel: corners, scale, the planes there)
             if (far) if (const char* dbg = getenv("LBDBG")) {
                 int px = -1, py = -1;
@@ -671,6 +705,7 @@ struct LbModel {
         packRecord(p, b);
         const uint32_t addr = recPtr;
         for (size_t i = 0; i < b.size(); i++) put(addr + (uint32_t)i, b[i]);
+        if (zRescaled) put(addr + 3, b[3]);     // the list builder writes beat 3 again after the depth's words
         // A triangle whose bounding box is within 2 x 2 pixels and holds no pixel centre it covers draws nothing (the
         // tile core tests the same edge values): it gets no entries, and the next record takes its place. A distant
         // model is mostly such triangles: Demolish Fist's helicopter in its intro wanted up to 1,349 entries of one
