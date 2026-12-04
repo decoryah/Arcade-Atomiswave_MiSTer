@@ -60,6 +60,12 @@ module aica_vstep (
     logic [14:0]  q;                    // the predictor's step being used for the next decode
     logic signed [15:0] prev;
     logic [16:0]  lea_e;                // the loop end in use (mode 3 aligns it up to 4), set at start
+    // A decode's new step (q, n_quant) is taken the clock after its read (T_RD1, which always follows T_RD0) from the
+    // nibble kept here: the step's scale select and multiply then start from registers, not from the wave memory's
+    // data (a system clock path, 2026-12-04). Nothing reads q or n_quant in between; T_RD1's own load of the loop
+    // start's predictor still comes after it.
+    logic [2:0]   nb_d;
+    logic         qd;
     wire  [28:0]  inc = rate * plfo;
 
     // one ADPCM decode: the new sample and the new predictor step
@@ -84,7 +90,7 @@ module aica_vstep (
     always_ff @(posedge clk) begin
         done <= 1'b0;
         if (rst) begin
-            st <= T_IDLE; rd_req <= 1'b0;
+            st <= T_IDLE; rd_req <= 1'b0; qd <= 1'b0;
         end else case (st)
             T_IDLE: if (start) begin
                 n_ca <= ca; n_s0 <= s0; n_s1 <= s1; n_quant <= quant; n_ls_quant <= ls_quant; n_ls_prev <= ls_prev;
@@ -158,13 +164,21 @@ module aica_vstep (
                     at = second ? nx : c;
                     qq = q; pp = prev;          // for s1: chosen when its read went out (T_RD1)
                     r = dec(at[0] ? rd_data[7:4] : rd_data[3:0], pp, qq);
-                    if (!second) begin n_s0 <= r[15:0]; n_quant <= r[30:16]; q <= r[30:16]; prev <= r[15:0]; end
+                    if (!second) begin
+                        n_s0 <= r[15:0]; prev <= r[15:0];
+                        nb_d <= at[0] ? rd_data[6:4] : rd_data[2:0]; qd <= 1'b1;   // the step: next clock (above)
+                    end
                     else n_s1 <= r[15:0];
                     if (!second && !last) n_s1 <= 16'sd0;
                 end
                 st <= T_RD1;
             end
             T_RD1: begin                // the second sample, at the last position
+                if (qd) begin
+                    logic [30:0] rq;
+                    rq = dec({1'b0, nb_d}, 16'sd0, q);
+                    q <= rq[30:16]; n_quant <= rq[30:16]; qd <= 1'b0;
+                end
                 if (last && !second) begin
                     second <= 1'b1;
                     // mode 2 looks ahead across the loop with the predictor saved at the loop start

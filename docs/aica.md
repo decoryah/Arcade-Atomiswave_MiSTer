@@ -137,6 +137,10 @@ the memory.
 - **Size and clock**, alone in the device: 539 ALMs, 5 DSP blocks, 88.8 MHz. Three fixes on the way from 55 MHz: the
   noise generator's two steps (no game uses it) in two clocks, the look-ahead predictor chosen a clock before its
   decode, and the aligned loop end and the look-ahead address registered.
+  In the whole core a fourth (2026-12-04: one placement of `20261204c` missed the system clock by 0.28 ns there): an
+  ADPCM decode's new step size (the nibble's scale select, the multiply, the clamp) is taken the clock after the read
+  that brought the nibble, from the nibble registered, not from the wave memory's data; nothing reads it in between.
+  `tb_vstep` (2 million voices) and `tb_voices -hw` (five games' traces, a million samples each): 0 differ.
 
 ### The third block: what the registers mean, and the LFO, `rtl/aica_vregs.sv`
 
