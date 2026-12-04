@@ -223,8 +223,8 @@ module aw_cart #(
 		return ({wa[30:0], 1'b0} >= sz) ? wa - {1'b0, sz[31:1]} : wa;
 	endfunction
 
-	typedef enum logic [3:0] { S_INIT, S_INITW, S_IDLE, S_RD, S_RDW, S_FILE, S_DMA, S_DMARD, S_DMADEC, S_DMAWR, S_DMAZ, S_DONE }
-		st_t;
+	typedef enum logic [3:0] { S_INIT, S_INITW, S_INIT2, S_IDLE, S_RD, S_RDW, S_FOFS, S_FILE, S_ADJ, S_DMA, S_DMARD, S_DMADEC,
+	                           S_DMAWR, S_DMAZ, S_DONE } st_t;
 	st_t st;
 	logic [31:0] wa;                    // the word asked for (S_RD)
 	logic [15:0] wget;                  // its raw value
@@ -245,6 +245,25 @@ module aw_cart #(
 	logic [15:0] d_w [0:15];            // the chunk's words, decrypted
 	logic [4:0]  d_i;
 	logic [1:0]  d_wb;                  // beats written
+	logic [31:0] adj_o, adj_l;          // S_ADJ: the DMA offset and limit before the bank's adjustment
+
+	// One decryption for every use, its word and word address chosen by the state (2026-12-05: written into five places,
+	// it was five copies, most of this block's 1,100 ALMs). The decryption uses the address's low 16 bits only.
+	wire  [15:0] rd_w = (wa[1:0] == 2'd0) ? m_rdata[15:0] : (wa[1:0] == 2'd1) ? m_rdata[31:16] :
+	                    (wa[1:0] == 2'd2) ? m_rdata[47:32] : m_rdata[63:48];   // S_RDW: the word asked for
+	wire  [5:0]  dd_p = 6'(dma_offset[2:1]) + 6'(d_i);                         // S_DMADEC: chunk word d_i's place
+	wire  [63:0] dd_b = d_in[dd_p[4:2]];
+	wire  [15:0] dd_c = (dd_p[1:0] == 2'd0) ? dd_b[15:0] : (dd_p[1:0] == 2'd1) ? dd_b[31:16] :
+	                    (dd_p[1:0] == 2'd2) ? dd_b[47:32] : dd_b[63:48];
+	logic [15:0] dec_c, dec_a;
+	always_comb
+		case (st)
+			S_INITW:  begin dec_c = m_rdata[15:0]; dec_a = 16'h2C; end
+			S_INIT2:  begin dec_c = dtmp[31:16];   dec_a = 16'h2D; end
+			S_DMADEC: begin dec_c = dd_c;          dec_a = dma_offset[16:1] + 16'(d_i[3:0]); end
+			default:  begin dec_c = rd_w;          dec_a = wa[15:0]; end
+		endcase
+	wire  [15:0] dec_o = decrypt(dec_c, {16'd0, dec_a}, key);
 
 	// recalc_dma_offset for EPR and MPR_RECORD (the file case comes from S_FILE)
 	function automatic logic [63:0] bank_adj(input logic [31:0] off, input logic [31:0] lim);
@@ -293,12 +312,18 @@ module aw_cart #(
 				rd_addr <= CART_BASE + 26'h0B; rd_len <= 3'd1;
 				if (rd_take) st <= S_INITW;
 			end
-			S_INITW:
+			S_INITW:                                    // its low word now, the high one the clock after
 				if (m_rvalid)
 				begin
-					mpr_offset <= {decrypt(m_rdata[31:16], 32'h2D, key), decrypt(m_rdata[15:0], 32'h2C, key)};
-					st <= S_IDLE;
+					mpr_offset[15:0] <= dec_o;
+					dtmp[31:16] <= m_rdata[31:16];
+					st <= S_INIT2;
 				end
+			S_INIT2:
+			begin
+				mpr_offset[31:16] <= dec_o;
+				st <= S_IDLE;
+			end
 			S_IDLE:
 				if (r_req || req_p)
 				begin
@@ -349,15 +374,10 @@ module aw_cart #(
 			S_RDW:
 				if (m_rvalid)
 				begin
-					logic [15:0] w;
 					logic [31:0] wn;
-					case (wa[1:0])
-						2'd0: w = m_rdata[15:0]; 2'd1: w = m_rdata[31:16];
-						2'd2: w = m_rdata[47:32]; default: w = m_rdata[63:48];
-					endcase
 					if (pio)
 					begin
-						r_rdata <= {16'd0, w}; r_ack <= 1'b1;
+						r_rdata <= {16'd0, rd_w}; r_ack <= 1'b1;
 						st <= S_IDLE;
 					end
 					else
@@ -365,7 +385,7 @@ module aw_cart #(
 						// the first file's record: two decrypted words
 						if (rwhy == 2'd2)
 						begin
-							dtmp[15:0] <= decrypt(w, wa, key);
+							dtmp[15:0] <= dec_o;
 							wn = wrapw(wa + 32'd1, rom_size);
 							wa <= wn;
 							rd_addr <= CART_BASE + wn[28:2];
@@ -374,20 +394,31 @@ module aw_cart #(
 						end
 						else
 						begin
-							logic [31:0] o;
-							o = mpr_offset + {decrypt(w, wa, key), dtmp[15:0]} + {mpr_file_offset[30:0], 1'b0};
-							o = {5'd0, o[26:0]};
-							{dma_offset, dma_limit} <= bank_adj(o, (rom_size < 32'h0800_0000) ? rom_size : 32'h0800_0000);
-							r_ack <= 1'b1;
-							st <= S_IDLE;
+							dtmp[31:16] <= dec_o;           // the record's second word; its sum the clock after (S_FOFS:
+							st <= S_FOFS;                   // the decryption's mux heads DMA address paths too)
 						end
 					end
 				end
+			S_FOFS:
+			begin
+				logic [31:0] o;
+				o = mpr_offset + dtmp + {mpr_file_offset[30:0], 1'b0};
+				adj_o <= {5'd0, o[26:0]};
+				adj_l <= (rom_size < 32'h0800_0000) ? rom_size : 32'h0800_0000;
+				st <= S_ADJ;
+			end
+			// the DMA's offset and limit, adjusted for the bank (one bank_adj for the three recalculations), and the answer
+			S_ADJ:
+			begin
+				{dma_offset, dma_limit} <= bank_adj(adj_o, adj_l);
+				r_ack <= 1'b1;
+				st <= S_IDLE;
+			end
 			S_FILE:
 				case (recalc)
-					2'd0: begin {dma_offset, dma_limit} <= bank_adj({epr_offset[30:0], 1'b0}, mpr_offset); r_ack <= 1'b1; st <= S_IDLE; end
-					2'd1: begin {dma_offset, dma_limit} <= bank_adj(mpr_offset + {10'd0, mpr_record_index, 6'd0},
-					          (rom_size < 32'h0800_0000) ? rom_size : 32'h0800_0000); r_ack <= 1'b1; st <= S_IDLE; end
+					2'd0: begin adj_o <= {epr_offset[30:0], 1'b0}; adj_l <= mpr_offset; st <= S_ADJ; end
+					2'd1: begin adj_o <= mpr_offset + {10'd0, mpr_record_index, 6'd0};
+					          adj_l <= (rom_size < 32'h0800_0000) ? rom_size : 32'h0800_0000; st <= S_ADJ; end
 					2'd2:
 					begin
 						logic [31:0] fo;
@@ -432,15 +463,8 @@ module aw_cart #(
 				if (d_n == 3'd5)
 				begin
 					// decrypt the chunk's words, one a clock: word i of the chunk is word (dma_offset/2 + i) of the image
-					logic [5:0] p;
-					logic [63:0] b;
-					logic [15:0] c;
-					p = 6'(dma_offset[2:1]) + 6'(d_i);
-					b = d_in[p[4:2]];
-					case (p[1:0])
-						2'd0: c = b[15:0]; 2'd1: c = b[31:16]; 2'd2: c = b[47:32]; default: c = b[63:48];
-					endcase
-					d_w[d_i[3:0]] <= (6'({d_i[3:0], 1'b0}) < d_chunk) ? decrypt(c, {1'b0, dma_offset[31:1]} + 32'(d_i[3:0]), key) : 16'd0;
+					// (dd_c, through dec_o)
+					d_w[d_i[3:0]] <= (6'({d_i[3:0], 1'b0}) < d_chunk) ? dec_o : 16'd0;
 					d_i <= d_i + 5'd1;
 					if (d_i == 5'd15)
 					begin
