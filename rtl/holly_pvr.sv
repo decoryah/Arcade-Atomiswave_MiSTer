@@ -107,6 +107,11 @@ module holly_pvr
 	logic [31:0] param_base, isp_backgnd_d, isp_backgnd_t, fpu_shad_scale, spg_hblank_int, spg_vblank_int, spg_control,
 		spg_load, spg_vblank, ta_isp_base;
 	logic [1:0]  pal_ctrl;
+	// TA_ITP_CURRENT, the TA's parameter write pointer: TA_ISP_BASE from a TA_LIST_INIT on (Flycast's pvr_regs.cpp; the
+	// core's lists are not in VRAM, so it does not move on). The Sega PVR library puts a picture's background plane at
+	// it: read as 0, a program alternating two TA regions took every other background from the wrong place, so its
+	// picture flashed (2026-12-04)
+	logic [23:0] ta_itp;
 	wire  [10:0] ri = r_addr[12:2];
 
 	(* ramstyle = "M10K, no_rw_check" *) logic [31:0] store [0:2047];
@@ -158,7 +163,7 @@ module holly_pvr
 				A_FB_R_SOF2: fb_r_sof2 <= r_wdata;
 				A_FB_R_SIZE: fb_r_size <= r_wdata;
 				A_FB_W_SOF1: fb_w_sof1 <= r_wdata[22:0];
-				A_TA_LIST_INIT: list_init <= r_wdata[31];
+				A_TA_LIST_INIT: begin list_init <= r_wdata[31]; if (r_wdata[31]) ta_itp <= ta_isp_base[23:0]; end
 				default: ;
 			endcase
 			if (ri[10])                                     // the palette, 0x1000-0x1FFF
@@ -187,6 +192,7 @@ module holly_pvr
 				A_SPG_VBLANK: r_rdata <= spg_vblank;
 				A_PAL_RAM_CTRL: r_rdata <= {30'd0, pal_ctrl};
 				A_TA_ISP_BASE: r_rdata <= ta_isp_base;
+				A_TA_ITP_CURRENT: r_rdata <= {8'd0, ta_itp};
 				default: r_rdata <= store_q;
 			endcase
 		end
@@ -195,7 +201,7 @@ module holly_pvr
 			// Flycast's Regs_Reset
 			param_base <= '0; isp_backgnd_d <= '0; isp_backgnd_t <= '0; fpu_shad_scale <= '0;
 			spg_hblank_int <= 32'h031D_0000; spg_vblank_int <= 32'h0015_0104; spg_control <= '0;
-			spg_load <= 32'h0106_0359; spg_vblank <= 32'h0150_0104; pal_ctrl <= '0; ta_isp_base <= '0;
+			spg_load <= 32'h0106_0359; spg_vblank <= 32'h0150_0104; pal_ctrl <= '0; ta_isp_base <= '0; ta_itp <= '0;
 			vo_blank <= 1'b1;
 			fb_r_ctrl <= '0; fb_r_sof1 <= '0; fb_r_sof2 <= '0; fb_r_size <= '0;
 			r_ack <= 1'b0;
