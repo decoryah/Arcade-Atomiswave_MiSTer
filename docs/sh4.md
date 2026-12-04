@@ -925,14 +925,16 @@ Its failing paths (`../work/exp/rptcpu.tcl`, `rptcpu2.tcl`) are three, none of t
 predictor's next fetch address (`arm_tgt`, `bp_tgt`, `bp_key`) into the instruction cache's read index and on through
 its RAMs' write-collision compare (-0.203, ten levels, three quarters of it routing); the forwarded operand through
 the dynamic shifter (SHAD, SHLD) into EX's result (-0.118); and the forwarded operand through MAC's second-address
-adder into the alignment check, the data request, decode's advance and the fetch's fire (-0.074). Two are cut with the
-same logic. The instruction cache's three RAMs find the collision after the edge, from their addresses registered
+adder into the alignment check, the data request, decode's advance and the fetch's fire (-0.074). All three are cut
+with the same logic. The instruction cache's three RAMs find the collision after the edge, from their addresses registered
 (`sh4_ram_wt`'s `LATE_BYP`), which takes the 10-bit compare off the fetch address's path; the compare is done before
 the RAM's data comes out. MAC's alignment check reads the operand's own low bits: the second address adds the
-access's size, 2 or 4, which leaves the bits it checks as they are. `tb_cache` 27 of 27, HS3's bench 122 of 122, the
-trace bench the same clocks before and after on Demolish Fist, Metal Slug 6 and Guilty Gear XX (8.5 million
-instructions). The shifter's path is left to the placement (synthesis folds its five stages into three levels
-already). Built as `20261204d`.
+access's size, 2 or 4, which leaves the bits it checks as they are. SHAD's and SHLD's barrel result joins at EX/MA's
+own select (`ex_dyn`, one LUT before the register) instead of passing the shift unit's case, the class select and
+MAC's: their result is only ever a general register's (the result's other loads, PR's and the control registers',
+are read only when those are written). `tb_cache` 27 of 27, HS3's bench 122 of 122 (its SHAD/SHLD tests among them),
+the trace bench the same clocks before and after on Demolish Fist, Metal Slug 6, Guilty Gear XX and The Rumble Fish 2
+(11.5 million instructions). Built as `20261204d`.
 
 **Tried and left out** (the trace bench's busy code, 2026-12-03): every FPU move waiting for any result in the
 background, with no register compare (no new pre-decoding, the least logic in decode): Knights of Valour 1.005x,

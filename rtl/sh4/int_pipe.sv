@@ -2159,6 +2159,9 @@ logic   [31:0]  shdyn_in;             //operand entering the right barrel, pre-r
 logic   [31:0]  shdyn_s0, shdyn_s1, shdyn_s2, shdyn_s3, shdyn_s4; //barrel stages
 logic   [31:0]  shdyn_shifted;        //barrel output before output reversal
 logic   [31:0]  shdyn_result;         //final SHAD/SHLD result in natural bit order
+//SHAD/SHLD in EX (alu_class follows alu_op: SHIFT): their result is only a GPR's, not PR's or a control register's
+//(alu_result's other two loads, pr_data and ctrl_data, are read only under pr_we / a control write)
+wire            ex_dyn = idex.alu_op == ALU_SHAD || idex.alu_op == ALU_SHLD;
 
 //EX-head operand patch - the registered forward lanes replace the old ID-mux LIVE
 //legs (the ex_result ALU tail and the ld_word aligner).
@@ -2388,8 +2391,9 @@ always_comb begin
         ALU_SHLR2:       shift_result = ex_a >> 2;
         ALU_SHLR8:       shift_result = ex_a >> 8;
         ALU_SHLR16:      shift_result = ex_a >> 16;
-        ALU_SHAD:        shift_result = shdyn_result; //arithmetic dynamic shift; fill via shdyn_fill
-        ALU_SHLD:        shift_result = shdyn_result; //logical dynamic shift; zero fill
+        //SHAD/SHLD: the barrel's result (shdyn_result) joins at EX/MA's own select instead (ex_dyn, at ex_result),
+        //one LUT before the register rather than this case, the class select and MAC's (2026-12-04, build b's
+        //forwarded operand -> shifter -> exma.gpr0_data path); the value here is never written for them
         default:         shift_result = ex_a;
     endcase
 end
@@ -2777,7 +2781,7 @@ always_comb begin
     ex_result.delay_slot    = idex.delay_slot;
     ex_result.gpr0_we       = idex.gpr0_we;
     ex_result.gpr0_dst      = idex.gpr0_dst;
-    ex_result.gpr0_data     = idex.mem_op == MEM_MAC ? address_update : alu_result;
+    ex_result.gpr0_data     = idex.mem_op == MEM_MAC ? address_update : ex_dyn ? shdyn_result : alu_result;
     ex_result.gpr1_we       = idex.gpr1_we;
     ex_result.gpr1_dst      = idex.gpr1_dst;
     ex_result.gpr1_data     = idex.mem_op == MEM_MAC ? address_update_second : address_update;
