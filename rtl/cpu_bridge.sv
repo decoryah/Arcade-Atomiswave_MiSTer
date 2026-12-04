@@ -31,7 +31,7 @@ module cpu_bridge #(
 ) (
 	// the CPU's side
 	input  logic        clk_cpu,
-	input  logic [8:0]  pclk_num,       // (PCLK_RT; another clock's, steady while the CPU is held in reset)
+	input  logic [7:0]  pclk_num,       // (PCLK_RT; another clock's, steady while the CPU is held in reset)
 	output logic        rst_cpu_n,      // to sh4_cpu
 	output logic        rst_sys_c,      // the system's reset on this clock
 	IBus_1.slave        B,
@@ -246,14 +246,14 @@ module cpu_bridge #(
 	always_ff @(posedge clk_cpu) begin pb_s1 <= pdtra_in; pdtra_in_cpu <= pb_s1; end
 
 	// Pphi
-	logic [9:0] ph;
-	(* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) logic [8:0] pclk_s1;
-	logic [8:0] pclk_s2;
+	logic [7:0] ph;
+	(* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) logic [7:0] pclk_s1;
+	logic [7:0] pclk_s2;
 	always_ff @(posedge clk_cpu) begin pclk_s1 <= pclk_num; pclk_s2 <= pclk_s1; end
-	wire  [9:0] pn = PCLK_RT ? {1'b0, pclk_s2} : 10'(PCLK_NUM);
+	wire  [7:0] pn = PCLK_RT ? pclk_s2 : 8'(PCLK_NUM);
 	always_ff @(posedge clk_cpu)
 	begin
-		if (ph + pn >= 10'(PCLK_DEN)) begin ph <= ph + pn - 10'(PCLK_DEN); pclk_tick <= 1'b1; end
+		if (ph + pn >= 8'(PCLK_DEN)) begin ph <= ph + pn - 8'(PCLK_DEN); pclk_tick <= 1'b1; end
 		else begin ph <= ph + pn; pclk_tick <= 1'b0; end
 		if (rst_c) begin ph <= '0; pclk_tick <= 1'b0; end
 	end

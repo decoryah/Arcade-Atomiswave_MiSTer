@@ -9,19 +9,16 @@
 // enable on the clock's falling edge, so the clock stops and starts whole): the sequencer, on the 50 MHz reference,
 // stops the clock, waits, switches, waits, and starts it again, with `busy` up all the while and a millisecond more
 // (the machine's reset is kept until it is down). The constraints (Atomiswave.sdc) make the four clocks exclusive and
-// analyse only 73.64 MHz's paths, as before. A fifth, the OSD's test clock (125 MHz, sel 4), comes from a PLL of its own
-// outside this module (pll_cpu125.v: 810 MHz makes nothing between 115.71 and 135). `pclk_num`: the timers' Pphi tick is
-// pclk_num / 405 of the CPU's clocks (25 x the divider: 50 MHz of 810 / divider; 162 at 125 MHz).
+// analyse only 73.64 MHz's paths, as before. `pclk_num`: the timers' Pphi tick is pclk_num / 81 of the CPU's clocks
+// (5 x the divider: 50 MHz of 810 / divider).
 `default_nettype none
 module cpu_clk (
 	input  logic       clk_50,
-	input  logic [2:0] sel,         // 0 73.64 (the default), 1 90, 2 101.25, 3 115.71, 4 125 MHz (any clock: two flip-flops)
-	input  logic       c4,          // the 125 MHz test clock (pll_cpu125)
-	input  logic       c4_locked,
+	input  logic [1:0] sel,         // 0 73.64 (the default), 1 90, 2 101.25, 3 115.71 MHz (any clock: two flip-flops)
 	input  logic       hold,        // the machine is held in reset (another clock: through two flip-flops)
 	output logic       clk_cpu,
 	output logic       busy,        // setting a clock (this clock's)
-	output logic [8:0] pclk_num     // (this clock's; it changes only while busy)
+	output logic [7:0] pclk_num     // (this clock's; it changes only while busy)
 );
 	function automatic logic [3:0] div_of(input logic [1:0] s);
 		case (s)
@@ -32,14 +29,14 @@ module cpu_clk (
 		endcase
 	endfunction
 
-	(* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) logic [2:0] sel_s1, sel_s2;
+	(* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) logic [1:0] sel_s1, sel_s2;
 	(* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) logic hold_s1, hold_s2;
 	logic        locked, lk_s1, lk_s2;
 	always_ff @(posedge clk_50)
 	begin
 		sel_s1 <= sel; sel_s2 <= sel_s1;
 		hold_s1 <= hold; hold_s2 <= hold_s1;
-		lk_s1 <= locked && c4_locked; lk_s2 <= lk_s1;
+		lk_s1 <= locked; lk_s2 <= lk_s1;
 	end
 
 	wire c0, c1, c2, c3;
@@ -48,15 +45,15 @@ module cpu_clk (
 
 	typedef enum logic [2:0] { S_START, S_IDLE, S_OFF, S_SW, S_ON } st_t;
 	st_t         st = S_START;
-	logic [2:0]  cs = 3'd0;             // the clock in use
+	logic [1:0]  cs = 2'd0;             // the clock in use
 	logic        ena = 1'b0;
 	logic [16:0] cnt = '0;
-	wire         cm = (cs == 3'd0) ? c0 : (cs == 3'd1) ? c1 : (cs == 3'd2) ? c2 : (cs == 3'd3) ? c3 : c4;
+	wire         cm = (cs == 2'd0) ? c0 : (cs == 2'd1) ? c1 : (cs == 2'd2) ? c2 : c3;
 	cyclonev_clkena #(.clock_type("Auto"), .ena_register_mode("falling edge")) u_ena (.inclk(cm), .ena(ena),
 		.outclk(clk_cpu), .enaout());
 
 	assign busy = (st != S_IDLE);
-	assign pclk_num = (cs == 3'd4) ? 9'd162 : 9'(div_of(cs[1:0])) * 9'd25;
+	assign pclk_num = 8'(div_of(cs)) * 8'd5;
 	always_ff @(posedge clk_50)
 	begin
 		cnt <= cnt + 17'd1;

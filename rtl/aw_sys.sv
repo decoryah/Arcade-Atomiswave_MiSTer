@@ -20,7 +20,7 @@ module aw_sys
 	parameter int CLK_HZ = 81_000_000
 ) (
 	input  logic        clk_cpu,
-	input  logic [8:0]  pclk_num,       // (PCLK_RT) changes only while rst holds the machine
+	input  logic [7:0]  pclk_num,       // (PCLK_RT) changes only while rst holds the machine
 	input  logic        clk,
 	input  logic        rst_mem,        // the DDR3 arbiter (power-on only: the loader writes through it)
 	input  logic        rst,            // the whole machine, held while the game image loads; after it the image's header
