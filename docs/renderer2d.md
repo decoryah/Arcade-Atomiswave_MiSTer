@@ -662,18 +662,17 @@ says which textures and polygons it leaves out and why. What was wrong, in the o
    and fire (the owner, 2026-12-04; Flycast's frames every 10 vblanks from 4,900, `~/awprof/dumps_kovdragon`, through
    the bench reproduce it). The effect triangles pass the camera: two corners 2^19 to 2^23 pixels away with 1 / w = 1.0
    (the nearest depth there is), the third on the screen at 1 / w near 0.0002. The planes are right (at a probed pixel
-   the model's depth and texel match `r3d`'s to a texel); the order is not: a translucent primitive is sorted by its
-   first corner's depth as sent, here a far corner's 1.0, so the glow tied with a full-screen veil at 1.0, was drawn
-   after it and failed its depth test against the 1.0 the veil wrote. **Fixed**: a far triangle is sorted by the depth
-   of its corner in range (the one its planes are worked out from: `aw2d_lb.sv`'s E_START after the corners are turned
-   round, `lbmodel.h`'s R[0]). A second cause, the same kind as 8.: a translucent triangle adding black (one / one with
-   texel 0) wrote its depth and hid the white glow behind it. **Fixed** in general: a pixel whose source term is zero
-   and whose destination factor is whole (255) in every channel, the colour left as it was, leaves the depth as it was
-   too (`aw2d_core.sv` p9_unseen, `tb_core.cpp`); 8.'s case is one of these; opaque and punch-through pixels (one /
-   zero) never are. RTL = model on random scenes (busy, 240p) and the list builder's random and captured streams, 0
-   differ. The summon's frames come close to `r3d` (what remains is the per-primitive order of stacked glows). Over
-   the captured frames, so far (312 of 896) every changed frame moved nearer `r3d`: Bass Fishing at 900 vblanks 6,535
-   pixels nearer, 1 farther; Knights of Valour at 2,100 468 nearer, 19 farther; Block Pong-Pong 205 nearer.
+   the model's depth and texel match `r3d`'s to a texel); what goes wrong is the order and the depth translucent pixels
+   write. **Fixed** (the same kind as 8.): a translucent triangle adding black (one / one with texel 0) wrote its depth
+   and hid the white glow behind it (a black wedge at 5,260 vblanks); now a pixel whose source term is zero and whose
+   destination factor is whole (255) in every channel, the colour left as it was, leaves the depth as it was
+   (`aw2d_core.sv` p9_unseen, `tb_core.cpp`); 8.'s case is one of these; opaque and punch-through pixels (one / zero)
+   never are. RTL = model on random scenes (busy, 240p). **Open:** the glow at 5,400-5,440 vblanks still loses to a
+   full-screen veil: sorted by its first corner's depth (a far corner's 1.0), it ties with the veil, is drawn after it
+   and fails its depth test. Sorting such a triangle by its corner in range draws that glow, but hid the beast at 5,320
+   and holed the swirl at 5,210 (drawn earlier, its depth then hides what the chip, sorting per pixel, blends): tried
+   and taken out. What would fix both is per-pixel order for translucent layers, or not letting translucent depth
+   hide translucent layers where the order cannot matter.
 
 The fixes keep the ten 2D games' frames exactly as they were (`regress.sh`: the list builder against its model and
 the core against its model on every captured frame, word for word and pixel for pixel; the pictures against the

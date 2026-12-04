@@ -468,7 +468,7 @@ struct LbModel {
         if (q[0].bad || q[1].bad || q[2].bad || (rect && q[3].bad)) { nBad++; return; }
         // A triangle with far corners (beyond 32768 pixels: Knights of Valour's sky in its tower intro reaches 2.2
         // million) is worked out from a corner in range: the corners are turned round until the first one is (R; the
-        // record's colours stay the first corner's as sent, its depth is R[0]'s), and its deltas to a far corner are taken at the
+        // record's depth and colours stay the first corner's as sent), and its deltas to a far corner are taken at the
         // far corners' largest scale fs, a far corner's coordinates at it and the first corner's shifted down. The
         // products of two deltas keep their scale: the determinant's both have that of delta 1 and delta 2 together,
         // an attribute step's two are put on one before they are subtracted. A sprite with a far corner, or a
@@ -554,10 +554,9 @@ struct LbModel {
             static const uint32_t mip16[8] = { 0x6, 0x16, 0x56, 0x156, 0x556, 0x1556, 0x5556, 0x15556 };
             p.texaddr = (p.texaddr + (pal8 ? mip8[p.su] : mip16[p.su])) & 0x1fffff;
         }
-        // the depth the entries are sorted by: the first corner's as sent, or a far triangle's corner in range (R[0]):
-        // its far corners' depths say nothing of the part on the screen (Knights of Valour's summon: 1 / w = 1.0 there,
-        // the nearest there is, so its glow sorted behind a full-screen veil drawn first and failed its depth test)
-        p.depth = (R[0].z >> 31) ? 0 : R[0].z;
+        // the depth the entries are sorted by: the first corner's as sent (a far triangle's corner in range instead was
+        // tried, 2026-12-04: Knights of Valour's summon glow right, its beast hidden and its swirl holed)
+        p.depth = (q[0].z >> 31) ? 0 : q[0].z;
 
         const Vert& last = rect ? q[3] : q[2];
         const bool same = q[1].col == q[0].col && q[2].col == q[0].col && (!rect || q[3].col == q[0].col);
