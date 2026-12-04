@@ -96,6 +96,7 @@ static int factor(int f, int other, int sa, int da)
                  case 4: return sa; case 5: return 255 - sa; case 6: return da; default: return 255 - da; }
 }
 struct Px { bool valid; uint32_t z, argb; };
+static uint64_t zStat[2][2];                // per field: depth tests [opaque/translucent][failed/passed] (the hidden share)
 static int probeX = -1, probeY = -1;       // -probe x,y: what the model draws at this pixel, primitive by primitive
 static void drawPixel(const Prim& p, int x, int y, Px& px)
 {
@@ -148,6 +149,7 @@ static void drawPixel(const Prim& p, int x, int y, Px& px)
     switch (p.zmode) { case 0: pass = false; break; case 1: pass = z < dz; break; case 2: pass = z == dz; break;
                        case 3: pass = z <= dz; break; case 4: pass = z > dz; break; case 5: pass = z != dz; break;
                        case 6: pass = z >= dz; break; default: pass = true; }
+    zStat[p.translucent ? 1 : 0][pass ? 1 : 0]++;
     if (prb) printf("source %08x, depth test %d against %08x: %s\n", (uint32_t)s[3] << 24 | s[2] << 16 | s[1] << 8 | s[0], p.zmode, dz, pass ? "pass" : "fail");
     if (!pass) return;
     int d[4] = { (int)(dc & 255), (int)((dc >> 8) & 255), (int)((dc >> 16) & 255), (int)(dc >> 24) };
@@ -368,6 +370,7 @@ static void renderModel(int field, std::vector<uint32_t>& img)
 {
     img.assign(W * H, 0xdeadbeef);
     walkPx = coverPx = recBeats = coverOp = coverTr = 0;
+    memset(zStat, 0, sizeof zStat);
     vqSeq.clear();
     for (int t = 0; t < TW * TH; t++) {
         uint64_t h = lm[hdrBase + t];
@@ -808,6 +811,8 @@ static void runScene(int s, const char *ppm)
                    (unsigned long long)coverPx, (unsigned long long)recBeats, (unsigned long long)d,
                    top->busy ? "  (timed out)" : "");
             printf("  inside: opaque %llu, translucent %llu (a field %d pixels)\n", (unsigned long long)coverOp, (unsigned long long)coverTr, W * H / 2);
+            printf("  depth tests: opaque %llu passed, %llu failed; translucent %llu passed, %llu failed\n",
+                   (unsigned long long)zStat[0][1], (unsigned long long)zStat[0][0], (unsigned long long)zStat[1][1], (unsigned long long)zStat[1][0]);
         }
     }
     if (ppm) {
