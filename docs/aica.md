@@ -200,6 +200,18 @@ loop ends (never more, and none lost where loop ends are 32 samples or more apar
 both): The Rumble Fish's first 27 s, 7.1 million reads, before the fix 9 loop ends of 360 read twice, now each of 362
 read once; Fist of the North Star's first 38 s, 4.6 million reads, its 17 loop ends each read once.
 
+**G2 DMA done no sooner than the G2 bus allows** (2026-12-04, `holly_g2dma.sv`). Fist of the North Star's songs still
+stopped for good on the Aero City, about half the runs, each at a fixed spot (the title song 129.5 s after the load,
+the rankings song 3 s in). The SH-4's register log on the Aero City (a debug build) and the game's code read from
+its main RAM showed why: the stop came after a refill whose start the vertical-blank interrupt followed at once. Its
+handler, with interrupts masked, goes through the G2 DMA library's polling path, which finds the 4 KB transfer over
+(it took a few microseconds at DDR3 speed) and runs the completion callback on the spot, before the sound driver has
+done its own bookkeeping for that start (two sound RAM accesses that normally come first). After that the driver
+never started another refill. On the real machine the transfer takes some 80 us, still running when that handler
+looks. Now the transfer still goes at DDR3 speed, but its done (SB_ADST 0, ISTNRM bit 15) waits for Flycast's 4 SH-4
+clocks a byte as well (52 system clocks a 32 bytes). `sim/holly/tb_dma.cpp` checks every copy's done comes after
+that time and not long after it.
+
 **Checked** (`sim/aica/tb_voices.cpp`, `run_voices.sh`) the way the model was: the AICA traces replayed into it,
 register writes through its port and sound RAM writes into the bench's memory, and at every sample its 18 numbers
 against Flycast's (`../work/aica/voices_all.sh`, results in `voices_all.txt`):

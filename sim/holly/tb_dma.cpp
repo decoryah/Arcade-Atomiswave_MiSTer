@@ -159,6 +159,9 @@ int main(int argc, char **argv)
 			int m = 0;
 			while (!t->ad_done && m < 200000) { tick(); m++; }
 			expect(t->ad_done, "G2 done", t->ad_done, 1);
+			// not before the G2 bus's time (52 clocks a 32 bytes), nor long after it when the copy is quicker
+			const int busT = 52 * (int)(len / 32);
+			expect(m + 1 >= busT && m + 1 <= busT + 4 + (int)len, "G2 done after the bus's time", m + 1, busT);
 			for (int w = 0; w < 64; w++) tick();
 			int bad = 0;
 			for (u32 i = 0; i < len; i++)

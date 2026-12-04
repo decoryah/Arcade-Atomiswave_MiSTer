@@ -2,8 +2,12 @@
 // (aica_if.cpp): SB_ADLEN bytes (a multiple of 32) from SB_ADSTAR (system memory) to SB_ADSTAG (the G2 side), the other
 // way when SB_ADDIR is 1. Addresses through aw_pkg::ddr_map: main RAM, video memory over the 64-bit path, sound RAM;
 // a beat whose address maps nowhere is read as 0 or not written. Bursts of up to 16 beats within the 128-byte lines of
-// both sides, through a 16-beat buffer. Done (holly_sb ad_done, ISTNRM bit 15) when the last beat is written; Flycast
-// raises it after 4 SH-4 clocks a byte (50 MB/s), this goes at DDR3 speed.
+// both sides, through a 16-beat buffer. The beats go at DDR3 speed, but done (holly_sb ad_done: SB_ADST back to 0,
+// ISTNRM bit 15) waits for the time the G2 bus takes too, Flycast's 4 SH-4 clocks a byte (50 MB/s; 52 system clocks
+// at 81 MHz for each 32 bytes: 82 us for 4 KB). Done after a few microseconds, Fist of the North Star's music
+// stopped for good now and then: a vertical blank taken just after the sound driver started a refill found the
+// transfer over, and the library's polling path (with interrupts masked) ran the completion callback before the
+// driver had finished its own bookkeeping for that start, so it never started another refill (2026-12-04).
 `default_nettype none
 module holly_g2dma
 	import aw_pkg::*;
@@ -35,6 +39,7 @@ module holly_g2dma
 	logic [63:0] buf_m [0:15];
 	logic        s_hit, d_hit;
 	logic [25:0] s_w, d_w;
+	logic [25:0] bus_t;                 // system clocks the G2 bus still takes (52 a 32 bytes)
 
 	wire rd_take = m_rd && !m_busy;
 	wire wr_take = m_we && !m_busy;
@@ -52,6 +57,7 @@ module holly_g2dma
 	always_ff @(posedge clk)
 	begin
 		done <= 1'b0;
+		if (bus_t != 26'd0) bus_t <= bus_t - 26'd1;
 		case (st)
 			S_IDLE:
 				if (start)
@@ -59,6 +65,7 @@ module holly_g2dma
 					src <= addir ? adstag[28:0] : adstar[28:0];
 					dst <= addir ? adstar[28:0] : adstag[28:0];
 					left <= {3'b0, adlen[24:5], 2'd0};
+					bus_t <= {adlen[24:5], 5'd0} + {1'b0, adlen[24:5], 4'd0} + {3'b0, adlen[24:5], 2'd0};
 					st <= S_GO;
 				end
 			S_GO:
@@ -100,13 +107,14 @@ module holly_g2dma
 					end
 				end
 			S_DONE:
-			begin
-				done <= 1'b1;
-				st <= S_IDLE;
-			end
+				if (bus_t == 26'd0)
+				begin
+					done <= 1'b1;
+					st <= S_IDLE;
+				end
 			default: st <= S_IDLE;
 		endcase
-		if (rst) st <= S_IDLE;
+		if (rst) begin st <= S_IDLE; bus_t <= '0; end
 	end
 endmodule
 `default_nettype wire

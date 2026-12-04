@@ -111,7 +111,8 @@ pieces with behaviour of their own.
   the three; out to the SH-4 as IRL 9 (level 6), 11 (level 4), 13 (level 2), 15 for none, level 6 first.
 - **The DMA engines' registers and handshakes:** writing 1 to SB_C2DST, SB_MDST, SB_GDST or SB_ADST (with
   SB_MDEN, SB_GDEN, SB_ADEN set) raises the channel's status bit and pulses its start; the engine's done clears it
-  and raises the channel's ISTNRM bit (CH2 19, G2 15, G1 14, Maple 12); CH2's done also clears SB_C2DLEN and sets
+  and raises the channel's ISTNRM bit (CH2 19, G2 15, G1 14, Maple 12; G2's done no sooner than 4 SH-4 clocks a
+  byte after its start, the G2 bus's time, as Flycast: `aica.md`); CH2's done also clears SB_C2DLEN and sets
   SB_C2DSTAT to where the transfer ended. SB_SFRES written 0x7611 pulses a reset request.
 
 Not yet: the engines themselves (CH2 from main RAM into the tile accelerator, with the SH-4's DMAC channel 2;
