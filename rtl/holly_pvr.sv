@@ -62,6 +62,7 @@ module holly_pvr
 	output logic [21:0] nrm_ev,         // Holly's ISTNRM sources (pulses)
 	output logic        snap_req,       // a picture was handed over to be shown: the textures' copy is brought up to date
 	input  logic        snap_busy,      // ... and no drawing starts until it is
+	input  logic        snap_merge,     // the copy pass owed or running takes writes made after STARTRENDER too
 	output logic        snap_hold,      // a drawing runs: the copy stays as it is
 
 	output logic        ce_pix,
@@ -366,6 +367,7 @@ module holly_pvr
 	logic [21:0] rdcnt;                 // render done: clocks to go
 	logic        rd_run;
 	logic        sr_pend;               // a STARTRENDER waiting for the last to be done
+	logic        snap_req_q;
 	wire  [22:0] bg_strip = {param_base[22:20], 20'd0} + {isp_backgnd_t[23:3], 2'd0};
 
 	logic        bias_done;
@@ -516,9 +518,16 @@ module holly_pvr
 		begin
 			shown <= pend; have_shown <= 1'b1; have_pend <= 1'b0;
 		end
+		// render done after its delay, and not while the texture copy that will serve the next picture takes writes made
+		// after this one's STARTRENDER (a STARTRENDER came while the last copy still waited for a drawing, so the next
+		// pass takes both mark sets): a game that rewrites a texture right after render done would have it copied half
+		// written into the picture before (2026-12-04)
+		snap_req_q <= snap_req;
 		if (rd_run)
 		begin
-			if (rdcnt == 22'd0) begin rd_run <= 1'b0; ev_ta[2:0] <= 3'b111; end
+			if (rdcnt == 22'd0) begin
+				if (!snap_merge && !snap_req && !snap_req_q && tst == T_IDLE) begin rd_run <= 1'b0; ev_ta[2:0] <= 3'b111; end
+			end
 			else rdcnt <= rdcnt - 22'd1;
 		end
 		if (rst)

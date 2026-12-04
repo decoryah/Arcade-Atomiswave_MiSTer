@@ -28,6 +28,8 @@ module vram_snap #(
 	input  logic        req,            // a render was asked for (a pulse)
 	input  logic        hold,           // a drawing runs: no pass now
 	output logic        busy,           // a pass is owed or running
+	output logic        merge,          // a pass that takes both sets is owed or running: it copies writes made after the
+	                                    // last STARTRENDER too (holly_pvr holds that picture's render done back meanwhile)
 	output logic [23:0] dbg,            // {state, owed, something marked, the set written, both sets, 1'b0, the block}
 	// DDR3 master
 	output logic        m_rd,
@@ -96,6 +98,7 @@ module vram_snap #(
 	end
 
 	assign busy = owed || (st != S_IDLE);
+	assign merge = late || (st != S_IDLE && sb);
 	assign dbg = {st, owed, |any, g, sb, 1'b0, idx};
 	assign m_rd = (st == S_RD);
 	assign m_we = (st == S_WR);
