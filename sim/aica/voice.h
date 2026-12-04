@@ -78,6 +78,7 @@ struct Voice {
     int32_t s0 = 0, s1 = 0;
     bool looped = false;
     uint32_t loopEnds = 0;      // (benches: loop ends counted, for the LP flag's read-and-clear)
+    uint32_t keyOns = 0;        // (benches: key-ons done, which clear LP)
     int32_t lastQuant = 0, loopstartQuant = 0, loopstartPrev = 0;
     bool inLoop = false;
     uint32_t noise = 0;
@@ -241,7 +242,7 @@ struct Voice {
     }
     void keyOn() {
         if (aegState != RELEASE) return;
-        enabled = true;
+        enabled = true; keyOns++;
         aegState = ATTACK; aegVal = 0x280 << 16;
         fegState = ATTACK; fegValue = (uint32_t)FLV(0) << 16; prev1 = prev2 = fractSave = 0;
         CA = 0; stepFull = 0; looped = false;

@@ -119,7 +119,7 @@ int main(int argc, char **argv)
     model.hwRules = hwRules;
     model.init();
     long samples = 0, bad = 0, writes = 0, badMon = 0, monPlaying = 0;
-    std::vector<uint64_t> lpReads(64, 0), lpOnes(64, 0), lpEnds0(64, 0), lpGapMin(64, ~0ull), lpLast(64, 0);
+    std::vector<uint64_t> lpReads(64, 0), lpOnes(64, 0), lpEnds0(64, 0), lpGapMin(64, ~0ull), lpLast(64, 0), lpKo(64, 0);
     long lpBad = 0;
     uint64_t maxClk = 0;
     uint32_t sample = head[1];
@@ -148,16 +148,17 @@ int main(int argc, char **argv)
         } else if (t == 'V') {
             const uint64_t c0 = clocks;
             top->sample = 1; tick(); top->sample = 0;
-            while (!top->done && clocks - c0 < 1000000) {
+            bool dn = false;    // (done lasts a clock: seen also during an LP read's own clocks)
+            while (!dn && !top->done && clocks - c0 < 1000000) {
                 if (lpRead && rnd() % 24 == 0) {
                     int m = (int)(rnd() % 64), pl[64], np = 0;
                     for (int i = 0; i < 64; i++) if (model.v[i].enabled) pl[np++] = i;
                     if (np) m = pl[rnd() % np];
-                    top->mslc = m; tick();          // the select
+                    top->mslc = m; tick(); dn |= top->done;        // the select
                     top->clk = 0; top->eval();
                     const bool lp = top->mon_lp;    // the read's clock
-                    tick();
-                    top->lp_clr = 1; tick(); top->lp_clr = 0;      // the clear, the next clock
+                    tick(); dn |= top->done;
+                    top->lp_clr = 1; tick(); top->lp_clr = 0; dn |= top->done;     // the clear, the next clock
                     lpReads[m]++; lpOnes[m] += lp;
                 }
                 tick();
@@ -189,6 +190,7 @@ int main(int argc, char **argv)
                 for (int i = 0; i < 64; i++) {
                     const uint32_t d = model.v[i].loopEnds - le0[i];
                     if (d) { if (lpLast[i]) lpGapMin[i] = std::min<uint64_t>(lpGapMin[i], samples - lpLast[i]); lpLast[i] = samples; }
+                    if (model.v[i].keyOns != lpKo[i]) { lpKo[i] = model.v[i].keyOns; if (lpEnds0[i] > lpOnes[i]) lpEnds0[i] = lpOnes[i]; }
                     lpEnds0[i] += d;
                     if (lpOnes[i] > lpEnds0[i]) {   // a loop end read twice
                         if (lpBad < 5) printf("sample %u voice %d: LP read as 1 %llu times, %llu loop ends\n", sample, i,
@@ -206,7 +208,7 @@ int main(int argc, char **argv)
             const uint32_t eg = lvl > 0x3BF ? 0x1FFF : (uint32_t)lvl & 0x1fff;
             uint32_t mca = mv.CA & 0xffff;
             if (mv.LEA > mv.LSA && mv.LEA > 3) mca = std::min(mca, mv.LEA - 3);
-            if (top->mon_eg != eg || top->mon_sgc != (uint32_t)mv.aegState || top->mon_lp != mv.looped || top->mon_ca != mca) {
+            if (top->mon_eg != eg || top->mon_sgc != (uint32_t)mv.aegState || (!lpRead && top->mon_lp != mv.looped) || top->mon_ca != mca) {
                 if (badMon < 5)
                     printf("sample %u voice %d monitor: EG %x/%x SGC %d/%d LP %d/%d CA %u/%u\n", sample, m, top->mon_eg, eg,
                            top->mon_sgc, mv.aegState, top->mon_lp, mv.looped, top->mon_ca, mca);

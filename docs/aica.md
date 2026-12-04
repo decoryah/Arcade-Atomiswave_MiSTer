@@ -192,7 +192,9 @@ and with it where in a pass the reads land. Now a voice in flight when the clear
 its own step in this sample, and the clear leaves a loop end stored in the read's clock. Found comparing with
 caique-rtl's hardware notes (github.com/skmp/caique-rtl, its `model/NOTES.md`: a read clears LP). `tb_voices -lpread`
 reads LP at random clocks of the pass, aimed at playing voices, and counts the reads that see 1 against the model's
-loop ends (never more, and none lost where loop ends are 32 samples or more apart).
+loop ends (never more, and none lost where loop ends are 32 samples or more apart; a key-on clears an unread one in
+both): The Rumble Fish's first 27 s, 7.1 million reads, before the fix 9 loop ends of 360 read twice, now each of 362
+read once; Fist of the North Star's first 38 s, 4.6 million reads, its 17 loop ends each read once.
 
 **Checked** (`sim/aica/tb_voices.cpp`, `run_voices.sh`) the way the model was: the AICA traces replayed into it,
 register writes through its port and sound RAM writes into the bench's memory, and at every sample its 18 numbers
