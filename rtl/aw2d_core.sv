@@ -3,12 +3,12 @@
 //
 // The screen is 20 x 15 tiles of 32 x 32 pixels. With LINE_STEP = 2 only the lines of the current field are drawn, 16
 // of a tile's 32. For each tile the core reads a header and a list of entries from the list memory, sorts the
-// translucent entries far to near by their depth (stable: a merge sort), and draws every entry's primitive: it takes the
-// primitive's record (fetched into a buffer while the primitive before it was drawn), works out the attribute
-// values at its first pixel in the tile, and walks the pixels one a
-// clock into the texture unit (aw2d_tex, which queues them while their texels are fetched), then through shading,
-// depth test and blend into the tile's buffer. A finished tile is sent out
-// a pixel a clock (fb_*) from the second buffer while the next tile is drawn.
+// translucent entries far to near by their depth (stable: a merge sort), and draws every entry's primitive. The
+// primitives' records are fetched ahead into four buffers, and the next primitive is unpacked (its attribute values
+// at its first pixel in the tile worked out) while the current one is walked; the walker goes on to it at once when
+// the stages after it need nothing new (see "record"). The walker walks the pixels one a clock into the texture unit
+// (aw2d_tex, which queues them while their texels are fetched), then through shading, depth test and blend into the
+// tile's buffer. A finished tile is sent out a pixel a clock (fb_*) from the second buffer while the next tile is drawn.
 //
 // Primitives are prepared by the list builder (aw2d_lb.sv): a screen-aligned rectangle or a triangle, with one depth,
 // affine texture coordinates and, optionally, colour gradients, and a triangle's depth per pixel; a textured
@@ -145,28 +145,47 @@ module aw2d_core #(
     wire         m_rd  = st == S_MS || (st == S_MRD && md == 2'd0) || st == S_MO;
 
     // ------------------------------------------------------------------------------------------------ record
-    // A record is fetched into a buffer and unpacked from there a beat a clock. The buffer is filled for entry pf_e
-    // as soon as the entry before it has been unpacked, so the memory's delay passes while that one is drawn.
+    // Primitives are set up ahead of the walker (2026-12-04: Dolphin Blue's small triangles spent 42% of the time on
+    // their records). Records are fetched into four buffers in turn, entry pf_e's into buffer pf_b as soon as that
+    // buffer is free; a request goes out as soon as the last one is taken, before its data are back (the DDR3
+    // arbiter keeps up to 8 reads on their way), so the memory's delay passes once for several records, while the
+    // primitives before them are drawn. The words come back in order into buffer rv_b. The next primitive is
+    // unpacked from buffer ub while the current one is walked: an attribute's two beats a clock (even and odd beats in
+    // memories of their own), into n_* (what the stages after the walker read) and s_* (the walker's own registers).
+    // When the walker is done and the current primitive's pixels are through (S_SWAP), both take over in one clock (cp).
     typedef enum logic [1:0] { P_IDLE, P_ENT, P_REQ, P_RECV } pf_t;
     pf_t         pf;
-    reg          pf_go;                     // fetch entry pf_e's record
-    reg  [10:0]  pf_e;
-    reg   [4:0]  pf_i, pf_len;
-    reg  [63:0]  rb [0:31];
-    reg  [63:0]  rd;                        // a beat out of the buffer
-    reg          rb_ok;                     // the buffer holds a whole record of rb_len beats
-    reg   [4:0]  rb_len;
-    reg   [4:0]  rc;                        // the beat being read
-    reg          rv;                        // rd is beat bc
-    reg          h_ok, h_vq;                // the buffered record's texture is known; it is VQ
-    reg  [20:0]  h_addr;
+    reg          pf_run;                    // this tile has records still to fetch
+    reg  [10:0]  pf_e;                      // the next of them
+    reg   [1:0]  pf_b;                      // the buffer it goes into
+    reg   [2:0]  n_buf;                     // buffers asked for or full, not unpacked yet
+    reg   [4:0]  rq_len [0:3];              // the beats of each request on its way, by buffer
+    reg   [1:0]  rv_b;                      // the buffer the coming words go into
+    reg   [4:0]  rv_i;                      // and the beat
+    reg  [63:0]  rbe [0:63];                // {buffer, pair}: beat 2 * pair
+    reg  [63:0]  rbo [0:63];                // and beat 2 * pair + 1
+    reg  [63:0]  rde, rdo;                  // a pair out of the buffer
+    reg   [3:0]  rb_ok;                     // the buffer holds a whole record of rb_len beats
+    reg   [4:0]  rb_len [0:3];
+    reg   [3:0]  h_ok, h_vq;                // the buffered record's texture is known; it is VQ
+    reg  [20:0]  h_addr [0:3];
+    reg   [1:0]  ub;                        // the buffer unpacked next
+    reg          su;                        // unpacking
+    reg          u_end;                     // the last pair's values land in s_* at this edge
+    reg   [3:0]  uc, ubc, u_np;             // the pair read; the pair in rde/rdo; pairs in the record
+    reg          uv;                        // rde/rdo hold pair ubc
+    reg          nx_ok;                     // the next primitive is unpacked: n_* and s_* hold it
+    reg   [2:0]  n_rq;                      // requests asked for whose words are not all back
+    wire         rv_on = n_rq != 3'd0;
     always_ff @(posedge clk) begin
-        if (pf == P_RECV && lm_valid) rb[pf_i] <= lm_data;
-        rd <= rb[rc];
+        if (rv_on && lm_valid) begin
+            if (rv_i[0]) rbo[{rv_b, rv_i[4:1]}] <= lm_data;
+            else         rbe[{rv_b, rv_i[4:1]}] <= lm_data;
+        end
+        rde <= rbe[{ub, uc}];
+        rdo <= rbo[{ub, uc}];
     end
     reg  [63:0]  ctl;
-    // The next primitive's record is unpacked while the last one's pixels are still in the stages after the walker:
-    // what those stages read waits in n_* until they are empty (S_SWAP); the walker's own registers are loaded at once.
     reg  [63:0]  n_ctl;
     reg  [20:0]  n_tex_addr;
     reg  [31:0]  n_depth;
@@ -176,13 +195,14 @@ module aw2d_core #(
     reg  [11:0]  n_vlo;                     // 240p: the first texel row the primitive maps, and how many follow
     reg  [10:0]  n_vspan;
     reg signed [23:0] vlo_c, vhi_c;         // v is kept within these (texels, 8 fraction bits) when ctl[59]
+    reg  [11:0]  vlo_r;                     // (the current primitive's n_vlo and n_vspan)
+    reg  [10:0]  vsp_r;
     reg          dr_pend;                   // the last primitive's pixels are not all through yet
     reg   [3:0]  dr_cnt;
     reg  [20:0]  tex_addr;
     reg  [31:0]  depth;
     reg  [23:0]  ofs_rgb;
     reg  [31:0]  flat_argb;
-    reg   [4:0]  bc, rec_len;
     wire         c_tri      = ctl[0];
     wire         c_zg       = ctl[57];
     wire         c_persp    = ctl[58];
@@ -204,15 +224,22 @@ module aw2d_core #(
     wire  [8:0]  ty0 = {ty, 5'd0};
     reg   [9:0]  xs, xe, wx;
     reg   [8:0]  ys, ye, wy;
-    reg   [9:0]  dxs;
-    reg   [8:0]  dys;
     reg          empty;
+    reg   [9:0]  dxs;                       // (the primitive being unpacked: its first pixel's distance from its
+    reg   [8:0]  dys;                       // values' reference corner)
+    reg   [9:0]  s_xs, s_xe;                // the next primitive's, until it takes over
+    reg   [8:0]  s_ys, s_ye;
+    reg          s_empty;
+    reg  [31:0]  s_flat;
 
     // attributes: 0 u, 1 v, 2 a, 3 r, 4 g, 5 b, 6..8 edges, 9 depth
     reg signed [31:0] cur [0:9];
     reg signed [31:0] row [0:9];
     reg signed [25:0] ddx [0:9];
     reg signed [25:0] ddy [0:9];
+    reg signed [31:0] s_cur [0:9];          // the next primitive's first values and steps
+    reg signed [25:0] s_ddx [0:9];
+    reg signed [25:0] s_ddy [0:9];
     wire  [9:0]  present = {n_ctl[57], {3{n_ctl[0]}}, {4{n_ctl[2]}}, {2{n_ctl[1]}}};   // of the record being unpacked
     function automatic [3:0] nxt(input [9:0] m, input [3:0] s);     // first present attribute at or after s; 10: none
         integer i;
@@ -223,7 +250,7 @@ module aw2d_core #(
         end
     endfunction
     reg   [3:0]  aslot, ld_slot;
-    reg          aph, ld;
+    reg          ld;
     reg signed [31:0] a_ref;
     reg signed [25:0] a_ddx, a_ddy;
     reg signed [36:0] mA, mB;
@@ -232,7 +259,9 @@ module aw2d_core #(
     // ------------------------------------------------------------------------------------------------ pixels
     wire         fen;                       // the walker advances: the buffer before the texture unit has room
     wire         tx_rdy;                    // the texture unit takes a pixel
-    wire         ben;                       // the stages after the texel advance
+    wire         ben;                       // the stages after the texel advance, up to the tile buffer's read
+    wire         ben_lo;                    // the stages after that read (they go on while the read waits: hold)
+    reg          hold;
     wire         tex_busy, tex_fetching;
     wire         cb_need, cb_ready;         // the primitive's VQ codebook: wanted, loaded
     wire         covered = !c_tri || !(cur[6][31] || cur[7][31] || cur[8][31]);
@@ -257,9 +286,11 @@ module aw2d_core #(
     endfunction
     wire [31:0]  w_argb = c_grad ? {sat8(cur[2]), sat8(cur[3]), sat8(cur[4]), sat8(cur[5])} : flat_argb;
 
-    // what travels beside the texel: depth plane value, place in the tile, colour
-    localparam SB = TA + 64;
-    wire [SB-1:0] sb0 = {cur[9], wy[ROWB + LINE_STEP - 2 : LINE_STEP - 1], wx[4:0], w_argb};
+    // what travels beside the texel: the depth plane's exponent and value, place in the tile, colour (the exponent
+    // differs from triangle to triangle of a model, so it goes with the pixel: the next primitive can start while the
+    // last one's pixels are still on their way)
+    localparam SB = TA + 72;
+    wire [SB-1:0] sb0 = {zexp, cur[9], wy[ROWB + LINE_STEP - 2 : LINE_STEP - 1], wx[4:0], w_argb};
 
     // ------------------------------------------------------------------------------------------------ perspective
     // A primitive in perspective has planes of U = u / w and V = v / w (texels with 12 fraction bits times the depth,
@@ -284,6 +315,7 @@ module aw2d_core #(
     reg [SB-1:0] q1_sb, q2_sb, q3_sb, q4_sb, q5_sb, q6_sb, q7_sb, q8_sb;
     reg signed [31:0] q1_u, q2_u, q3_u, q4_u, q5_u, q1_vv, q2_vv, q3_vv, q4_vv, q5_vv;
     reg   [4:0]  q1_p, q2_p, q3_p, q4_p, q5_p;
+    reg   [5:0]  q1_shu, q2_shu, q3_shu, q4_shu, q1_shv, q2_shv, q3_shv, q4_shv;   // the pixel's primitive's shifts
     reg  [30:0]  q1_zn;
     reg  [17:0]  q2_zm, q2_r0, q3_r0, q4_r0;
     reg  [35:0]  q3_t;
@@ -316,16 +348,16 @@ module aw2d_core #(
     always_ff @(posedge clk) begin
         if (fen) begin
             q1_v <= c_persp && w_valid; q1_sb <= sb0; q1_u <= cur[0]; q1_vv <= cur[1];
-            q1_p <= zc_p; q1_zn <= zc[30:0] << (5'd30 - zc_p);
+            q1_p <= zc_p; q1_zn <= zc[30:0] << (5'd30 - zc_p); q1_shu <= shu; q1_shv <= shv;
             q2_v <= q1_v; q2_sb <= q1_sb; q2_u <= q1_u; q2_vv <= q1_vv; q2_p <= q1_p;
-            q2_zm <= q1_zn[30:13]; q2_r0 <= rtab[q1_zn[29:20]];
+            q2_zm <= q1_zn[30:13]; q2_r0 <= rtab[q1_zn[29:20]]; q2_shu <= q1_shu; q2_shv <= q1_shv;
             q3_v <= q2_v; q3_sb <= q2_sb; q3_u <= q2_u; q3_vv <= q2_vv; q3_p <= q2_p;
-            q3_t <= q2_zm * q2_r0; q3_r0 <= q2_r0;
+            q3_t <= q2_zm * q2_r0; q3_r0 <= q2_r0; q3_shu <= q2_shu; q3_shv <= q2_shv;
             q4_v <= q3_v; q4_sb <= q3_sb; q4_u <= q3_u; q4_vv <= q3_vv; q4_p <= q3_p;
-            q4_rd <= $signed({1'b0, q3_r0}) * q3_d; q4_r0 <= q3_r0;
+            q4_rd <= $signed({1'b0, q3_r0}) * q3_d; q4_r0 <= q3_r0; q4_shu <= q3_shu; q4_shv <= q3_shv;
             q5_v <= q4_v; q5_sb <= q4_sb; q5_p <= q4_p;
             q5_uu <= q4_u * q4_r1; q5_vvv <= q4_vv * q4_r1;
-            q5_su <= pshs(q4_p, shu); q5_sv <= pshs(q4_p, shv);
+            q5_su <= pshs(q4_p, q4_shu); q5_sv <= pshs(q4_p, q4_shv);
             q6_v <= q5_v; q6_sb <= q5_sb; q6_uu <= q5_uu; q6_vvv <= q5_vvv; q6_su <= q5_su; q6_sv <= q5_sv;
             q7_v <= q6_v; q7_sb <= q6_sb; q7_wu <= pshw(q6_uu, q6_su); q7_wv <= pshw(q6_vvv, q6_sv);
             q8_v <= q7_v; q8_sb <= q7_sb; q8_u <= psat(q7_wu, ctl[53]); q8_vv <= psat(q7_wv, ctl[54]);
@@ -363,6 +395,14 @@ module aw2d_core #(
     wire [SB-1:0] sb6;
     wire [31:0]   t_argb;
     wire          p6_v;
+    // the next primitive's codebook, loaded meanwhile: from n_* once it is unpacked, before that from its buffer
+    // (registered: h_addr is a small memory, and the hint heads the codebook tag compare)
+    reg           cb_hint;
+    reg   [20:0]  cb_hint_addr;
+    always_ff @(posedge clk) begin
+        cb_hint      <= nx_ok ? n_ctl[1] && n_ctl[35] : h_ok[ub] && h_vq[ub];
+        cb_hint_addr <= nx_ok ? n_tex_addr : h_addr[ub];
+    end
     aw2d_tex #(.SBW(SB)) u_tex (
         .clk(clk), .rst(rst), .flush(start),
         .i_ready(tx_rdy), .i_valid(fb_n != 2'd0), .i_tex(c_tex), .i_u(fb_q[FBW-1 -: 24]),
@@ -370,14 +410,15 @@ module aw2d_core #(
         .c_addr(tex_addr), .c_fmt(ctl[34:32]), .c_vq(ctl[35]), .c_vqmip(ctl[56]), .c_twid(ctl[36]), .c_su(ctl[39:37]), .c_sv(ctl[42:40]),
         .c_clampu(ctl[43]), .c_clampv(ctl[44]), .c_flipu(ctl[45]), .c_flipv(ctl[46]), .c_palsel(ctl[52:47]),
         .c_bilu(ctl[53]), .c_bilv(ctl[54]), .c_fill(ctl[55]),
-        .cb_need(cb_need), .cb_ready(cb_ready), .cb_hint(h_ok && h_vq), .cb_hint_addr(h_addr),
-        .o_en(ben), .o_valid(p6_v), .o_argb(t_argb), .o_sb(sb6), .busy(tex_busy), .fetching(tex_fetching),
+        .cb_need(cb_need), .cb_ready(cb_ready), .cb_hint(cb_hint), .cb_hint_addr(cb_hint_addr),
+        .hold(hold), .o_en(ben), .o_en_lo(ben_lo), .o_valid(p6_v), .o_argb(t_argb), .o_sb(sb6), .busy(tex_busy), .fetching(tex_fetching),
         .pal_ctrl(pal_ctrl), .pal_we(pal_we), .pal_waddr(pal_waddr), .pal_wdata(pal_wdata),
         .tx_req(tx_req), .tx_addr(tx_addr), .tx_beats(tx_beats), .tx_ack(tx_ack), .tx_valid(tx_valid), .tx_data(tx_data)
     );
     wire [TA-1:0] p6_a = sb6[32 +: TA];
     wire [31:0]   p6_c = sb6[31:0];
     wire [31:0]   p6_z = sb6[32 + TA +: 32];
+    wire  [7:0]   p6_ze = sb6[64 + TA +: 8];       // its primitive's depth exponent
 
     function automatic [7:0] mul8(input [7:0] x, input [7:0] f);    // x * f / 255, f = 255 gives x
         reg [16:0] p;
@@ -403,17 +444,20 @@ module aw2d_core #(
         end
     endfunction
     reg  [30:0]   p7_zv;
+    reg   [7:0]   p7_ze;
     reg   [4:0]   p7_zp;
     reg           p7_zpos;
     reg  [31:0]   p8_zf;
-    wire signed [9:0] z_e = $signed({5'd0, p7_zp}) + $signed({2'd0, zexp}) - 10'sd27;
+    wire signed [9:0] z_e = $signed({5'd0, p7_zp}) + $signed({2'd0, p7_ze}) - 10'sd27;
     wire [53:0]   z_m = {p7_zv, 23'd0} >> p7_zp;
     always_ff @(posedge clk) if (ben) begin
         p7_zv   <= p6_z[30:0];
+        p7_ze   <= p6_ze;
         p7_zp   <= msb31(p6_z[30:0]);
         p7_zpos <= !p6_z[31] && p6_z[30:0] != 31'd0;
-        p8_zf   <= (!p7_zpos || z_e <= 10'sd0) ? 32'd0 : (z_e >= 10'sd255) ? 32'h7f7fffff : {1'b0, z_e[7:0], z_m[22:0]};
     end
+    always_ff @(posedge clk) if (ben_lo)
+        p8_zf   <= (!p7_zpos || z_e <= 10'sd0) ? 32'd0 : (z_e >= 10'sd255) ? 32'h7f7fffff : {1'b0, z_e[7:0], z_m[22:0]};
 
     // stage 7: texture times colour
     reg           p7_v;
@@ -434,15 +478,28 @@ module aw2d_core #(
             p7_c[7:0]   <= mod ? mul8(t_argb[7:0],   p6_c[7:0])   : t_argb[7:0];
         end
     end
-    // stage 8: offset colour; the tile buffer's entry arrives
+    // stage 8: offset colour; the tile buffer's entry arrives (read as the pixel leaves stage 7)
     reg           p8_v;
     reg [TA-1:0]  p8_a;
     reg [31:0]    p8_c;
-    always_ff @(posedge clk) if (ben) begin
-        p8_v <= p7_v;
+    always_ff @(posedge clk) if (ben_lo) begin
+        p8_v <= p7_v && ben;                // held: a bubble
         p8_a <= p7_a;
         p8_c <= c_ofs ? {p7_c[31:24], add8(p7_c[23:16], ofs_rgb[23:16]), add8(p7_c[15:8], ofs_rgb[15:8]),
                          add8(p7_c[7:0], ofs_rgb[7:0])} : p7_c;
+    end
+
+    // The pixel in stage 7 reads its place in the tile buffer as it moves on; a pixel ahead of it in stage 8 or 9
+    // writes its place one or two clocks later. Within a primitive no place comes twice; one primitive taking over
+    // from the last without waiting for it (fastsw) can have a pixel at a place the last one's pixels still write. Then
+    // stage 7 (and the texture unit behind it) holds while stages 8 and 9 go on, until those writes are done. hold is
+    // worked out a clock ahead, from where the pixels will be.
+    always_ff @(posedge clk) begin
+        if (ben_lo) begin
+            if (ben) hold <= p6_v && ((p7_v && p7_a == p6_a) || (p8_v && p8_a == p6_a));
+            else     hold <= p7_v && p8_v && p8_a == p7_a;
+        end
+        if (rst || start) hold <= 1'b0;
     end
 
     // tile buffers: {valid, depth, ARGB}; one is drawn into, the other is sent out and cleared
@@ -460,7 +517,7 @@ module aw2d_core #(
     reg  [31:0]   p9_z, p9_dz;              // the pixel's depth, the depth it may leave as it was
     reg           p9_dk;                    // the destination's factor whole (255) in every channel
     reg  [31:0]   bs, bd;                   // the blend's two products, per channel
-    wire          p9_we = p9_v && ben;
+    wire          p9_we = p9_v && ben_lo;
     // a pixel that adds nothing (the source's term zero, the destination kept whole) leaves the depth as it was
     wire          p9_unseen = p9_dk && bs == 32'd0;
     wire [64:0]   p9_d  = {1'b1, p9_unseen ? p9_dz : p9_z, add8(bs[31:24], bd[31:24]), add8(bs[23:16], bd[23:16]),
@@ -515,7 +572,7 @@ module aw2d_core #(
         end
     endfunction
     integer ch;
-    always_ff @(posedge clk) if (ben) begin
+    always_ff @(posedge clk) if (ben_lo) begin
         p9_v <= p8_v && zpass;
         p9_a <= p8_a;
         // A pixel that adds nothing leaves the colour as it was, so it leaves the depth too (p9_unseen: the source's
@@ -562,10 +619,10 @@ module aw2d_core #(
 
     // ------------------------------------------------------------------------------------------------ the sequencer
     reg   [3:0]  dcnt;
-    wire  [9:0]  c_x0   = rd[9:0];
-    wire  [9:0]  c_x1   = rd[19:10];
-    wire  [8:0]  c_y0   = rd[28:20];
-    wire  [8:0]  c_y1   = rd[37:29];
+    wire  [9:0]  c_x0   = rde[9:0];         // (beat 2, in pair 1)
+    wire  [9:0]  c_x1   = rde[19:10];
+    wire  [8:0]  c_y0   = rde[28:20];
+    wire  [8:0]  c_y1   = rde[37:29];
     wire  [9:0]  c_xs   = (c_x0 > tx0) ? c_x0 : tx0;
     wire  [9:0]  c_xe   = (c_x1 < (tx0 | 10'd31)) ? c_x1 : (tx0 | 10'd31);
     wire  [8:0]  c_ym   = (c_y0 > ty0) ? c_y0 : ty0;
@@ -584,6 +641,23 @@ module aw2d_core #(
         ent2_ra = (m_rd && msrc)  ? m_ra[9:0] : pf_e[9:0];
     end
     wire         pf_sel = sres && pf_e >= n_op;      // the entry being fetched is in the second memory
+    // the next primitive takes over: the walker is done with the last one and its pixels are through
+    // The next primitive whose settings for the stages after the walker are the current one's (most triangles of a
+    // model: same texture, blend and depth modes) needs no wait for them to empty. Its depth exponent and perspective
+    // shifts go with each pixel; the flat depth matters only without a depth plane, the offset colour only with ctl[3],
+    // the 240p rows only with ctl[59]. Registered: n_* and ctl stay as they are while nx_ok.
+    localparam [63:0] M_AFTER = 64'h0FFFFFFF0003FFFA;  // ctl bits read after the walker: 1, 3-17, 32-59
+    // Not across a picture's start (ctl_ok): the texture unit forgets its codebooks then, and only S_SETTLE has one
+    // loaded (Samurai Shodown VI's second field came out black where its first primitive was the last field's).
+    reg          nsame, ctl_ok;
+    always_ff @(posedge clk)
+        nsame <= ctl_ok && ((ctl ^ n_ctl) & M_AFTER) == 64'd0 && tex_addr == n_tex_addr && (ctl[57] || depth == n_depth) &&
+                 (!ctl[3] || ofs_rgb == n_ofs_rgb) && (!ctl[59] || (vlo_r == n_vlo && vsp_r == n_vspan));
+    // such a primitive takes over in the clock the walker leaves the last one (or as soon as it is unpacked, if the
+    // walker had to wait for it), and is walked from the next
+    wire         fastsw = st == S_WALK && fen && line_end && last_y && nx_ok && nsame && !s_empty;
+    wire         entsw  = st == S_ENT && nx_ok && nsame && !s_empty;
+    wire         cp     = (st == S_SWAP && nx_ok && !dr_pend) || fastsw || entsw;
 
     always_ff @(posedge clk) begin
         ent_we <= 1'b0;
@@ -593,30 +667,82 @@ module aw2d_core #(
         if (rst) begin
             cb_need_q <= 1'b0;
             st <= S_IDLE; busy <= 1'b0; lm_req <= 1'b0; rbuf <= 1'b0;
-            pf <= P_IDLE; pf_go <= 1'b0; rb_ok <= 1'b0; h_ok <= 1'b0; rv <= 1'b0;
+            pf <= P_IDLE; pf_run <= 1'b0; pf_b <= 2'd0; rv_b <= 2'd0; rv_i <= 5'd0; n_buf <= 3'd0; n_rq <= 3'd0;
+            rb_ok <= 4'd0; h_ok <= 4'd0;
+            ub <= 2'd0; su <= 1'b0; u_end <= 1'b0; uv <= 1'b0; nx_ok <= 1'b0;
         end else begin
-        // the fetch of the next record
+        // the fetch of the records, in order, into the four buffers in turn: a request as soon as a buffer is free and
+        // the last request was taken (P_RECV: its words may still be on their way)
         case (pf)
-            P_IDLE: if (pf_go) begin pf_go <= 1'b0; pf <= P_ENT; end
+            P_IDLE: if (pf_run && n_buf != 3'd4) pf <= P_ENT;
             P_ENT:  if (!ent_we && !ent2_we) pf <= P_REQ;      // the entry is read at this edge
             P_REQ: begin
                 lm_req <= 1'b1; lm_addr <= pf_sel ? ent2_q[55:32] : ent_q[55:32];
-                lm_len <= {3'd0, pf_sel ? ent2_q[60:56] : ent_q[60:56]}; pf_len <= pf_sel ? ent2_q[60:56] : ent_q[60:56];
-                pf_i <= 5'd0; pf <= P_RECV;
+                lm_len <= {3'd0, pf_sel ? ent2_q[60:56] : ent_q[60:56]};
+                rq_len[pf_b] <= pf_sel ? ent2_q[60:56] : ent_q[60:56];
+                pf <= P_RECV;
             end
-            P_RECV: begin
-                if (lm_ack) lm_req <= 1'b0;
-                if (lm_valid) begin
-                    pf_i <= pf_i + 5'd1;
-                    if (pf_i == 5'd0) h_vq <= lm_data[1] && lm_data[35];
-                    if (pf_i == 5'd1) begin h_addr <= lm_data[20:0]; h_ok <= 1'b1; end
-                    if (pf_i + 5'd1 == pf_len) begin rb_ok <= 1'b1; rb_len <= pf_len; pf <= P_IDLE; end
-                end
+            P_RECV: if (lm_ack) begin
+                lm_req <= 1'b0; pf_b <= pf_b + 2'd1; pf <= P_IDLE;
+                pf_e <= pf_e + 11'd1;
+                if (pf_e + 11'd1 == n_all) pf_run <= 1'b0;
             end
         endcase
+        // the words coming back, in order of the requests
+        if (rv_on && lm_valid) begin
+            rv_i <= rv_i + 5'd1;
+            if (rv_i == 5'd0) h_vq[rv_b] <= lm_data[1] && lm_data[35];
+            if (rv_i == 5'd1) begin h_addr[rv_b] <= lm_data[20:0]; h_ok[rv_b] <= 1'b1; end
+            if (rv_i + 5'd1 == rq_len[rv_b]) begin
+                rb_ok[rv_b] <= 1'b1; rb_len[rv_b] <= rq_len[rv_b]; rv_b <= rv_b + 2'd1; rv_i <= 5'd0;
+            end
+        end
+        n_rq  <= n_rq + {2'd0, pf == P_RECV && lm_ack} - {2'd0, rv_on && lm_valid && rv_i + 5'd1 == rq_len[rv_b]};
+        n_buf <= n_buf + {2'd0, pf == P_RECV && lm_ack} - {2'd0, su && uv && ubc + 4'd1 == u_np};
+        // the next primitive unpacked from buffer ub, a pair of beats a clock: beats 0 and 1, then 2 and 3, then an
+        // attribute a pair (its first value and step in x, its step in y), whose first value at (xs, ys) is worked
+        // out in two more clocks (mA, mB, then a_start into s_cur, ld)
+        u_end <= 1'b0;
+        if (u_end) nx_ok <= 1'b1;
+        if (!su && !u_end && !nx_ok && rb_ok[ub]) begin
+            su <= 1'b1; uc <= 4'd0; uv <= 1'b0; u_np <= rb_len[ub][4:1];
+        end
+        if (su) begin
+            if (uc < u_np) uc <= uc + 4'd1;         // pair uc is read at this edge
+            uv  <= uc < u_np;
+            ubc <= uc;
+            if (uv) begin
+                case (ubc)
+                    4'd0: begin n_ctl <= rde; n_tex_addr <= rdo[20:0]; n_vspan <= rdo[31:21]; n_depth <= rdo[63:32]; end
+                    4'd1: begin
+                        n_ofs_rgb <= rde[61:38];
+                        s_xs <= c_xs; s_xe <= c_xe; s_ys <= c_ys; s_ye <= c_ye;
+                        dxs <= c_xs - c_x0; dys <= c_ys - c_y0;
+                        s_empty <= c_xs > c_xe || c_ys > c_ye;
+                        s_flat <= rdo[31:0]; n_zexp <= rdo[39:32]; n_shu <= rdo[45:40]; n_shv <= rdo[51:46];
+                        n_vlo <= rdo[63:52];
+                        aslot <= nxt(present, 4'd0);
+                    end
+                    default: begin
+                        a_ref   <= rde[31:0];
+                        a_ddx   <= rde[57:32];
+                        a_ddy   <= rdo[25:0];
+                        mA      <= $signed(rde[57:32]) * $signed({1'b0, dxs});
+                        mB      <= $signed(rdo[25:0]) * $signed({1'b0, dys});
+                        ld      <= 1'b1;
+                        ld_slot <= aslot;
+                        aslot   <= nxt(present, aslot + 4'd1);
+                    end
+                endcase
+                if (ubc + 4'd1 == u_np) begin
+                    su <= 1'b0; uv <= 1'b0; u_end <= 1'b1;
+                    rb_ok[ub] <= 1'b0; h_ok[ub] <= 1'b0; ub <= ub + 2'd1;    // the buffer is free: a record after it
+                end
+            end
+        end
         case (st)
             S_IDLE: if (start) begin
-                busy <= 1'b1; tx <= 5'd0; ty <= 4'd0; fld <= field; st <= S_HDR;
+                busy <= 1'b1; tx <= 5'd0; ty <= 4'd0; fld <= field; st <= S_HDR; ctl_ok <= 1'b0;
             end
             // the tile's header
             S_HDR: begin
@@ -656,7 +782,7 @@ module aw2d_core #(
                         e    <= 11'd0;
                         mw   <= 11'd1; mi <= n_op; msrc <= 1'b0; sres <= 1'b0;
                         st <= (n_op + 11'd1 < n_all && (tr_uns || tr_last_uns)) ? S_MS : S_ENT;
-                        if (!(n_op + 11'd1 < n_all && (tr_uns || tr_last_uns))) begin pf_e <= 11'd0; pf_go <= 1'b1; end
+                        if (!(n_op + 11'd1 < n_all && (tr_uns || tr_last_uns))) begin pf_e <= 11'd0; pf_run <= 1'b1; end
                     end
                 end
             end
@@ -685,61 +811,25 @@ module aw2d_core #(
                     else begin
                         msrc <= !msrc; mw <= {mw[9:0], 1'b0}; mi <= n_op;
                         if ({mw, 1'b0} >= {1'b0, m_cnt}) begin
-                            sres <= !msrc; st <= S_ENT; pf_e <= 11'd0; pf_go <= 1'b1;
+                            sres <= !msrc; st <= S_ENT; pf_e <= 11'd0; pf_run <= 1'b1;
                         end else st <= S_MS;
                     end
                 end
             end
-            // draw entry e: unpack its record from the buffer
-            S_ENT: if (rb_ok) begin
-                rec_len <= rb_len; rc <= 5'd0; rv <= 1'b0; aph <= 1'b0; st <= S_REC;
-            end
-            S_REC: begin
-                if (rc < rec_len) rc <= rc + 5'd1;      // beat rc is read at this edge
-                rv <= rc < rec_len;
-                bc <= rc;
-                if (rv) begin
-                    case (bc)
-                        5'd0: n_ctl <= rd;
-                        5'd1: begin n_tex_addr <= rd[20:0]; n_vspan <= rd[31:21]; n_depth <= rd[63:32]; end
-                        5'd2: begin
-                            n_ofs_rgb <= rd[61:38];
-                            xs <= c_xs; xe <= c_xe; ys <= c_ys; ye <= c_ye;
-                            dxs <= c_xs - c_x0; dys <= c_ys - c_y0;
-                            empty <= c_xs > c_xe || c_ys > c_ye;
-                        end
-                        5'd3: begin flat_argb <= rd[31:0]; n_zexp <= rd[39:32]; n_shu <= rd[45:40]; n_shv <= rd[51:46]; n_vlo <= rd[63:52]; aslot <= nxt(present, 4'd0); end
-                        default: begin
-                            aph <= !aph;
-                            if (!aph) begin
-                                a_ref <= rd[31:0];
-                                a_ddx <= rd[57:32];
-                                mA    <= $signed(rd[57:32]) * $signed({1'b0, dxs});
-                            end else begin
-                                a_ddy   <= rd[25:0];
-                                mB      <= $signed(rd[25:0]) * $signed({1'b0, dys});
-                                ld      <= 1'b1;
-                                ld_slot <= aslot;
-                                aslot   <= nxt(present, aslot + 4'd1);
-                            end
-                        end
-                    endcase
-                    if (bc + 5'd1 == rec_len) begin
-                        dcnt <= 4'd0; st <= S_SWAP; rv <= 1'b0;
-                        rb_ok <= 1'b0; h_ok <= 1'b0;    // the buffer is free: the next record
-                        if (e + 11'd1 < n_all) begin pf_e <= e + 11'd1; pf_go <= 1'b1; end
-                    end
+            // draw entry e: wait until it is unpacked (S_REC is no longer used). One with no pixels in this tile's
+            // lines is passed over at once.
+            S_ENT: if (nx_ok) begin
+                if (entsw) begin wx <= s_xs; wy <= s_ys; st <= S_WALK; end
+                else if (!s_empty) st <= S_SWAP;
+                else begin
+                    nx_ok <= 1'b0;
+                    if (e + 11'd1 == n_all) st <= S_DRAIN;
+                    else e <= e + 11'd1;
                 end
             end
-            // the last primitive's pixels through: the new one's settings take over
-            S_SWAP: if (!dr_pend) begin
-                ctl <= n_ctl; tex_addr <= n_tex_addr; depth <= n_depth; ofs_rgb <= n_ofs_rgb;
-                zexp <= n_zexp; shu <= n_shu; shv <= n_shv;
-                vlo_c <= {{4{n_vlo[11]}}, n_vlo, 8'd0};
-                vhi_c <= {16'($signed({{4{n_vlo[11]}}, n_vlo}) + $signed({5'd0, n_vspan})), 8'd0};
-                dcnt <= 4'd0; st <= S_SETTLE;
-            end
-            // the last attribute's first value is loaded meanwhile; a VQ texture's codebook must be there; then walk
+            // the last primitive's pixels through: the new one's settings take over (cp), the walker's in the same clock
+            S_SWAP: if (cp) begin dcnt <= 4'd0; st <= S_SETTLE; ctl_ok <= 1'b1; end
+            // a VQ texture's codebook must be there (cb_need rises in the second clock); then walk
             S_SETTLE: begin
                 if (dcnt != 4'd2) dcnt <= dcnt + 4'd1;
                 else if (!cb_need || cb_ready) begin
@@ -758,7 +848,8 @@ module aw2d_core #(
                     wy <= wy + LINE_STEP[8:0];
                     if (last_y) begin
                         dcnt <= 4'd0;
-                        if (e + 11'd1 == n_all) st <= S_DRAIN;
+                        if (fastsw) begin wx <= s_xs; wy <= s_ys; e <= e + 11'd1; end    // the next one at once
+                        else if (e + 11'd1 == n_all) st <= S_DRAIN;
                         else begin e <= e + 11'd1; st <= S_ENT; end
                     end
                 end
@@ -780,6 +871,15 @@ module aw2d_core #(
             end
             default: st <= S_IDLE;
         endcase
+        // the next primitive's settings take over (the walker's in the attribute registers below)
+        if (cp) begin
+            ctl <= n_ctl; tex_addr <= n_tex_addr; depth <= n_depth; ofs_rgb <= n_ofs_rgb;
+            zexp <= n_zexp; shu <= n_shu; shv <= n_shv; vlo_r <= n_vlo; vsp_r <= n_vspan;
+            vlo_c <= {{4{n_vlo[11]}}, n_vlo, 8'd0};
+            vhi_c <= {16'($signed({{4{n_vlo[11]}}, n_vlo}) + $signed({5'd0, n_vspan})), 8'd0};
+            xs <= s_xs; xe <= s_xe; ys <= s_ys; ye <= s_ye; empty <= s_empty; flat_argb <= s_flat;
+            nx_ok <= 1'b0;
+        end
         end
     end
 
@@ -795,14 +895,16 @@ module aw2d_core #(
     end
 
     // the attribute registers: first value, then a step per pixel and per line
+    // (the next primitive's in s_*, unpacked while the last one is walked; they take over at cp)
     integer a;
     always_ff @(posedge clk) begin
         for (a = 0; a < 10; a = a + 1) begin
-            if (ld && ld_slot == a) begin
-                cur[a] <= a_start; row[a] <= a_start; ddx[a] <= a_ddx; ddy[a] <= a_ddy;
+            if (ld && ld_slot == a) begin s_cur[a] <= a_start; s_ddx[a] <= a_ddx; s_ddy[a] <= a_ddy; end
+            if (cp) begin
+                cur[a] <= s_cur[a]; row[a] <= s_cur[a]; ddx[a] <= s_ddx[a]; ddy[a] <= s_ddy[a];
                 if (a >= 6 && a <= 8) begin
-                    ddx3[a] <= $signed({{3{a_ddx[25]}}, a_ddx}) + $signed({{2{a_ddx[25]}}, a_ddx, 1'b0});
-                    ddx7[a] <= $signed({a_ddx, 3'd0}) - $signed({{3{a_ddx[25]}}, a_ddx});
+                    ddx3[a] <= $signed({{3{s_ddx[a][25]}}, s_ddx[a]}) + $signed({{2{s_ddx[a][25]}}, s_ddx[a], 1'b0});
+                    ddx7[a] <= $signed({s_ddx[a], 3'd0}) - $signed({{3{s_ddx[a][25]}}, s_ddx[a]});
                 end
             end else if (st == S_WALK && fen) begin
                 if (!line_end) cur[a] <= cur[a] + (skip8 ? $signed({ddx[a], 3'd0}) : skip4 ? $signed({ddx[a][25], ddx[a], 2'd0})

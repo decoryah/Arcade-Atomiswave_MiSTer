@@ -72,7 +72,9 @@ module aw2d_tex #(
     input             cb_hint,      // the next primitive is VQ: load its codebook meanwhile
     input      [20:0] cb_hint_addr,
     // back
-    output            o_en,         // the stages that follow advance
+    input             hold,         // the back holds its pixel (the core's tile buffer: a write to its place is owed)
+    output            o_en,         // the stages that follow advance (the last pixel out of the unit moves on)
+    output            o_en_lo,      // the stages after the core's tile buffer read advance (with hold: a bubble in)
     output            o_valid,
     output reg [31:0] o_argb,       // white for a pixel without texture
     output  [SBW-1:0] o_sb,
@@ -366,12 +368,14 @@ module aw2d_tex #(
     wire  [3:0] a_hit, a_pnd, avail;
     wire  [3:0] have   = got | avail;
     wire        a_miss = v2 && t2 && have != 4'hf;
-    wire        ben    = !a_miss && !clr;
+    wire        ben_lo = !a_miss && !clr;
+    wire        ben    = ben_lo && !hold;
     reg   [1:0] d_hold;             // a request just granted: its tag is not readable yet
     wire  [3:0] dm     = {4{v2 && t2}} & ~got & ~a_hit & ~a_pnd;
     assign      d_req  = d_hold == 2'd0 && !clr && dm != 4'd0;
     assign      d_line = dm[0] ? a2[0][22:5] : dm[1] ? a2[1][22:5] : dm[2] ? a2[2][22:5] : a2[3][22:5];
     assign      o_en   = ben;
+    assign      o_en_lo = ben_lo;
     assign      o_valid = v8;
     assign      o_sb   = sb8;
     assign      busy   = f0_v || !q_empty || v1 || v2 || v3 || v4 || v5 || v6 || v7 || v8;

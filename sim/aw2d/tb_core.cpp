@@ -713,7 +713,9 @@ static bool loadLists(const char *path)
 static Vaw2d_core *top;
 static uint64_t cycles;
 static std::vector<uint32_t> rtlImg;
-static int lmWait = -1, lmLeft; static uint32_t lmAt;
+struct LmReq { uint32_t at; int wait, left; };
+static std::deque<LmReq> lmq;       // list memory reads asked for: answered in order, up to 8 on their way (as the
+                                    // board's DDR3 arbiter, aw2d_ddrarb.sv, takes them)
 struct TxReq { uint32_t at; int wait, left; };
 static std::deque<TxReq> txq;       // texture lines asked for: the memory answers them in order
 static uint64_t txFills, txBooks;    // requests to the texture memory; codebooks among them
@@ -729,13 +731,15 @@ static void tick()
 {
     // memories: answer a request some clocks later, then a beat a clock (with pauses when busyPct is set)
     top->lm_ack = 0; top->lm_valid = 0; top->tx_ack = 0; top->tx_valid = 0;
-    if (lmWait < 0 && top->lm_req) { top->lm_ack = 1; lmWait = lmLat >= 0 ? lmLat : rndi(2, 6); lmAt = top->lm_addr; lmLeft = top->lm_len; }
-    else if (lmWait > 0) lmWait--;
-    else if (lmWait == 0) {
-        if ((int)(rnd() % 100) >= busyPct) {
-            top->lm_valid = 1; top->lm_data = lmAt < lm.size() ? lm[lmAt] : 0; lmAt++;
-            if (--lmLeft == 0) lmWait = -1;
-        }
+    if (!lmq.empty() && lmq.front().wait == 0 && (int)(rnd() % 100) >= busyPct) {
+        LmReq& r = lmq.front();
+        top->lm_valid = 1; top->lm_data = r.at < lm.size() ? lm[r.at] : 0; r.at++;
+        if (--r.left == 0) lmq.pop_front();
+    }
+    for (auto& r : lmq) if (r.wait > 0) r.wait--;
+    if (top->lm_req && lmq.size() < 8) {
+        top->lm_ack = 1;
+        lmq.push_back({ (uint32_t)top->lm_addr, lmLat >= 0 ? lmLat : rndi(2, 6), (int)top->lm_len });
     }
     // texture lines: requests overlap; each one's first beat comes txLat clocks after it at the earliest
     for (auto& r : txq) if (r.wait > 0) r.wait--;

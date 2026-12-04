@@ -83,12 +83,17 @@ out while the next one is drawn. With `LINE_STEP = 2` it draws only the current 
   a cache place do not wait for each other. A point-sampled pixel, or one whose fraction is zero, fetches one texel.
 - **Codebooks:** a VQ texture's codebook is kept whole, the last sixteen used, in a memory of their own. A field of
   these games uses up to 50 VQ textures; keeping sixteen means at most about 80 loads a field.
-- **Records:** the next primitive's record is fetched into a buffer while the current primitive is drawn, and the
-  texture unit is told early which codebook comes next.
+- **Records:** primitives are set up ahead of the walker. Records are fetched into four buffers, a request going out
+  as soon as the last one is taken (the board's DDR3 arbiter keeps up to 8 reads on their way), and the next
+  primitive is unpacked two words a clock into a second set of the walker's registers while the current one is
+  walked. A primitive whose settings for the stages after the walker are the current one's (texture, blend and depth
+  modes: most triangles of a model) takes over in the clock the walker leaves the last one; its depth exponent and
+  perspective shifts travel with each pixel. Any other waits until the last one's pixels are through. A pixel about
+  to read its place in the tile buffer while a pixel just ahead of it still owes a write there holds the stages before
+  the read for a clock or two. The texture unit is told early which codebook comes next.
 - **Pixel path:** shading (decal, modulate, modulate alpha), offset colour, the eight depth tests, the eight blend
   factors on both sides.
-- **Not in it:** perspective, per-pixel depth, mip levels, fog, bump and YUV textures, modifier volumes, render to
-  texture.
+- **Not in it:** mip levels, fog, bump and YUV textures, modifier volumes, render to texture.
 
 ### The list builder
 
@@ -286,6 +291,16 @@ The three designs, in order:
    delay for its record (175k in Samurai Shodown VI, which has 5,058 primitive-tile pairs).
 3. **Whole codebooks in their own memory, and the next record fetched early.** The codebook wait in the KOF NeoWave
    frame fell to 2k clocks a field, with 69 codebooks loaded.
+
+**Primitives set up ahead (2026-12-04).** Dolphin Blue's 3D stages draw about 21,800 small primitive pieces a
+field, and each paid about 44 clocks before its first pixel: its record fetched only after the last one was
+unpacked, unpacked a word a clock, and a wait until the last primitive's pixels were through. That was 42% of the
+time. With the set-up ahead (the records bullet above), its first stage's 59 captured frames (memory delay 24) take
+1,220k clocks a field on average instead of 1,912k (median 1,278k from 2,065k, worst 2,194k from 3,163k), 21 of them
+over a field's 1,350k instead of 48; walking is now 85% of their time. The 2D games' heaviest frames gain up to 8%
+(Samurai Shodown VI, 1,030k from 1,118k at delay 24), the others less than 1%. The bench's list memory takes
+requests while earlier ones' words are still coming, as the board's arbiter does. The tile core alone: 5,126 ALMs
+(204 more), 81 MHz with 1.08 ns to spare at the slow corners.
 
 What is left is mostly the design's floor: one clock for every pixel of every primitive, also the pixels hidden
 behind something opaque. Samurai Shodown VI and KOF NeoWave walk six screens' worth in a field, about 80% of their
