@@ -13,12 +13,17 @@
               its mixed-port read-during-write must be OLD_DATA, which inference cannot express (HS3's finding,
               cache_mem.sv): altsyncram directly, the behavioral twin under Verilator.
     Powers up to zero (block RAM), so every line starts invalid.
+    LATE_BYP = 1, for a read address that comes late in its clock (the instruction cache's, from the branch predictor's
+    next fetch): the collision is found after the edge, from the two addresses registered, not before it from the live
+    ones, which takes the 10-bit compare off the address's path. The same logic, a clock's registers moved: the
+    registered compare is done long before the RAM's own data comes out, which the bypass is muxed over.
 */
 
 module sh4_ram_wt #(
     parameter int AW = 9,           //address bits (2**AW entries)
     parameter int DW = 32,          //data bits
-    parameter int BL = 1            //write lanes (DW/BL bits each)
+    parameter int BL = 1,           //write lanes (DW/BL bits each)
+    parameter bit LATE_BYP = 1'b0   //the collision from the registered addresses (above)
 ) (
     input   wire                i_CLK,
     input   wire                i_EN,
@@ -34,12 +39,29 @@ localparam int LW = DW / BL;
 
 logic   [DW-1:0]    rd_q;
 logic   [DW-1:0]    di_q;
-logic   [BL-1:0]    byp_q;
+wire    [BL-1:0]    byp_q;          //per-lane collision: this edge wrote the cell being read
 
-always_ff @(posedge i_CLK) if(i_EN) begin
-    di_q  <= i_DI;
-    byp_q <= {BL{i_WE && (i_WADDR == i_RADDR)}} & i_BWE;
+always_ff @(posedge i_CLK) if(i_EN) di_q <= i_DI;
+
+generate
+if(LATE_BYP) begin : g_late
+    logic   [AW-1:0]    ra_q, wa_q;
+    logic               we_q;
+    logic   [BL-1:0]    bwe_q;
+    always_ff @(posedge i_CLK) if(i_EN) begin
+        ra_q  <= i_RADDR;
+        wa_q  <= i_WADDR;
+        we_q  <= i_WE;
+        bwe_q <= i_BWE;
+    end
+    assign byp_q = {BL{we_q && (wa_q == ra_q)}} & bwe_q;
 end
+else begin : g_early
+    logic   [BL-1:0]    byp_r;
+    always_ff @(posedge i_CLK) if(i_EN) byp_r <= {BL{i_WE && (i_WADDR == i_RADDR)}} & i_BWE;
+    assign byp_q = byp_r;
+end
+endgenerate
 
 generate
 if(BL == 1) begin : g_whole

@@ -920,6 +920,20 @@ chip; `20261203f` met both in two of three. It was taken out for `20261204a` (th
 back on top of the renderer's two tightest system paths shortened with the same logic (84ab87e: the texture unit's
 lane addresses, the list builder's edge shift), for `20261204b`.
 
+Build `20261204b` met the system clock (seed 7, +0.223 ns) but not the CPU's (-0.181 and -0.203 ns, seeds 4 and 7).
+Its failing paths (`../work/exp/rptcpu.tcl`, `rptcpu2.tcl`) are three, none of them in the FPU: the branch
+predictor's next fetch address (`arm_tgt`, `bp_tgt`, `bp_key`) into the instruction cache's read index and on through
+its RAMs' write-collision compare (-0.203, ten levels, three quarters of it routing); the forwarded operand through
+the dynamic shifter (SHAD, SHLD) into EX's result (-0.118); and the forwarded operand through MAC's second-address
+adder into the alignment check, the data request, decode's advance and the fetch's fire (-0.074). Two are cut with the
+same logic. The instruction cache's three RAMs find the collision after the edge, from their addresses registered
+(`sh4_ram_wt`'s `LATE_BYP`), which takes the 10-bit compare off the fetch address's path; the compare is done before
+the RAM's data comes out. MAC's alignment check reads the operand's own low bits: the second address adds the
+access's size, 2 or 4, which leaves the bits it checks as they are. `tb_cache` 27 of 27, HS3's bench 122 of 122, the
+trace bench the same clocks before and after on Demolish Fist, Metal Slug 6 and Guilty Gear XX (8.5 million
+instructions). The shifter's path is left to the placement (synthesis folds its five stages into three levels
+already). Built as `20261204d`.
+
 **Tried and left out** (the trace bench's busy code, 2026-12-03): every FPU move waiting for any result in the
 background, with no register compare (no new pre-decoding, the least logic in decode): Knights of Valour 1.005x,
 Demolish Fist 1.050x, most of the gain gone. The register moves (FMOV FRm,FRn, FNEG, FABS, FLDI, FSTS, FLDS) waiting

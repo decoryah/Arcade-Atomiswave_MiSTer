@@ -2133,6 +2133,7 @@ logic   [31:0]  effective_addr_second; //second MAC.W/MAC.L byte address
 logic   [31:0]  address_update;        //first post-increment result
 logic   [31:0]  address_update_second; //second post-increment result
 logic           address_error;        //word or longword alignment violation
+logic   [1:0]   ea2_low;              //effective_addr_second's two low bits, for the alignment check
 logic   [31:0]  aligned_store_data;   //store value replicated or lane-aligned
 logic   [3:0]   store_strobe;         //one bit enables each byte lane
 logic   [1:0]   store_lane;           //low address bits used for store strobes
@@ -2494,6 +2495,8 @@ always_comb begin
     //Equal MAC pointer registers expose the first increment to the second read.
     effective_addr_second = (idex.addr_op == ADDR_MAC &&
                              idex.src_a_id == idex.src_b_id) ? ex_a + ea_step : ex_b;
+    ea2_low               = (idex.addr_op == ADDR_MAC &&
+                             idex.src_a_id == idex.src_b_id) ? ex_a[1:0] : ex_b[1:0];
     //Address updates: ONE bare adder each, no addr_op decode in EX. au_addend_q is the
     //ID-pre-decoded addend (PREDEC's old effective_addr leg == ex_a - step, base = src_a).
     //update_second is consumed only by a MAC gpr1 writeback, so it is unconditional.
@@ -2506,8 +2509,11 @@ always_comb begin
     if(idex.mem_op != MEM_NONE && idex.mem_op != MEM_PREF) begin
         if(idex.mem_size == SIZE_WORD) address_error = effective_addr[0];
         if(idex.mem_size == SIZE_LONG) address_error = |effective_addr[1:0];
-        if(idex.mem_op == MEM_MAC && idex.mem_size == SIZE_WORD) address_error |= effective_addr_second[0];
-        if(idex.mem_op == MEM_MAC && idex.mem_size == SIZE_LONG) address_error |= |effective_addr_second[1:0];
+        //(the second address's low bits without its adder: ex_a + ea_step has ex_a's own, the step being the
+        //access's size, 2 for a word and 4 for a longword; this check sat behind that carry chain on the forwarded
+        //ex_a, a path into early_d_req_valid and the fetch's fire)
+        if(idex.mem_op == MEM_MAC && idex.mem_size == SIZE_WORD) address_error |= ea2_low[0];
+        if(idex.mem_op == MEM_MAC && idex.mem_size == SIZE_LONG) address_error |= |ea2_low;
     end
 end
 
