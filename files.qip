@@ -53,6 +53,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/aw2d_wcomb.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/aw2d_tex.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/aw2d_core.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/aw2d_fbw.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/aw2d_rttw.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/aw2d_scanout.sv
 
 # the AICA

@@ -93,7 +93,7 @@ out while the next one is drawn. With `LINE_STEP = 2` it draws only the current 
   the read for a clock or two. The texture unit is told early which codebook comes next.
 - **Pixel path:** shading (decal, modulate, modulate alpha), offset colour, the eight depth tests, the eight blend
   factors on both sides.
-- **Not in it:** mip levels, fog, bump and YUV textures, modifier volumes, render to texture.
+- **Not in it:** mip levels, fog, bump and YUV textures, modifier volumes.
 
 ### The list builder
 
@@ -755,4 +755,19 @@ a picture, then a render to a texture: render done comes and the picture stays s
 
 Maximum Speed's intro (frames 369 to 694 of its start) builds a blurred title in a texture it renders into every other
 frame and draws on the screen, and the texture's render reads its own last picture: without the texture drawn it is
-garbage either way. Drawing a render to a texture into video memory is the next step.
+garbage either way.
+
+**Drawn into video memory** (2026-12-05, the same day): a render to a texture is now drawn where the game asks, after
+the fields of the picture shown (`aw2d_rttw.sv`). At its STARTRENDER the core takes FB_W_SOF1 (bit 24 set, the offset
+into the 64-bit path), FB_W_LINESTRIDE, FB_X_CLIP's and FB_Y_CLIP's maxima and FB_W_CTRL's pack mode (0555 with the K
+bit, 565, 4444, 1555 with the alpha threshold); its buffer is held, not handed over, until the tile core has drawn it:
+two passes of the field walker (both parities), in clocks free of the fields' own drawing. The tile core's pixels (now
+with their alpha, `fb_a`) are packed four to a 64-bit beat, a tile row one burst, the columns and rows outside the clip
+masked off; the next texture copy (`snap_req`) carries the written words to the texture reads. A second render to a
+texture before the first is drawn waits in the STARTRENDER queue. `tb_pvr -rtt` now also draws a captured frame as a
+565 texture (640 x 480, 2048 bytes a row) and as a clipped 4444 one (512 x 401), and checks every pixel against the
+reference picture converted, the bytes outside the clip and the frame buffer untouched: 0 of 307,200 and 0 of 205,312
+wrong. The frame benches are unchanged (`pvr_all`: 58 frames, 0 pixels differ; the tile core's random scenes too).
+Maximum Speed's intro renders into 0x68C400 as 565 (1,024 pixels a row, 640 x 480): played as a chain (each texture
+the bench draws written into the next frame's dump), it builds up the white screen with the title's blurred trails
+instead of garbage. On the board: not yet.

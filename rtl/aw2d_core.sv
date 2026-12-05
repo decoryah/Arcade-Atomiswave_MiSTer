@@ -73,7 +73,8 @@ module aw2d_core #(
     input             fb_ready,             // the receiver takes more (it may still get two after it says no)
     output reg  [9:0] fb_x,
     output reg  [8:0] fb_y,
-    output reg [23:0] fb_rgb
+    output reg [23:0] fb_rgb,
+    output reg  [7:0] fb_a                  // its alpha (a render to a texture in 4444 or 1555 writes it)
 );
     localparam ROWB  = (LINE_STEP == 2) ? 4 : 5;    // bits of a row number in the tile buffer
     localparam TA    = 5 + ROWB;                    // tile buffer address bits
@@ -614,6 +615,7 @@ module aw2d_core #(
             fb_x     <= {fl_tx, fl_a[4:0]};
             fb_y     <= (LINE_STEP == 2) ? {fl_ty, fl_a[TA-1:5], fl_fld} : {fl_ty, fl_a[TA-1:5]};
             fb_rgb   <= fq[64] ? fq[23:0] : bg_argb[23:0];
+            fb_a     <= fq[64] ? fq[31:24] : bg_argb[31:24];
         end
     end
 

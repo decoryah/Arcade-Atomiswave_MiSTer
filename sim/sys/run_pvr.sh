@@ -7,6 +7,6 @@ R=$S/../../rtl
 B=${BDIR:-~/build_aw/pvr}
 mkdir -p $B
 if [ -z "$NOBUILD" ]; then
-verilator --cc --exe --build -j 0 -O3 --sv -Wall -Wno-fatal -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM --top-module tb_pvr_top -Mdir $B/obj -CFLAGS -I$S/../common -CFLAGS -O2 $R/aw_pkg.sv $R/bg_bias.sv $R/holly_pvr.sv $R/aw2d_lb.sv $R/aw2d_wcomb.sv $R/aw2d_core.sv $R/aw2d_tex.sv $R/aw2d_fbw.sv $R/aw2d_scanout.sv $R/aw2d_ddrarb.sv $S/tb_pvr_top.sv $S/tb_pvr.cpp > $B/build.log 2>&1 || { grep -E "%Error|error:" -A3 $B/build.log | head -40; exit 1; }
+verilator --cc --exe --build -j 0 -O3 --sv -Wall -Wno-fatal -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM --top-module tb_pvr_top -Mdir $B/obj -CFLAGS -I$S/../common -CFLAGS -O2 $R/aw_pkg.sv $R/bg_bias.sv $R/holly_pvr.sv $R/aw2d_lb.sv $R/aw2d_wcomb.sv $R/aw2d_core.sv $R/aw2d_tex.sv $R/aw2d_fbw.sv $R/aw2d_rttw.sv $R/aw2d_scanout.sv $R/aw2d_ddrarb.sv $S/tb_pvr_top.sv $S/tb_pvr.cpp > $B/build.log 2>&1 || { grep -E "%Error|error:" -A3 $B/build.log | head -40; exit 1; }
 fi
 $B/obj/Vtb_pvr_top "$@"

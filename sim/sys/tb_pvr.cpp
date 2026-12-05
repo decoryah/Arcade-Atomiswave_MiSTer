@@ -5,7 +5,9 @@
 // row parities) and the frame buffer is written out and compared with the tile core bench's picture of the same dump.
 // Also checked: the end-of-list and render-done interrupts, and the background colour fetched from video memory against
 // the dump's first vertex. -again: a second picture right behind the first; -loop, -ahead: pictures a field (see below).
-// -rtt: then a render to texture (FB_W_SOF1 bit 24): its render done raised, the game's picture still the one shown.
+// -rtt: then a render to texture (FB_W_SOF1 bit 24): its render done raised, the game's picture still the one shown, and
+// (with -ref) the picture drawn into video memory: 565 whole at 0x400000, rows 2048 bytes apart, then 4444 clipped to
+// 512 x 401, every pixel against the reference picture, those outside the clip untouched; the frame buffer kept.
 #include "Vtb_pvr_top.h"
 #include "verilated.h"
 #include "ddr3port.h"
@@ -464,6 +466,62 @@ int main(int argc, char **argv)
 			if (memcmp(&pic[3 * i], &rp[3 * i], 3)) diff++;
 		printf(", against the reference: %d pixels differ", diff);
 		if (diff) rc = 1;
+		if (rtt)
+		{
+			// the picture as a render to texture into video memory, as Maximum Speed (565, 640 x 480 into a 1024-wide
+			// texture) and Demolish Fist (4444, clipped to 512 columns) ask; video memory there filled first
+			const u32 at = 0x400000, stride = 2048;
+			struct Case { u32 fmt, xmax, ymax; } cases[2] = { { 1, 639, 479 }, { 2, 511, 400 } };
+			for (const Case& c : cases)
+			{
+				for (u32 y = 0; y < 482; y++)
+					for (u32 x = 0; x < stride; x += 8) ddr.word((u32)((VRAM + at + y * stride + x) >> 3)) = 0xA5A55A5A0FF0F00Full ^ (y * 977 + x);
+				const u32 r0 = (t->dbg[0] >> 24) & 15;
+				reg(true, 0x048, c.fmt);                   // FB_W_CTRL: the pack mode
+				reg(true, 0x04C, stride / 8);              // FB_W_LINESTRIDE
+				reg(true, 0x068, c.xmax << 16);            // FB_X_CLIP
+				reg(true, 0x06C, c.ymax << 16);            // FB_Y_CLIP
+				reg(true, 0x060, 0x01000000 | at);         // FB_W_SOF1: texture memory
+				reg(true, 0x144, 0x80000000);
+				stream();
+				reg(true, 0x014, 1);
+				const u64 tr = clocks;
+				while ((((t->dbg[0] >> 24) & 15) - r0) % 16 < 2 && clocks - tr < 8000000) tick();
+				while ((t->dbg[1] & 1) && clocks - tr < 9000000) tick();
+				for (int i = 0; i < 20000; i++) tick();
+				const u32 drawn = (((t->dbg[0] >> 24) & 15) - r0) % 16;
+				int bad = 0, outside = 0, seen = 0;
+				for (u32 y = 0; y < 482; y++)
+					for (u32 x = 0; x < 1024; x++)
+					{
+						const u64 a = VRAM + at + y * stride + 2 * x;
+						const u64 wd = ddr.word((u32)(a >> 3));
+						const u32 got = (u32)(wd >> (8 * (a & 7))) & 0xffff;
+						const u64 pat = 0xA5A55A5A0FF0F00Full ^ (y * 977 + (2 * x & ~7u));
+						const u32 old = (u32)(pat >> (8 * (a & 7))) & 0xffff;
+						if (x > c.xmax || y > c.ymax || x >= 640 || y >= 480) { if (got != old) outside++; continue; }
+						const u8 *q = &rp[3 * (y * 640 + x)];
+						const u32 want = c.fmt == 1 ? (u32)((q[0] >> 3) << 11 | (q[1] >> 2) << 5 | q[2] >> 3)
+						                            : (u32)((q[0] >> 4) << 8 | (q[1] >> 4) << 4 | q[2] >> 4);
+						const u32 mask = c.fmt == 1 ? 0xffff : 0x0fff;
+						seen++;
+						if ((got & mask) != want) { if (bad < 3) printf("\n  rtt %s (%u,%u): %04X, want %04X", c.fmt == 1 ? "565" : "4444", x, y, got, want); bad++; }
+					}
+				// the frame buffer still holds the picture
+				int fbd = 0;
+				for (int y = 0; y < 480; y++)
+					for (int x = 0; x < 640; x++)
+					{
+						const u32 pp = ddr.rd32(FB + (u64)y * 4096 + 4 * x);
+						const u8 *q = &pic[3 * (y * 640 + x)];
+						if ((u8)(pp >> 16) != q[0] || (u8)(pp >> 8) != q[1] || (u8)pp != q[2]) fbd++;
+					}
+				const bool ok = drawn == 2 && bad == 0 && outside == 0 && fbd == 0 && seen > 0;
+				printf(", rtt %s: parities drawn %u, %d of %d pixels wrong, %d outside the clip changed, frame buffer %d differ%s",
+					c.fmt == 1 ? "565" : "4444 clipped", drawn, bad, seen, outside, fbd, ok ? "" : " WRONG");
+				if (!ok) rc = 1;
+			}
+		}
 	}
 	printf(" (background from the dump %08X)\n", wantBg);
 	delete t;

@@ -18,6 +18,9 @@
 // 8, 9, 10, 21). STARTRENDER finds the buffer keyed by PARAM_BASE[23:20], finishes its lists if they are still being
 // built, reads the background's colour (ISP_BACKGND_T's polygon in video memory over the 32-bit path, as FillBGP), and
 // biases the background's depth as FillBGP (bg_bias.sv), and makes it the one to show from the next vertical blank; render done (ISTNRM 0, 1, 2) is raised after Flycast's delay
+// A STARTRENDER with FB_W_SOF1 bit 24 set renders to a texture: that picture is not shown but drawn once, both row
+// parities, into video memory (aw2d_rttw.sv: FB_W_SOF1, FB_W_LINESTRIDE, FB_W_CTRL's pack mode, FB_X/Y_CLIP's maxima)
+// as soon as no drawing runs and the texture copy is up to date, between the fields' drawings.
 // (450,000 SH-4 clocks plus 100 a byte of the lists, at most 1,500,000), whatever the drawing does.
 // Drawing: at each vertical blank of the scan-out the shown buffer is drawn into the frame buffer, one field (as the frame
 // player, aw2d_sys.sv): in 480i the rows of the field just shown, in 240p into the other row parity.
@@ -93,7 +96,8 @@ module holly_pvr
 		A_SPG_HBLANK_INT = 11'h032, A_SPG_VBLANK_INT = 11'h033, A_SPG_CONTROL = 11'h034, A_SPG_LOAD = 11'h036,
 		A_SPG_VBLANK = 11'h037, A_PAL_RAM_CTRL = 11'h042, A_SPG_STATUS = 11'h043, A_TA_ISP_BASE = 11'h04A,
 		A_TA_ITP_CURRENT = 11'h04E, A_TA_LIST_INIT = 11'h051, A_TA_NEXT_OPB = 11'h04D, A_TA_NEXT_OPB_INIT = 11'h059,
-		A_FB_R_SOF1 = 11'h014, A_FB_R_SOF2 = 11'h015, A_FB_R_SIZE = 11'h017, A_FB_W_SOF1 = 11'h018;
+		A_FB_R_SOF1 = 11'h014, A_FB_R_SOF2 = 11'h015, A_FB_R_SIZE = 11'h017, A_FB_W_SOF1 = 11'h018,
+		A_FB_W_CTRL = 11'h012, A_FB_W_LINESTRIDE = 11'h013, A_FB_X_CLIP = 11'h01A, A_FB_Y_CLIP = 11'h01B;
 	logic        copy_mode, fc_reading, fc_rd, bg_req, bg_out;   // the frame-buffer copy (below)
 	logic [25:0] fc_raddr;
 	logic [7:0]  fc_rburst;
@@ -106,6 +110,10 @@ module holly_pvr
 	assign rgb = vo_blank ? 24'd0 : sc_rgb;
 	logic [22:0] fb_w_sof1;
 	logic        fb_w_tex;           // FB_W_SOF1 bit 24: the picture goes into texture memory (render to texture)
+	logic [31:0] fb_w_ctrl;
+	logic [8:0]  fb_w_stride;        // FB_W_LINESTRIDE, beats a row
+	logic [10:0] fb_x_max;
+	logic [9:0]  fb_y_max;
 	logic [31:0] param_base, isp_backgnd_d, isp_backgnd_t, fpu_shad_scale, spg_hblank_int, spg_vblank_int, spg_control,
 		spg_load, spg_vblank, ta_isp_base;
 	logic [1:0]  pal_ctrl;
@@ -165,6 +173,10 @@ module holly_pvr
 				A_FB_R_SOF2: fb_r_sof2 <= r_wdata;
 				A_FB_R_SIZE: fb_r_size <= r_wdata;
 				A_FB_W_SOF1: begin fb_w_sof1 <= r_wdata[22:0]; fb_w_tex <= r_wdata[24]; end
+				A_FB_W_CTRL: fb_w_ctrl <= r_wdata;
+				A_FB_W_LINESTRIDE: fb_w_stride <= r_wdata[8:0];
+				A_FB_X_CLIP: fb_x_max <= r_wdata[26:16];
+				A_FB_Y_CLIP: fb_y_max <= r_wdata[25:16];
 				A_TA_LIST_INIT: begin list_init <= r_wdata[31]; if (r_wdata[31]) ta_itp <= ta_isp_base[23:0]; end
 				default: ;
 			endcase
@@ -206,6 +218,7 @@ module holly_pvr
 			spg_load <= 32'h0106_0359; spg_vblank <= 32'h0150_0104; pal_ctrl <= '0; ta_isp_base <= '0; ta_itp <= '0;
 			vo_blank <= 1'b1;
 			fb_r_ctrl <= '0; fb_r_sof1 <= '0; fb_r_sof2 <= '0; fb_r_size <= '0; fb_w_tex <= 1'b0;
+			fb_w_ctrl <= '0; fb_w_stride <= '0; fb_x_max <= '0; fb_y_max <= '0;
 			r_ack <= 1'b0;
 		end
 	end
@@ -376,6 +389,16 @@ module holly_pvr
 	// shown it took the place of the game's picture. Demolish Fist's character select renders to a texture and then
 	// its picture every other frame, the texture's render last: the board showed a black screen (2026-12-05)
 	logic        sr_tex, sr_pend_tex;
+	// a render to texture's target, taken with its STARTRENDER: {FB_W_SOF1 in beats, FB_W_LINESTRIDE, the last column,
+	// the last row, FB_W_CTRL's pack mode, its K bit, its alpha threshold}
+	wire  [60:0] sr_cfg_now = {fb_w_sof1[22:3], fb_w_stride, fb_x_max[10] ? 10'h3FF : fb_x_max[9:0], fb_y_max,
+		fb_w_ctrl[2:0], fb_w_ctrl[23], fb_w_ctrl[15:8]};
+	logic [60:0] sr_cfg, sr_pend_cfg, rtt_cfg;
+	wire         rtt_held;            // its buffer is to be drawn
+	logic [1:0]  rtt_buf;             // the render to texture to draw: its buffer
+	logic        rtt_new;             // one taken (T_SHOW): both its parities to draw
+	logic        rtt_job;             // the drawing that runs is a render to texture's
+	logic [1:0]  rtt_need;            // its parities still to draw
 	logic        snap_req_q;
 	wire  [22:0] bg_strip = {param_base[22:20], 20'd0} + {isp_backgnd_t[23:3], 2'd0};
 
@@ -398,7 +421,8 @@ module holly_pvr
 		lb_finish <= 1'b0;
 		ev_ta <= '0;
 		snap_req <= 1'b0;
-		if (startrender && (tst != T_IDLE || ifin)) begin sr_pend <= 1'b1; sr_pend_tex <= fb_w_tex; end
+		if (startrender && (tst != T_IDLE || ifin)) begin sr_pend <= 1'b1; sr_pend_tex <= fb_w_tex; sr_pend_cfg <= sr_cfg_now; end
+		rtt_new <= 1'b0;
 		if (lb_eol)
 			case (lb_eol_list)
 				3'd0: ev_ta[7] <= 1'b1;
@@ -430,9 +454,9 @@ module holly_pvr
 				// STARTRENDER may still ask for (not finished, or keyed to this region or to none) if there is one
 				f = 2'd0;
 				for (int b = 3; b >= 0; b--)
-					if (!(have_shown && shown == 2'(b)) && !(have_pend && pend == 2'(b))) f = 2'(b);
+					if (!(have_shown && shown == 2'(b)) && !(have_pend && pend == 2'(b)) && !(rtt_held && rtt_buf == 2'(b))) f = 2'(b);
 				for (int b = 3; b >= 0; b--)
-					if (!(have_shown && shown == 2'(b)) && !(have_pend && pend == 2'(b)) &&
+					if (!(have_shown && shown == 2'(b)) && !(have_pend && pend == 2'(b)) && !(rtt_held && rtt_buf == 2'(b)) &&
 					    (!ready[b] || key[b] == ta_isp_base[23:20] || key[b] == 4'hF)) f = 2'(b);
 				bb <= f;
 				// the new picture takes TA_ISP_BASE's region: an older picture there is gone (the game overwrote it)
@@ -459,6 +483,7 @@ module holly_pvr
 					logic [21:0] d;
 					sr_pend <= 1'b0;
 					sr_tex <= startrender ? fb_w_tex : sr_pend_tex;
+					sr_cfg <= startrender ? sr_cfg_now : sr_pend_cfg;
 					rb_ok <= 1'b0;
 					d = wdel;
 					for (int b = 0; b < 4; b++)
@@ -527,11 +552,14 @@ module holly_pvr
 			T_BIAS:                             // the depth, as FillBGP biases it
 				if (bias_done) begin bg_depth[rb] <= bias_q; tst <= T_SHOW; end
 			T_SHOW:
-			begin
-				if (!sr_tex) begin pend <= rb; have_pend <= 1'b1; end
-				snap_req <= 1'b1;
-				tst <= T_IDLE;
-			end
+				// a render to texture waits while the last one is being drawn (its buffer and target are in use)
+				if (!(sr_tex && rtt_job))
+				begin
+					if (!sr_tex) begin pend <= rb; have_pend <= 1'b1; end
+					else begin rtt_buf <= rb; rtt_cfg <= sr_cfg; rtt_new <= !built_p240 && !sr_cfg[11]; end
+					snap_req <= 1'b1;
+					tst <= T_IDLE;
+				end
 			default: tst <= T_IDLE;
 		endcase
 		if (swap_now)
@@ -568,7 +596,8 @@ module holly_pvr
 	logic        tx_req, tx_ack, tx_valid;
 	logic [19:0] tx_addr;
 	logic [8:0]  tx_beats;
-	logic        fb_valid, fb_ready, fbw_idle;
+	logic        fb_valid, fb_ready, fbw_idle, fbw_ready, rw_ready, rw_idle;
+	logic [7:0]  fb_a;
 	logic [9:0]  fb_x;
 	logic [8:0]  fb_y;
 	logic [23:0] fb_rgb;
@@ -627,24 +656,42 @@ module holly_pvr
 	end
 	logic [7:0]  fields, lates;
 	logic [23:0] rclk, rclk_last;
-	wire  [23:0] sb24 = {2'd0, shown, 20'd0};
+	wire  [1:0]  dbuf = rtt_job ? rtt_buf : shown;     // the buffer being drawn
+	wire  [23:0] sb24 = {2'd0, dbuf, 20'd0};
 	aw2d_core u_core (
-		.clk, .rst, .start(c_start), .field(c_field), .hdr_base(sb24), .bg_argb(bg_argb[shown]),
-		.bg_depth(bg_depth[shown]), .busy(c_busy),
+		.clk, .rst, .start(c_start), .field(c_field), .hdr_base(sb24), .bg_argb(bg_argb[dbuf]),
+		.bg_depth(bg_depth[dbuf]), .busy(c_busy),
 		.lm_req, .lm_addr, .lm_len, .lm_ack, .lm_valid, .lm_data(m_rdata),
 		.pal_ctrl(pal_ctrl_r), .pal_we, .pal_waddr, .pal_wdata,
 		.tx_req, .tx_addr, .tx_beats, .tx_ack, .tx_valid, .tx_data(m_rdata),
-		.fb_valid, .fb_ready, .fb_x, .fb_y, .fb_rgb
+		.fb_valid, .fb_ready, .fb_x, .fb_y, .fb_rgb, .fb_a
 	);
+	assign fb_ready = rtt_job ? rw_ready : fbw_ready;
 	logic [24:0] fbw_addr;
+	logic        fbw_we, rw_we;
+	logic [7:0]  fbw_burst;
+	logic [63:0] fbw_wdata, rw_wdata;
+	logic [25:0] rw_addr;
+	logic [7:0]  rw_be;
 	aw2d_fbw u_fbw (
-		.clk, .rst, .fb_base(25'd0), .in_valid(fb_valid), .in_x(fb_x),
-		.in_row(built_p240 ? {fb_y[8:1], wpar} : {1'b0, fb_y}), .in_rgb(fb_rgb), .ready(fb_ready), .idle(fbw_idle),
-		.mem_we(m_we[1]), .mem_addr(fbw_addr), .mem_burst(m_burst[1]), .mem_wdata(m_wdata[1]), .mem_busy(m_busy[1])
+		.clk, .rst, .fb_base(25'd0), .in_valid(fb_valid && !rtt_job), .in_x(fb_x),
+		.in_row(built_p240 ? {fb_y[8:1], wpar} : {1'b0, fb_y}), .in_rgb(fb_rgb), .ready(fbw_ready), .idle(fbw_idle),
+		.mem_we(fbw_we), .mem_addr(fbw_addr), .mem_burst(fbw_burst), .mem_wdata(fbw_wdata), .mem_busy(m_busy[1])
 	);
-	assign m_addr[1] = FB_BASE + {1'b0, fbw_addr};
+	aw2d_rttw #(.VRAM_BASE(VRAM_BASE)) u_rttw (
+		.clk, .rst, .base(rtt_cfg[60:41]), .pitch(rtt_cfg[40:32]), .xmax(rtt_cfg[31:22]), .ymax(rtt_cfg[21:12]),
+		.fmt(rtt_cfg[10:9]), .kbit(rtt_cfg[8]), .athr(rtt_cfg[7:0]),
+		.in_valid(fb_valid && rtt_job), .in_x(fb_x), .in_row({1'b0, fb_y}), .in_rgb(fb_rgb), .in_a(fb_a),
+		.ready(rw_ready), .idle(rw_idle),
+		.mem_we(rw_we), .mem_addr(rw_addr), .mem_burst(), .mem_wdata(rw_wdata), .mem_be(rw_be), .mem_busy(m_busy[1])
+	);
+	// the frame buffer, or video memory for a render to texture (one drawing at a time: the switch waits for both idle)
+	assign m_we[1] = rtt_job ? rw_we : fbw_we;
+	assign m_addr[1] = rtt_job ? rw_addr : FB_BASE + {1'b0, fbw_addr};
+	assign m_burst[1] = rtt_job ? 8'd8 : fbw_burst;
+	assign m_wdata[1] = rtt_job ? rw_wdata : fbw_wdata;
 	assign m_rd[1] = 1'b0;
-	assign m_be[1] = 8'hFF;
+	assign m_be[1] = rtt_job ? rw_be : 8'hFF;
 	// textures: a codebook (256 beats) as four bursts
 	logic [1:0] tx_sub;
 	assign m_rd[2] = tx_req;
@@ -691,15 +738,19 @@ module holly_pvr
 	wire  [7:0] age_o = pic_v - dpic[!cpar];
 	wire  par_v = (need_v[!cpar] && (!need_v[cpar] || age_o > age_c)) ? !cpar : cpar;
 	wire  go_v = vbl_start && !rendering && need_v != 2'b00 && !copy_mode && !snap_busy && !pal_busy;
+	// a render to texture's parity: between blanks, before a parity left over
+	wire  go_r = !vbl_start && !rendering && !c_start && rtt_need != 2'b00 && !snap_busy && !pal_busy;
 	wire  go_m = !vbl_start && !rendering && !c_start && !built_p240 && have_shown && !have_pend && need != 2'b00
-		&& !copy_mode && !snap_busy && !pal_busy;                                           // between blanks: the parity left over
+		&& !copy_mode && !snap_busy && !pal_busy && !go_r;                                  // between blanks: the parity left over
+	assign rtt_held = rtt_need != 2'b00 || rtt_job || rtt_new;
+	logic [3:0] rtts;                   // render to texture parities drawn (debug)
 	always_ff @(posedge clk)
 	begin
 		c_start <= 1'b0;
 		if (rendering)
 		begin
 			rclk <= rclk + 24'd1;
-			if (!c_busy && !c_start && fbw_idle) begin rendering <= 1'b0; rclk_last <= rclk; end
+			if (!c_busy && !c_start && fbw_idle && rw_idle) begin rendering <= 1'b0; rtt_job <= 1'b0; if (!rtt_job) rclk_last <= rclk; end
 		end
 		if (vbl_start && rendering && lates != 8'hFF) lates <= lates + 8'd1;
 		if (swap_now) begin need <= 2'b11; pic <= pic + 8'd1; end
@@ -718,12 +769,24 @@ module holly_pvr
 			rclk <= 24'd0;
 			fields <= fields + 8'd1;
 		end
+		if (go_r)
+		begin
+			c_field <= !rtt_need[0];
+			rtt_need <= rtt_need[0] ? {rtt_need[1], 1'b0} : 2'b00;
+			c_start <= 1'b1;
+			rendering <= 1'b1;
+			rtt_job <= 1'b1;
+			rclk <= 24'd0;
+			rtts <= rtts + 4'd1;
+		end
+		if (rtt_new) rtt_need <= 2'b11;
 		copy_d <= copy_mode;
 		if (copy_d && !copy_mode) need <= 2'b11;    // the copy wrote over the frame buffer
 		if (rst)
 		begin
 			rendering <= 1'b0; fields <= '0; lates <= '0; wpar <= 1'b1; dpar <= 1'b0; need <= 2'b00;
 			pic <= 8'd0; dpic[0] <= 8'd0; dpic[1] <= 8'd0;
+			rtt_job <= 1'b0; rtt_need <= 2'b00; rtts <= 4'd0;
 		end
 	end
 
@@ -857,6 +920,6 @@ module holly_pvr
 
 	assign dbg_ta = {lb_start, lb_eol, lb_eol_list, take && !sel_c2, take && sel_c2, sink, ta_data};
 	assign dbg = {fields, lates, rclk_last, words[23:0], lb_dropped, 2'd0, shown, 2'd0, pend, ready, have_shown,
-		have_pend, building, rendering, tst, 4'd0, scanline, fieldnum, vflag, sc_late, 2'd0, c_field, pic};
+		have_pend, building, rendering, tst, rtts, scanline, fieldnum, vflag, sc_late, 2'd0, c_field, pic};
 endmodule
 `default_nettype wire
