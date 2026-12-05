@@ -558,9 +558,9 @@ static bool isBgArith(u32 op)
 	return lo <= 3 || lo == 0xE || (lo == 0xD && (m == 2 || m == 6 || m == 7 || m == 0xE)) || (op & 0xF3FF) == 0xF1FD;
 }
 static bool isNaN32(u32 v) { return (v & 0x7F800000) == 0x7F800000 && (v & 0x007FFFFF); }
-// the one operation in the background: its physical registers (bank << 4 | n; FTRV four), the trace's values after the
+// an operation in the background, one a unit: its physical registers (bank << 4 | n; FTRV four), the trace's values after the
 // instruction, and for FIPR / FTRV the chip's (vec), the instruction
-static struct { bool on; int n; int reg[4]; u32 want[4]; bool vec; u32 chip[4]; u32 k; } bgPend;
+static struct { bool on; int n; int reg[4]; u32 want[4]; bool vec; u32 chip[4]; u32 k; } bgPendU[2];	// the main unit, the divider
 static u64 bgDeferred;			// results checked when written rather than at their instruction
 static size_t rareCur, dmaCur;
 static u64 dmaReads, dmaReadBytes, dmaReadDiff;	// the trace's 'E' records checked
@@ -682,6 +682,7 @@ int main(int argc, char **argv)
 		       FPRC(ev, 8); FPRC(ev, 9); FPRC(ev, 10); FPRC(ev, 11); FPRC(ev, 12); }
 #undef FPRC
 		q->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__fpu_pre = 0;
+		q->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__div_pre = 0;
 	};
 	top->clk = 0; top->rst_n = 0; top->req_ready = 0; top->rsp_valid = 0; top->rsp_rdata = 0; top->rsp_fault = 0;
 	top->int_valid = 0; top->int_level = 0; top->int_code = 0;
@@ -747,10 +748,16 @@ int main(int argc, char **argv)
 		// a result from the background now in its register: the trace's value (FIPR: the chip's, then the trace's put in).
 		// Every write into fpr here also clears fpu_pre: the FPU's operand latch, read a clock before, has the old value
 		// (int_pipe.sv), so the next arithmetic reads again at its start
-		if (bgPend.on && !top->rootp->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgf_busy)
+		// (one for each unit: the main one, the divider)
+		bool bgBad = false;
+		for (int u = 0; u < 2 && !bgBad; u++)
 		{
+			auto &bgPend = bgPendU[u];
+			const bool uBusy = u ? top->rootp->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgd_busy
+			                     : top->rootp->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgf_busy;
+			if (!bgPend.on || uBusy) continue;
 			bgPend.on = false;
-			bool bad = false;
+			bool &bad = bgBad;
 			for (int j = 0; j < bgPend.n && !bad; j++)
 			{
 				const int r = bgPend.reg[j];
@@ -772,8 +779,8 @@ int main(int argc, char **argv)
 					why = b; result = 1; bad = true;
 				}
 			}
-			if (bad) break;
 		}
+		if (bgBad) break;
 
 		// what the core did this clock
 		if (ackNow)
@@ -904,13 +911,23 @@ int main(int argc, char **argv)
 				}
 				// FPU arithmetic finishing in the background (int_pipe.sv): its register is checked when the result is
 				// written (bgPend, at the top of the loop), against the trace's value after the instruction
+				// Two units: the main one (bgf_*) and the divider (bgd_*: FDIV, FSQRT, FSRRA)
 				const auto& ip = top->rootp;
-				const bool bgBusy = ip->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgf_busy;
-				const u32 bgDst = ip->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgf_dst;
-				// (bgf_dst: bit 5 FTRV's group of four, bit 4 the physical bank, bits 3:0 the register)
+				const bool bgdBusy = ip->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgd_busy;
+				const u32 bgdDst = ip->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgd_dst;
+				const bool bgfBusy = ip->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgf_busy;
+				const u32 bgfDst = ip->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgf_dst;
+				const bool divOp = (op & 0xF00F) == 0xF003 || (op & 0xF0EF) == 0xF06D;
+				auto &bgPend = bgPendU[divOp ? 1 : 0];
+				const bool bgBusy = divOp ? bgdBusy : bgfBusy;
+				const u32 bgDst = divOp ? bgdDst : bgfDst;
+				// (bgf_dst: bit 5 FTRV's group of four, bit 4 the physical bank, bits 3:0 the register; bgd_dst no bit 5)
 				const u32 bgFb = (e.fpscr >> 21) & 1, bgBank = (bgDst >> 4) & 1, bgGrp = (bgDst >> 5) & 1;
 				auto inBg = [&](u32 r) {
-					return bgBusy && (r >> 4) == bgBank && (bgGrp ? (r & 12) == (bgDst & 12) : (r & 15) == (bgDst & 15));
+					const bool f = bgfBusy && (r >> 4) == ((bgfDst >> 4) & 1) &&
+								   (((bgfDst >> 5) & 1) ? (r & 12) == (bgfDst & 12) : (r & 15) == (bgfDst & 15));
+					const bool d = bgdBusy && (r >> 4) == ((bgdDst >> 4) & 1) && (r & 15) == (bgdDst & 15);
+					return f || d;
 				};
 				const bool fipr = (op & 0xF0FF) == 0xF0ED, ftrvOp = (op & 0xF3FF) == 0xF1FD;
 				if (bgBusy && !bgPend.on && isBgArith(op))

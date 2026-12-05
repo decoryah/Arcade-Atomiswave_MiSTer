@@ -56,6 +56,7 @@ FSCHG switches SZ for the 64-bit moves around the arithmetic, but the arithmetic
 
 The FPU's arithmetic for exactly that mode, iterative: FADD, FSUB, FMUL, FDIV, FSQRT, FMAC (rounded once), FLOAT,
 FTRC, FCMP/EQ, FCMP/GT. One normaliser and rounder serves them all; division and square root take a bit a clock.
+The CPU has two of it: the main unit, and a divider (`DIVU`) that does FDIV, FSQRT and FSRRA only, beside it.
 
 - **Checked** (`sim/sh4/run_fpu.sh`) against the PC's own SSE arithmetic in the same mode: round to nearest, DAZ,
   FTZ. FMAC is checked against a multiply-add in 128-bit floats, rounded once. Operands are mostly ordinary numbers
@@ -995,3 +996,22 @@ everything behind it: Knights of Valour 425k clocks (16% of its busy code), Dolp
 unit is then mostly dividing (FDIV: 251k, 151k, 37k, 26k), and the waiting op is mostly not the divide's reader (value
 waits on a divide's result: 13k, 8k, 6k, 0): a divider of its own beside the adder and multiplier would let them run.
 Demolish Fist's are spread over FSUB, FMUL, FTRV and FDIV.
+
+## Speed work: a divider of its own (2026-12-05)
+
+FDIV, FSQRT and FSRRA run in a second `sh4_fpu` (`u_fdiv`, parameter `DIVU`: only those three built in; the main
+unit leaves them out), so the adder and multiplier go on beside a division (17 clocks, a square root 30, FSRRA 47).
+A division starts with both units free of a background result (its operands may be the main unit's, forwarded as
+before); the main unit's operation, with no division running whose register it reads or writes (`div_cf`: by
+register number, either bank; FIPR and FTRV wait for any). The divider's result has its own background state
+(`bgd_*`) and is written in a clock its half is free of WB and the main unit has none to write. A younger move
+naming its register waits in ID as for the main unit's (`fpu_bg_hz`). Both units latch the operands presented in
+every idle clock; `go` (start at once from that latch) holds only while the packet in MA stayed there and no division
+result was written meanwhile (`fpu_pre`, `div_pre`). The FPU bench (`run_fpu.sh`) runs both units as the pipeline
+does (`sim/sh4/fpu_pair.sv`); every operation still matches.
+
+Measured (every recording matches; HS3's bench passes, 122 tests), clocks against the start of the day's speed work
+(the interlock by register and FCMP included): Knights of Valour -9.7%, Dolphin Blue -3.9%, the Rumble Fish -2.2%,
+The Rumble Fish 2 -1.9%, Demolish Fist -1.9%, Metal Slug 6 -0.7%, the others -0.1% to 0. What the op waiting in MA
+for the main unit now sits behind: Knights of Valour 199k clocks (FMAC 72k, FTRV 48k, FLOAT 27k), Dolphin Blue
+265k (FADD 49k, FIPR 47k, FMUL 43k, FMAC 40k, FTRV 33k), Demolish Fist 227k (FSUB 70k, FMUL 61k, FTRV 51k).

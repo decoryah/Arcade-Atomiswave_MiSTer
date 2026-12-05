@@ -30,7 +30,9 @@
 // precision sums before, 26 and 89 clocks): FIPR's result is res, FTRV's four res4 (FR n+0 in bits 31:0), kept until the
 // next FTRV. Clocks, at most: fsrra 47, fipr 11, ftrv 14; division takes two quotient bits a clock (sim/sh4/tb_fpu.cpp
 // checks them all).
-module sh4_fpu (
+// DIVU (2026-12-05): a unit for FDIV, FSQRT and FSRRA only (int_pipe.sv's divider, beside the main unit, which then
+// leaves those three out): the other operations' work is not built in it.
+module sh4_fpu #(parameter bit DIVU = 1'b0) (
 	input  logic        clk,
 	input  logic        rst,
 	input  logic        start,
@@ -70,6 +72,9 @@ module sh4_fpu (
 	logic [3:0]  o;
 	logic [31:0] a_l, b_l, c_l, i_l;      // the operands, latched in every idle clock
 	logic [3:0]  op_l;
+	// the operations this unit does; any other is taken as an unknown one (never started by int_pipe.sv)
+	wire         op_div = op_l == FDIV || op_l == FSQRT || op_l == FSRRA;
+	wire  [3:0]  op_k   = (DIVU ? op_div : !op_div) ? op_l : 4'd15;
 	logic        rs;                    // result sign
 	logic signed [10:0] re;            // result exponent (worth m * 2^(re - 176))
 	logic [50:0] rm;                    // result magnitude
@@ -93,11 +98,15 @@ module sh4_fpu (
 	// FIPR, FTRV: the chip's own unit
 	logic        vec_done;
 	logic [31:0] vec_res;
+	generate if (!DIVU) begin : g_vec
 	sh4_fvec u_vec (
 		.clk(clk), .rst(rst), .start(start && st == S_IDLE && (op == FIPR || op == FTRV)), .cancel(cancel),
 		.ftrv(op == FTRV), .rz(1'b0), .fvn(fvn), .fvm(fvm), .xmtrx(xmtrx),
 		.busy(), .done(vec_done), .res(vec_res), .res4(res4)
 	);
+	end else begin : g_novec
+	assign vec_done = 1'b0; assign vec_res = 32'd0; assign res4 = 128'd0;
+	end endgenerate
 
 	assign busy = st != S_IDLE;
 
@@ -145,7 +154,7 @@ module sh4_fpu (
 					A = unpack(a_l); B = unpack(b_l); C = unpack(c_l);
 					o <= op_l;
 					sp <= 1'b0; rst_k <= 1'b0; t <= 1'b0;
-					case (op_l)
+					case (op_k)
 						FADD, FSUB: begin
 							logic as_;
 							as_ = A.s ^ (op_l == FSUB);
@@ -267,14 +276,14 @@ module sh4_fpu (
 					else if (start) st <= (op == FIPR || op == FTRV) ? S_VEC : S_START;
 				end
 			// FMAC: put the larger term first
-			S_SUM: begin
+			S_SUM: if (!DIVU) begin
 				if (ye > xe || (ye == xe && ym > xm)) begin      // exponents signed: a tiny product's is below 0
 					xs <= ys; xe <= ye; xm <= ym; ys <= xs; ye <= xe; ym <= xm;
 				end
 				st <= S_ALIGN;
 			end
 			// align the smaller term (bits shifted out jam into its last bit), then add or subtract
-			S_ALIGN: begin
+			S_ALIGN: if (!DIVU) begin
 				logic signed [10:0] d;
 				logic [101:0] w;
 				d = xe - ye;
@@ -282,13 +291,13 @@ module sh4_fpu (
 				ya <= w[101:51] | {50'd0, w[50:0] != 51'd0};
 				st <= S_ADD;
 			end
-			S_ADD: begin
+			S_ADD: if (!DIVU) begin
 				if (ys == xs) rm <= xm + ya;
 				else rm <= xm - ya;
 				rs <= xs; re <= xe;
 				st <= S_LZ;
 			end
-			S_DIV: begin
+			S_DIV: if (DIVU) begin
 				// restoring division, two quotient bits a clock (two steps in a row): 28 bits of (mb << 27) / ma
 				logic [25:0] tr1, d2, tr2;
 				logic        ge1, ge2;
@@ -306,7 +315,7 @@ module sh4_fpu (
 					st <= S_LZ;
 				end
 			end
-			S_SQRT: begin
+			S_SQRT: if (DIVU) begin
 				// restoring square root, a root bit a clock: 27 bits of sqrt(N)
 				logic [28:0] rr, tt;
 				rr = {srem[26:0], sr[53:52]};
@@ -317,7 +326,7 @@ module sh4_fpu (
 				it <= it + 6'd1;
 				if (it == 6'd26) st <= S_NORM;  // the last bit lands this clock: S_NORM takes sq and srem
 			end
-			S_NORM: begin
+			S_NORM: if (DIVU) begin
 				if (o == FSQRT || (o == FSRRA && !ph)) begin
 					rm <= {1'b0, sq, 23'd0};
 					rst_k <= srem != 29'd0;
@@ -325,7 +334,7 @@ module sh4_fpu (
 				st <= S_LZ;
 			end
 			// FIPR / FTRV: their unit's result
-			S_VEC: if (vec_done) begin res <= vec_res; done <= 1'b1; st <= S_IDLE; end
+			S_VEC: if (!DIVU && vec_done) begin res <= vec_res; done <= 1'b1; st <= S_IDLE; end
 			// the leading one to bit 50: counted and shifted in one clock (there is room at the CPU's 73.6 MHz)
 			S_LZ: begin
 				nm <= rm << lz;
@@ -340,7 +349,7 @@ module sh4_fpu (
 				else if (er >= 11'sd255) r32 = {rs, 8'hff, 23'd0};
 				else if (er <= 11'sd0) r32 = {rs, 31'd0};
 				else r32 = {rs, er[7:0], mr[22:0]};
-				if (o == FSRRA && !ph) begin
+				if (DIVU && o == FSRRA && !ph) begin
 					// the root is in r32: now 1.0 / it, as FDIV starts (b = 1.0, a = the root)
 					fp_t A, B;
 					A = unpack(r32); B = unpack(32'h3f80_0000);
