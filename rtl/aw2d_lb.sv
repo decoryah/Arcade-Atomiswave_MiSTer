@@ -519,9 +519,13 @@ module aw2d_lb (
                        eOr[19] ? 3'd1 : 3'd0;
     reg   [2:0]  es_q;
     always_ff @(posedge clk) es_q <= es;
-    wire signed [25:0] eAs = eA >>> es_q;
-    wire signed [25:0] eBs = eB >>> es_q;
-    reg signed [21:0] eAs_r, eBs_r;     // below 2^19
+    // The scaled steps are rounded up (2026-12-05): the walk goes only right and down from the first pixel, so each edge
+    // errs outward and two triangles sharing a far edge overlap by a unit a pixel stepped instead of cracking apart (the
+    // shared edge's steps are the negated ones: floored, the pair lost a unit a pixel, isolated pixels between them).
+    wire  [5:0]  es_m = (6'd1 << es_q) - 6'd1;
+    wire signed [26:0] eAs = ($signed({eA[25], eA}) + $signed({21'd0, es_m})) >>> es_q;
+    wire signed [26:0] eBs = ($signed({eB[25], eB}) + $signed({21'd0, es_m})) >>> es_q;
+    reg signed [21:0] eAs_r, eBs_r;     // up to 2^19
     reg   [2:0]  es_r;
     always_ff @(posedge clk) begin eAs_r <= eAs[21:0]; eBs_r <= eBs[21:0]; es_r <= es_q; end
     wire         e_cf = c1_r && c2_r && ek == 2'd1;

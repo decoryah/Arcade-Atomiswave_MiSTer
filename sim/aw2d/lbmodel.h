@@ -641,8 +641,11 @@ struct LbModel {
                 const int sh = 2 * FB - 8 + s - (kf ? fs : 0);
                 int64_t r = sh >= 0 ? v >> sh : v * ((int64_t)1 << -sh);
                 r = std::max<int64_t>(-(1 << 30), std::min<int64_t>(1 << 30, r));
-                p.ddx[6 + k] = (int32_t)(A8 >> s);
-                p.ddy[6 + k] = (int32_t)(B8 >> s);
+                // a scaled edge's steps rounded up (2026-12-05): the walk goes only right and down from the first
+                // pixel, so each edge errs outward and two neighbours sharing it overlap by a unit a pixel instead of
+                // cracking apart (floored, the negated steps of the shared edge summed to -1 a pixel)
+                p.ddx[6 + k] = (int32_t)((A8 + ((1 << s) - 1)) >> s);
+                p.ddy[6 + k] = (int32_t)((B8 + ((1 << s) - 1)) >> s);
                 p.ref[6 + k] = (int32_t)r;
                 scaled |= s != 0;
             }

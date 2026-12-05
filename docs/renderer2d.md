@@ -547,6 +547,13 @@ says which textures and polygons it leaves out and why. What was wrong, in the o
    in Demolish Fist and from 30 to 18 in Dolphin Blue (the rest are beyond 2^31); triangles whose three corners are
    all far (Knights of Valour 8,125, Demolish Fist 622, Dolphin Blue 351, Dirty Pigskin 38) are still left out.
    Every captured stream word for word against the model, every bench frame as before.
+   **Cracks between far triangles** (2026-12-05): a scaled edge's steps were floored, and the neighbour sharing the edge
+   has the negated steps, so the pair lost a unit a pixel stepped from the first pixel (their shared edges summed -415
+   to -518 in Knights of Valour's frames): single pixels of what lies behind between them. The steps are now rounded
+   up (`aw2d_lb.sv`, `lbmodel.h`): the walk goes only right and down from the first pixel, so each edge errs outward
+   and the two overlap by that much instead. `tb_lb` RTL = model on every stream; of about 70 frames of Knights of
+   Valour's tower and dragon intros 10 change (1 to 17 pixels), their isolated pixels against r3d 85 -> 80 (the
+   others have other causes).
 4. A tile holds at most 127 entries; busy 3D tiles drop what comes last (up to 3,065 entries a frame), often the text
    and the meters drawn over the 3D, or the background drawn after the models (on the board: black squares around
    Dolphin Blue's ships in its intro, scenery showing through its black bars). **Fixed**: 511 entries a tile, in
