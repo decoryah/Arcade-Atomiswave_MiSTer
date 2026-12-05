@@ -679,7 +679,7 @@ logic   [31:0]  fpscr_r;        //RM [1:0], flags, enables, cause, DN 18, PR 19,
 //FTRV's four, FR(n)..FR(n+3) (bits 3:2 n).
 logic           bgf_busy /*verilator public_flat_rd*/;
 logic           bgf_armed;      //its packet is in WB (an interrupt there drops it)
-logic           bgf_ready;      //the unit is done; the result waits for the register write port
+logic           bgf_ready /*verilator public_flat_rd*/;  //the unit is done; the result waits for the register write port
 logic   [5:0]   bgf_dst /*verilator public_flat_rd*/;
 wire            bgf_wr;         //the result is written this clock
 logic   [31:0]  fpu_res;
@@ -687,7 +687,7 @@ logic           fpu_done;
 //The divider's operation in the background (FDIV, FSQRT, FSRRA: "the divider" below), as bgf_* (no FTRV in it)
 logic           bgd_busy /*verilator public_flat_rd*/;
 logic           bgd_armed;
-logic           bgd_ready;
+logic           bgd_ready /*verilator public_flat_rd*/;
 logic   [4:0]   bgd_dst /*verilator public_flat_rd*/;  //{bank, n}
 wire            bgd_wr;
 logic   [31:0]  div_res;
@@ -723,8 +723,17 @@ logic           split_slot, split_taken;
 wire    [3:0]   st_fidx  = fpscr_r[20] ? {ifid.inst[7:5], ifid.inst[3:0] == 4'hB ? !split_q : split_q}
                                        : ifid.inst[7:4];
 wire            st_fbank = fpscr_r[21] ^ (fpscr_r[20] & ifid.inst[4]);
-wire    [31:0]  id_fpu_sdata = ifid.inst[15:12] == 4'hF ? fr_st :      //(the file's st port: {st_fbank, st_fidx})
-                               ifid.inst[4] ? fpul_r : fpscr_r;
+//An FPU store reading the register a background result goes to takes that result from its unit's result register as
+//soon as it is ready (2026-12-05), done or waiting for its half: it was held in ID until a clock after the write.
+//(fbg_m without fbg_n: the stores, F.7/A/B; FTRV's four are left to wait.) The ready flags are registered state, so
+//the hazard below stays off the write's own late terms.
+wire            st_store   = ifid.pd.fbg_m && !ifid.pd.fbg_n;
+wire            bgf_rdy_r  = bgf_ready || (fpu_done && bgf_busy && !bgf_armed);
+wire            bgd_rdy_r  = bgd_ready || (div_done && bgd_busy && !bgd_armed);
+wire            st_fwd_f   = st_store && bgf_rdy_r && !bgf_dst[5] && {st_fbank, st_fidx} == bgf_dst[4:0];
+wire            st_fwd_d   = st_store && bgd_rdy_r && {st_fbank, st_fidx} == bgd_dst;
+wire    [31:0]  id_fpu_sdata = ifid.inst[15:12] != 4'hF ? (ifid.inst[4] ? fpul_r : fpscr_r) :
+                               st_fwd_f ? fpu_res : st_fwd_d ? div_res : fr_st;   //(the st port: {st_fbank, st_fidx})
 
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) begin
@@ -1840,8 +1849,8 @@ function automatic logic fbg_names(input pd_route_t pd, input logic [15:0] inst,
                 (pd.fbg_m && inst[7:6] == r[3:2] && (grp || (inst[5] == r[1] && (sz || pd.fbg_pair || inst[4] == r[0]))));
 endfunction
 wire            fbg_any   = ifid.pd.fbg_n || ifid.pd.fbg_m;
-wire            fpu_bg_hz = (bgf_busy && fbg_names(ifid.pd, ifid.inst, fpscr_r[20], bgf_dst[3:0], bgf_dst[5])) ||
-                            (bgd_busy && fbg_names(ifid.pd, ifid.inst, fpscr_r[20], bgd_dst[3:0], 1'b0)) ||
+wire            fpu_bg_hz = (bgf_busy && fbg_names(ifid.pd, ifid.inst, fpscr_r[20], bgf_dst[3:0], bgf_dst[5]) && !st_fwd_f) ||
+                            (bgd_busy && fbg_names(ifid.pd, ifid.inst, fpscr_r[20], bgd_dst[3:0], 1'b0) && !st_fwd_d) ||
                             (idex.valid && idex.fpu_op == FOP_ARITH &&
                              ((fbg_any && idex.fpu_dst[5:4] == 2'b11) ||
                               fbg_names(ifid.pd, ifid.inst, fpscr_r[20], idex.fpu_dst[3:0], 1'b0))) ||

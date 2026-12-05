@@ -1053,3 +1053,14 @@ division (the divider has no bypass). The trace bench checks a pending main resu
 the unit no longer going idle between two. Clocks against before the day's speed work: Knights of Valour -12.8%,
 Dolphin Blue -7.7%, Demolish Fist -4.6%, the Rumble Fish -3.6%, The Rumble Fish 2 -3.1%, Metal Slug 6 -1.5%; Block
 Pong-Pong -1.7% against build m (every recording matches, the FPU bench and HS3's bench pass).
+
+**FPU stores** (2026-12-05, the same day): a store reading the register a background result goes to waited in ID until
+a clock after its write (0.5 to 1.3% of the 3D games' busy code). Now it takes the result from its unit's result
+register as soon as the result is ready, done or waiting for its half (`st_fwd_f`, `st_fwd_d`: the main unit's single
+results and the divider's; FTRV's four still wait), and leaves ID. The ready flags are registered state, so the hazard
+stays off the write's own late terms. The trace bench puts the trace's value into a unit's result register when the
+result is ready (where the chip's FIPR or a NaN's encoding differs from Flycast's), as it does into the registers,
+since stores and operations now take it from there (the store queues' transfers to the TA differed otherwise). Clocks
+against before the day's speed work: Knights of Valour -13.4%, Dolphin Blue -8.4%, Demolish Fist -4.9%, the Rumble
+Fish -4.0%, The Rumble Fish 2 -3.5%, Metal Slug 6 -1.7%; Block Pong-Pong -2.2% against build m (every recording
+matches, HS3's bench passes).

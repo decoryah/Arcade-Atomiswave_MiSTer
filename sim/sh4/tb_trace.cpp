@@ -560,7 +560,7 @@ static bool isBgArith(u32 op)
 static bool isNaN32(u32 v) { return (v & 0x7F800000) == 0x7F800000 && (v & 0x007FFFFF); }
 // an operation in the background, one a unit: its physical registers (bank << 4 | n; FTRV four), the trace's values after the
 // instruction, and for FIPR / FTRV the chip's (vec), the instruction
-static struct { bool on; int n; int reg[4]; u32 want[4]; bool vec; u32 chip[4]; u32 k; u32 dst; } bgPendU[2];	// the main unit, the divider
+static struct { bool on; int n; int reg[4]; u32 want[4]; bool vec; u32 chip[4]; u32 k; u32 dst; bool patched; } bgPendU[2];	// the main unit, the divider
 static u64 bgDeferred;			// results checked when written rather than at their instruction
 static size_t rareCur, dmaCur;
 static u64 dmaReads, dmaReadBytes, dmaReadDiff;	// the trace's 'E' records checked
@@ -766,7 +766,8 @@ int main(int argc, char **argv)
 			{
 				const int r = bgPend.reg[j];
 				const u32 got = top->fpr[r], want = bgPend.vec ? bgPend.chip[j] : bgPend.want[j];
-				if (got == want || (isNaN32(got) && isNaN32(want)))
+				// (already the trace's: put in the unit's result register before its write, the core's having been right)
+				if (got == want || (isNaN32(got) && isNaN32(want)) || (bgPend.patched && got == bgPend.want[j]))
 				{
 					if (got != bgPend.want[j])
 					{
@@ -785,6 +786,26 @@ int main(int argc, char **argv)
 			}
 		}
 		if (bgBad) break;
+		// a result from the background ready in its unit, not yet written: the value the bench puts in the register at
+		// its write (the trace's, where the chip's FIPR or a NaN's encoding differs from Flycast's) put in the unit's
+		// result register now, for the stores and operations that take it from there (int_pipe.sv: st_fwd_*, byp_*)
+		for (int u = 0; u < 2; u++)
+		{
+			auto &bp = bgPendU[u];
+			if (!bp.on || bp.n != 1) continue;
+			auto *rq = top->rootp;
+			const bool rdy = u ? (rq->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgd_busy &&
+			                      (rq->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__u_fdiv__DOT__done ||
+			                       rq->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgd_ready))
+			                   : (rq->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgf_busy &&
+			                      (rq->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__u_fpu__DOT__done ||
+			                       rq->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgf_ready));
+			if (!rdy) continue;
+			u32 &r = u ? rq->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__u_fdiv__DOT__res
+			           : rq->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__u_fpu__DOT__res;
+			const u32 want = bp.want[0], chip = bp.vec ? bp.chip[0] : want;
+			if (r != want && (r == chip || (isNaN32(r) && isNaN32(want)))) { r = want; bp.patched = true; if (bp.vec) fvecResync++; else nanResync++; top->eval(); }
+		}
 
 		// what the core did this clock
 		if (ackNow)
@@ -937,6 +958,7 @@ int main(int argc, char **argv)
 				if (bgBusy && !bgPend.on && isBgArith(op))
 				{
 					bgPend.on = true; bgPend.k = k; bgPend.vec = fipr || ftrvOp; bgPend.n = bgGrp ? 4 : 1; bgPend.dst = bgDst;
+					bgPend.patched = false;
 					for (int j = 0; j < bgPend.n; j++)
 					{
 						const u32 i = bgGrp ? (bgDst & 12) + j : bgDst & 15;

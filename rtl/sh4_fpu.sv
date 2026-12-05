@@ -44,8 +44,9 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 	input  logic [127:0] fvn, fvm,      // FIPR / FTRV: FVn (FR n+0 in bits 31:0) and FVm
 	input  logic [511:0] xmtrx,         // FTRV: XF0-XF15 (XF0 in bits 31:0)
 	output logic        busy,
-	output logic        done,
-	output logic [31:0] res,            // the float result, or FTRC's integer
+	output logic        done /*verilator public_flat_rd*/,
+	output logic [31:0] res /*verilator public_flat_rw*/,   // the float result, or FTRC's integer (the trace bench
+	                                    // puts the trace's value in, as it does in the registers: int_pipe forwards it)
 	output logic [127:0] res4,          // FTRV's four results
 	output logic        t               // FCMPEQ / FCMPGT
 );
