@@ -247,8 +247,10 @@ module aw_cart #(
 	logic [1:0]  d_wb;                  // beats written
 	logic [31:0] adj_o, adj_l;          // S_ADJ: the DMA offset and limit before the bank's adjustment
 
-	// One decryption for every use, its word and word address chosen by the state (2026-12-05: written into five places,
-	// it was five copies, most of this block's 1,100 ALMs). The decryption uses the address's low 16 bits only.
+	// One decryption for the header's and a file record's words, its word and word address chosen by the state, and one
+	// for the DMA's (2026-12-05: written into five places, it was five copies, most of this block's 1,100 ALMs; with the
+	// DMA's in the shared one too, the state's mux before the decryption put the DMA's chunk writes 0.17 ns over the
+	// system clock in the whole design). The decryption uses the address's low 16 bits only.
 	wire  [15:0] rd_w = (wa[1:0] == 2'd0) ? m_rdata[15:0] : (wa[1:0] == 2'd1) ? m_rdata[31:16] :
 	                    (wa[1:0] == 2'd2) ? m_rdata[47:32] : m_rdata[63:48];   // S_RDW: the word asked for
 	wire  [5:0]  dd_p = 6'(dma_offset[2:1]) + 6'(d_i);                         // S_DMADEC: chunk word d_i's place
@@ -260,10 +262,10 @@ module aw_cart #(
 		case (st)
 			S_INITW:  begin dec_c = m_rdata[15:0]; dec_a = 16'h2C; end
 			S_INIT2:  begin dec_c = dtmp[31:16];   dec_a = 16'h2D; end
-			S_DMADEC: begin dec_c = dd_c;          dec_a = dma_offset[16:1] + 16'(d_i[3:0]); end
 			default:  begin dec_c = rd_w;          dec_a = wa[15:0]; end
 		endcase
 	wire  [15:0] dec_o = decrypt(dec_c, {16'd0, dec_a}, key);
+	wire  [15:0] dec_d = decrypt(dd_c, {16'd0, dma_offset[16:1] + 16'(d_i[3:0])}, key);   // S_DMADEC's
 
 	// recalc_dma_offset for EPR and MPR_RECORD (the file case comes from S_FILE)
 	function automatic logic [63:0] bank_adj(input logic [31:0] off, input logic [31:0] lim);
@@ -463,8 +465,8 @@ module aw_cart #(
 				if (d_n == 3'd5)
 				begin
 					// decrypt the chunk's words, one a clock: word i of the chunk is word (dma_offset/2 + i) of the image
-					// (dd_c, through dec_o)
-					d_w[d_i[3:0]] <= (6'({d_i[3:0], 1'b0}) < d_chunk) ? dec_o : 16'd0;
+					// (dd_c, through dec_d)
+					d_w[d_i[3:0]] <= (6'({d_i[3:0], 1'b0}) < d_chunk) ? dec_d : 16'd0;
 					d_i <= d_i + 5'd1;
 					if (d_i == 5'd15)
 					begin
