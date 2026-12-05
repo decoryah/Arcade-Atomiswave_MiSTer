@@ -658,8 +658,8 @@ assign  dec_bank_id  = inactive_bank_id(ifid.inst[6:4], r_bank1);
 ////
 //FR0-15 of both banks (physical {bank, n}: FPSCR.FR picks the bank FRn names, XFn is the other),
 //FPUL and FPSCR. Written only at WB, from the packet (FOP_DATA) or by an internal move decoded
-//from the opcode (FOP_INT); ID reads them only behind the fpu_rd / fpu_mode interlocks, so no
-//forwarding. Flip-flops for now (34 words).
+//from the opcode (FOP_INT); ID reads them only behind the value and mode interlocks (fpu_val_hz,
+//fpu_mode), so no forwarding.
 //The registers themselves are in small RAMs (sh4_fpr.sv, 2026-12-05; 1,024 flip-flops with their read multiplexers were
 //about 2,100 ALMs): two halves by FRn's bit 0, one write into each a clock, a copy per reader (fr_*). WB's words and
 //moves are written first; a result from the background in a clock its half is free (bgf_wr), FTRV's four in two.
@@ -1577,6 +1577,7 @@ always_comb begin
                 4'hC: begin                                 //FMOV FRm,FRn (pairs with SZ = 1)
                     id_decode.illegal = 1'b0;
                     id_decode.fpu_op  = FOP_INT;
+                    id_decode.fpu_dst = {2'b00, ifid.inst[11:8]};   //(for the value interlock: WB moves by the opcode)
                 end
                 //Arithmetic, single precision only (FPSCR.PR = 0; the games never set PR for it):
                 //FADD FSUB FMUL FDIV FCMP/EQ FCMP/GT FMAC, in MA through sh4_fpu.sv.
@@ -1610,10 +1611,12 @@ always_comb begin
                         4'h0, 4'h1, 4'h4, 4'h5, 4'h8, 4'h9: begin
                             id_decode.illegal = 1'b0;
                             id_decode.fpu_op  = FOP_INT;
+                            id_decode.fpu_dst = ifid.inst[7:4] == 4'h1 ? FPU_DST_FPUL : {2'b00, ifid.inst[11:8]};
                         end
                         4'hF: if(ifid.inst[11:8] == 4'h3 || ifid.inst[11:8] == 4'hB) begin //FSCHG / FRCHG
                             id_decode.illegal = 1'b0;
                             id_decode.fpu_op  = FOP_INT;
+                            id_decode.fpu_dst = FPU_DST_FPSCR;
                         end
                         else if(!ifid.inst[8]) begin
                             //FSCA FPUL,DRn: two longword loads from the SH-4's measured table (FSCA_BASE,
@@ -1801,6 +1804,23 @@ wire            fpu_bg_hz = (bgf_busy && fbg_names(ifid.pd, ifid.inst, fpscr_r[2
                              ((fbg_any && exma.fpu_dst[5:4] == 2'b11) ||
                               fbg_names(ifid.pd, ifid.inst, fpscr_r[20], exma.fpu_dst[3:0], 1'b0)));
 
+//SH-4 port: the FPU value interlock (2026-12-05: register-exact; it was any FPU packet). A packet in EX, MA or WB
+//that writes what the ID reader reads (pd.frd_pairs, pd.frd_ul): an FR pair (fpu_dst [3:1], either bank), FTRV's
+//four (two pairs), FPUL; an FPSCR writer (LDS FPSCR, FSCHG, FRCHG: the mode and the bank) holds every reader.
+//Every FPU packet carries its destination in fpu_dst, the WB moves (FOP_INT) too; FCMP's names its FRn (a reader of
+//it waits for the FCMP, needlessly: rare). The readers' masks are predecoded, the destinations registered.
+function automatic logic fpu_writes_read(input logic v, input fpu_op_t op, input logic [5:0] d,
+                                         input logic [7:0] rp, input logic rul);
+    fpu_writes_read = v && op != FOP_NONE &&
+                      (d[5] ? (d[4] ? (rp[{d[1:0], 1'b0}] || rp[{d[1:0], 1'b1}]) : (d[0] || rul)) : rp[d[3:1]]);
+endfunction
+wire            fpu_val_hz =
+    (ifid.pd.fpu_rd && (fpu_writes_read(idex.valid, idex.fpu_op, idex.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) ||
+                        fpu_writes_read(exma.valid, exma.fpu_op, exma.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) ||
+                        fpu_writes_read(mawb.valid, mawb.fpu_op, mawb.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul))) ||
+    (ifid.pd.fpu_rd_ma && (fpu_writes_read(idex.valid, idex.fpu_op, idex.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) ||
+                           fpu_writes_read(exma.valid, exma.fpu_op, exma.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul)));
+
 always_comb begin
     //Only two cases serialize every younger instruction: an LDC ...,SR (it may
     //change SR.MD/RB and thus the active register bank, see int_pipe.md sec 2.1)
@@ -1810,11 +1830,7 @@ always_comb begin
     //is excluded: its delay slot must always issue and cannot serialize on it.
     sr_write_pending = (idex.valid && !idex.branch_delayed && idex.ctrl_dst == CTRL_SR) ||
                        (exma.valid && exma.ctrl_dst == CTRL_SR) ||
-                       (mawb.valid && mawb.ctrl_dst == CTRL_SR) ||
-                       //SH-4 port: an FCMP's T comes out of MA (see fpu_is_fcmp)
-                       (idex.valid && idex.fpu_op == FOP_ARITH && fpu_is_fcmp(idex.inst)) ||
-                       (exma.valid && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst)) ||
-                       (mawb.valid && mawb.t_we && fpu_is_fcmp(mawb.inst));
+                       (mawb.valid && mawb.ctrl_dst == CTRL_SR);
     rte_pending      = (idex.valid && !idex.branch_delayed && idex.event_rte) ||
                        (exma.valid && exma.event_rte) ||
                        (mawb.valid && mawb.event_rte);
@@ -1853,6 +1869,11 @@ always_comb begin
     //(ports_ready) died when the two-line read-port count guard proved constant.
     id_hazard_early = |{
         state_hazard,
+        //SH-4 port: an FCMP's T comes out of MA, into the running T as it leaves (r_t): a T reader waits while it
+        //is in EX or MA (2026-12-05; it held every younger instruction until past WB). STC SR's committed view
+        //waits for it in WB too (mawb.t_we, below).
+        ifid.pd.reads_t && ((idex.valid && idex.fpu_op == FOP_ARITH && fpu_is_fcmp(idex.inst)) ||
+                            (exma.valid && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst))),
         id_reads_sr && ((idex.valid && (idex.t_write_decode || idex.s_write_decode ||
                                         idex.div_op != DIV_NONE)) ||
                         (exma.valid && (exma.t_we || exma.s_we || |exma.mq_we)) ||
@@ -1862,13 +1883,9 @@ always_comb begin
                               (mawb.valid && mawb.mac_cmd != MAC_NONE) ||
                               mac_armed || (mac_dsp_busy && !mac_dsp_fwd)),
         //SH-4 port: FPU state is read with no forwarding. A reader in ID waits for every older FPU
-        //write; arithmetic, which reads in MA, for those in EX and MA (one in WB has committed by
-        //then); an FMOV memory form waits for older FPSCR writes (SZ, FR).
-        ifid.pd.fpu_rd && ((idex.valid && idex.fpu_op != FOP_NONE) ||
-                           (exma.valid && exma.fpu_op != FOP_NONE) ||
-                           (mawb.valid && mawb.fpu_op != FOP_NONE)),
-        ifid.pd.fpu_rd_ma && ((idex.valid && idex.fpu_op != FOP_NONE) ||
-                              (exma.valid && exma.fpu_op != FOP_NONE)),
+        //write of what it reads (fpu_val_hz); arithmetic, which reads in MA, for those in EX and MA
+        //(one in WB has committed by then); an FMOV memory form waits for older FPSCR writes (SZ, FR).
+        fpu_val_hz,
         ifid.pd.fpu_mode && (fpu_writes_fpscr(idex.valid, idex.fpu_op, idex.fpu_dst, idex.inst) ||
                              fpu_writes_fpscr(exma.valid, exma.fpu_op, exma.fpu_dst, exma.inst) ||
                              fpu_writes_fpscr(mawb.valid, mawb.fpu_op, mawb.fpu_dst, mawb.inst)),
@@ -1907,6 +1924,14 @@ always_comb begin
                             ? !(idex_pred && idex_pred_m) : idex_pred);
 end
 
+//Debug only (tb_trace -stall): what holds an FPU value reader in ID. [0] what the coarse interlock before 2026-12-05
+//held (any FPU packet in EX, MA or WB for the ID readers, in EX or MA for arithmetic), [1] the exact one (fpu_val_hz),
+//[2] a result in the background (fpu_bg_hz)
+wire    [2:0]   dbg_fpu_split = {fpu_bg_hz, fpu_val_hz,
+    (ifid.pd.fpu_rd && ((idex.valid && idex.fpu_op != FOP_NONE) || (exma.valid && exma.fpu_op != FOP_NONE) ||
+                        (mawb.valid && mawb.fpu_op != FOP_NONE))) ||
+    (ifid.pd.fpu_rd_ma && ((idex.valid && idex.fpu_op != FOP_NONE) || (exma.valid && exma.fpu_op != FOP_NONE)))};
+
 //Debug only (tb_trace -stall; nothing reads it, so synthesis drops it): which hazard terms are up.
 //[0] state (SR/RTE/ctrl), [1] SR readers behind T/S/M/Q writers, [2] MAC state, [3] FPU value reader,
 //[4] FPU mode (FPSCR), [5] load-use behind the EX load, [6] load-use behind the MA load (not yet complete)
@@ -1918,15 +1943,14 @@ wire    [6:0]   dbg_hz_terms = {
     ifid.pd.fpu_mode && (fpu_writes_fpscr(idex.valid, idex.fpu_op, idex.fpu_dst, idex.inst) ||
                          fpu_writes_fpscr(exma.valid, exma.fpu_op, exma.fpu_dst, exma.inst) ||
                          fpu_writes_fpscr(mawb.valid, mawb.fpu_op, mawb.fpu_dst, mawb.inst)),
-    (ifid.pd.fpu_rd && ((idex.valid && idex.fpu_op != FOP_NONE) || (exma.valid && exma.fpu_op != FOP_NONE) ||
-                        (mawb.valid && mawb.fpu_op != FOP_NONE))) ||
-    (ifid.pd.fpu_rd_ma && ((idex.valid && idex.fpu_op != FOP_NONE) || (exma.valid && exma.fpu_op != FOP_NONE))) ||
-    fpu_bg_hz,
+    fpu_val_hz || fpu_bg_hz,
     id_uses_mac_state && ((idex.valid && idex.mac_cmd != MAC_NONE) || (exma.valid && exma.mac_cmd != MAC_NONE) ||
                           (mawb.valid && mawb.mac_cmd != MAC_NONE) || mac_armed || (mac_dsp_busy && !mac_dsp_fwd)),
-    id_reads_sr && ((idex.valid && (idex.t_write_decode || idex.s_write_decode || idex.div_op != DIV_NONE)) ||
-                    (exma.valid && (exma.t_we || exma.s_we || |exma.mq_we)) ||
-                    (mawb.valid && (mawb.t_we || mawb.s_we || |mawb.mq_we))),
+    (id_reads_sr && ((idex.valid && (idex.t_write_decode || idex.s_write_decode || idex.div_op != DIV_NONE)) ||
+                     (exma.valid && (exma.t_we || exma.s_we || |exma.mq_we)) ||
+                     (mawb.valid && (mawb.t_we || mawb.s_we || |mawb.mq_we)))) ||
+    (ifid.pd.reads_t && ((idex.valid && idex.fpu_op == FOP_ARITH && fpu_is_fcmp(idex.inst)) ||
+                         (exma.valid && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst)))),
     state_hazard };
 
 //A delayed branch cannot leave EX without securing its sequential packet; a memory op
@@ -3588,14 +3612,19 @@ logic   [1:0]   fv_n;
 wire            fv_last      = ftrv_ma && fpu_started && fv_n == 2'd2;
 wire            fpu_bg_go    = !fpu_kill && fpu_arith_ma && (ftrv_ma ? fv_last : fpu_go && fpu_bg_op);
 wire            bgf_kill     = bgf_armed && i_REDIRECT_VALID;
+//Debug only (tb_trace -stall): what the FPU packet holding MA does. [0] waits for the unit (an older result in the
+//background), [1] FTRC, [2] FCMP, [3] FTRV's rows
+wire    [3:0]   dbg_ma_fpu   = {ftrv_ma, fpu_is_fcmp(exma.inst), exma.fpu_dst == FPU_DST_FPUL,
+                                fpu_arith_ma && !fpu_started && bgf_busy};
 wire    [3:0]   ma_fn = exma.inst[11:8];
 wire    [3:0]   ma_fm = exma.inst[7:4];
 wire            ma_fb = fpscr_r[21];
 //The unit's scalar operands (2026-12-03): one read port, for the arithmetic waiting in MA (op_ma) or else
 //the instruction in EX, which the unit latches in every idle clock and works from. Between EX and its
 //start an arithmetic packet's operands change only by a result written from the background (bgf_wr),
-//forwarded here: it left ID with no older FPU write in EX or MA, so none is in MA or WB while it is in
-//EX, and none in WB while it waits in MA; FPSCR and FPUL writes are among those. So when the unit was idle
+//forwarded here: it left ID with no older write of its operands in EX or MA (fpu_val_hz), so none is in MA
+//or WB while it is in EX, and none in WB while it waits in MA; FPSCR and FPUL writes are among those (an
+//operand it does not use may change: sh4_fpu checks the ones it uses). So when the unit was idle
 //and read for this packet in the clock before (fpu_pre), it starts at once (go), a clock sooner than
 //from start; sh4_fpu checks the promise in simulation. FIPR and FTRV still read in MA (fvn, fvm, xmtrx).
 logic           fpu_pre /*verilator public_flat_rw*/;  //(the trace bench clears it when it writes fpr)
@@ -4158,11 +4187,12 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             //Running SR.T latch. Each leaving instruction deposits its T at its own boundary
             //so the next EX reads r_t as a plain register (no forward) and it holds across
             //bubbles. A drained pipeline (nothing in MA/WB) resyncs to the committed SR.T;
-            //ALU/compare T is known leaving EX; byte-RMW T only when leaving MA. Listed
+            //ALU/compare T is known leaving EX; byte-RMW and FCMP T only when leaving MA. Listed
             //oldest-to-newest so the newest write (EX) wins when several land the same edge.
             if(!exma.valid && !mawb.valid) begin r_t <= i_SR[0]; r_t_agu <= i_SR[0]; r_t_idx <= i_SR[0]; end
             if(ma_complete && exma.valid && !exma.fault && !wb_fault_pending &&
-               exma.mem_op == MEM_RMW && ma_result.t_we) begin
+               (exma.mem_op == MEM_RMW || (exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst))) &&
+               ma_result.t_we) begin
                 r_t <= ma_result.t_data; r_t_agu <= ma_result.t_data; r_t_idx <= ma_result.t_data;
             end
             if(ex_advance && alu_t_we) begin r_t <= alu_t_value; r_t_agu <= alu_t_value; r_t_idx <= alu_t_value; end

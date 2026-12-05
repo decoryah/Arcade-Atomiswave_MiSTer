@@ -55,7 +55,7 @@ module trace_top (
 	output logic [31:0] dbg_laddr,
 	output logic [31:0] dbg_lbits,
 	output logic [31:0] dbg_ifpc,
-	output logic [15:0] dbg_hz,
+	output logic [23:0] dbg_hz,
 	output logic [31:0] dbg_iaddr,
 	output logic        dbg_dwrite
 );
@@ -86,7 +86,10 @@ module trace_top (
 	assign dbg_ifpc  = u_core.u_int_pipe.ifid.pc;
 	assign dbg_iaddr = u_core.LBUS_IF.req_addr;
 	assign dbg_dwrite = u_core.LBUS_PIPE.req_write;
-	assign dbg_hz    = {3'd0, u_core.u_int_pipe.mac_armed || u_core.u_int_pipe.mac_dsp_busy,       // 12: a multiply in flight
+	assign dbg_hz    = {u_core.u_int_pipe.u_fpu.op_l,                                             // 23:20: the unit's operation
+	                    u_core.u_int_pipe.dbg_ma_fpu,                                            // 19:16: what the FPU op holding MA does
+	                    u_core.u_int_pipe.dbg_fpu_split,                                          // 15:13: the FPU value wait split
+	                    u_core.u_int_pipe.mac_armed || u_core.u_int_pipe.mac_dsp_busy,       // 12: a multiply in flight
 	                    u_core.u_int_pipe.exma.valid && u_core.u_int_pipe.exma.fpu_op != 0,   // 11: FPU op in MA
 	                    u_core.u_int_pipe.exma.valid && u_core.u_int_pipe.exma.mac_cmd != 0,        // 10: MAC op in MA
 	                    u_core.u_int_pipe.idex_allow, u_core.u_int_pipe.exma_allow,                 // 9, 8

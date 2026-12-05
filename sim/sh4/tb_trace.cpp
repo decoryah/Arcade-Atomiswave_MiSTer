@@ -432,6 +432,10 @@ static const char *slName[SL_N] = { "issue", "IF/ID empty, cache busy", "IF/ID e
 	"MA waits, MAC", "MA waits, other", "EX waits, cache busy", "EX waits for the bus", "EX waits, delay slot",
 	"other (a taken BT/BF drops the next)" };
 static bool stallStat;
+static u64 maw[5], mawOp[16], fwBgOp[16];	// (by the unit's operation: sh4_fpu.sv's op codes)
+static u64 maw_unused;							// MA waits, FPU: the op waits for the unit, FTRV's rows, FCMP, FTRC, other (dbg_ma_fpu)
+static u64 fwBg, fwTrue, fwFalse, fwOther;	// FPU value waits: a background result, a packet ahead writing what ID reads, one
+											// the coarse interlock alone held (none since the exact one), other (dbg_fpu_split, int_pipe.sv)
 static int memLat = 1, memGap = 1;
 static bool sysMem;				// -sys: the machine's memory (busmodel.h); -syshit / -sysmiss: its two read latencies
 static int sysHit = 9, sysMiss = 42, sysAhead = 8;
@@ -1042,6 +1046,16 @@ int main(int argc, char **argv)
 			else c = SL_OTHER;
 			const u32 pc = ifv ? top->dbg_ifpc : lastRetPc;
 			const u32 st = b & 0x1F;
+			if (committed >= statFrom && c == SL_HZ_FPU)
+			{
+				if (g(15)) fwBg++; else if (g(14)) fwTrue++; else if (g(13)) fwFalse++; else fwOther++;
+			}
+			if (committed >= statFrom && c == SL_MA_FPU)
+			{
+				maw[g(16) ? 0 : g(19) ? 1 : g(18) ? 2 : g(17) ? 3 : 4]++;
+				if (g(16)) mawOp[(h >> 20) & 15]++;
+			}
+			if (committed >= statFrom && c == SL_HZ_FPU && g(15)) fwBgOp[(h >> 20) & 15]++;
 			if (committed >= statFrom)
 			{
 				stallPc[pc][c]++;
@@ -1212,6 +1226,21 @@ int main(int argc, char **argv)
 							const int k = fpuClass(pcOp[e.first]);
 							if (k >= 0) { fv[k] += e.second[SL_HZ_FPU]; fm[k] += e.second[SL_MA_FPU]; }
 						}
+					printf("  MA waits, FPU, by what the op in MA does: waits for the unit %llu, FTRV's rows %llu, FCMP %llu, FTRC %llu, "
+						   "other %llu\n", (unsigned long long)maw[0], (unsigned long long)maw[1], (unsigned long long)maw[2],
+						   (unsigned long long)maw[3], (unsigned long long)maw[4]);
+					{
+						static const char *opn[16] = { "FADD", "FSUB", "FMUL", "FDIV", "FSQRT", "FMAC", "FLOAT", "FTRC", "FCMPEQ",
+													   "FCMPGT", "FSRRA", "FIPR", "FTRV", "13", "14", "15" };
+						printf("    the unit's operation while one waits for it:");
+						for (int k = 0; k < 16; k++) if (mawOp[k]) printf(" %s %llu", opn[k], (unsigned long long)mawOp[k]);
+						printf("\n    the unit's operation while a value reader waits for a background result:");
+						for (int k = 0; k < 16; k++) if (fwBgOp[k]) printf(" %s %llu", opn[k], (unsigned long long)fwBgOp[k]);
+						printf("\n");
+					}
+					printf("  FPU value waits by what holds them: a background result %llu, a packet ahead writing what ID reads %llu, "
+						   "one the coarse interlock alone held (none now) %llu, other %llu\n", (unsigned long long)fwBg,
+						   (unsigned long long)fwTrue, (unsigned long long)fwFalse, (unsigned long long)fwOther);
 					printf("  FPU instructions in busy code (retired, clocks charged, waiting for an FPU value, behind the FPU "
 						   "in MA):\n");
 					for (int k = 0; k < 19; k++)

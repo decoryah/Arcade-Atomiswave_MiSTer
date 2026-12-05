@@ -239,6 +239,7 @@ typedef struct packed {
     //ID-time originals in int_pipe.sv): these were the last live ifid.inst decodes on
     //the id_hazard -> id_issue -> IF/ID capture-enable cone.
     logic           reads_sr;    //STC SR,Rn / STC.L SR,@-Rn (id_reads_sr)
+    logic           reads_t;     //SR.T: BT BF BT/S BF/S, ADDC SUBC NEGC, ROTCL ROTCR, MOVT, DIV1, STC(.L) SR (an FCMP's T)
     logic           uses_mac;    //reads or writes MACH/MACL (id_uses_mac_state)
     logic           reads_cmisc; //reads GBR/VBR/SSR/SPC/PR (id_reads_ctrl_misc)
     logic           reads_pr;    //the reads_cmisc ones that read PR and nothing else: STS PR, STS.L PR, RTS
@@ -263,6 +264,10 @@ typedef struct packed {
     logic           fbg_n;       //the n field names an FR this instruction reads or writes (not arithmetic)
     logic           fbg_m;       //the m field names an FR it reads
     logic           fbg_pair;    //the fields name pairs whatever FPSCR.SZ: FSCA (n), FMOV FRm,FRn (both: no FPSCR interlock, so SZ may change behind it)
+    //What an fpu_rd / fpu_rd_ma reader reads (int_pipe.sv, fpu_val_hz): the FR pairs, by pair number and either bank
+    //(bit k: FR2k, FR2k+1 of either bank), and FPUL. FPSCR is read by every one of them (its writers hold them all).
+    logic   [7:0]   frd_pairs;
+    logic           frd_ul;
 } pd_route_t;
 
 //IF/ID means the register between instruction-fetch and instruction-decode stages.
@@ -678,6 +683,12 @@ function automatic pd_route_t pd_route(input logic [15:0] inst);
         //reads_sr: STC SR,Rn (0n02) / STC.L SR,@-Rn (4n03).
         pd_route.reads_sr = (hi == 4'h0 && inst[7:0] == 8'h02) ||
                             (hi == 4'h4 && inst[7:0] == 8'h03);
+        pd_route.reads_t  = (hi == 4'h8 && (nn == 4'h9 || nn == 4'hB || nn == 4'hD || nn == 4'hF)) ||
+                            (hi == 4'h3 && (lo == 4'hE || lo == 4'hA || lo == 4'h4)) ||
+                            (hi == 4'h6 && lo == 4'hA) ||
+                            (hi == 4'h4 && (inst[7:0] == 8'h24 || inst[7:0] == 8'h25)) ||
+                            (hi == 4'h0 && inst[7:0] == 8'h29) ||
+                            pd_route.reads_sr;
         //uses_mac: every mac_cmd-setting opcode plus the STS/STS.L MACH/MACL readers -
         //MUL.L (0..7), CLRMAC (0028), MAC.L (0..F), STS MACH/MACL (0.{0,1}A),
         //MULS/MULU.W (2..E/F), DMULU/DMULS.L (3..5/D), MAC.W (4..F),
@@ -758,6 +769,24 @@ function automatic pd_route_t pd_route(input logic [15:0] inst);
                                                           (inst[7:4] == 4'hF && !inst[8]))));
         pd_route.fbg_m   = hi == 4'hF && (lo == 4'h7 || lo == 4'hA || lo == 4'hB || lo == 4'hC);
         pd_route.fbg_pair = hi == 4'hF && ((lo == 4'hD && inst[7:4] == 4'hF && !inst[8]) || lo == 4'hC);
+        //What the readers read: FMOV stores FRm (DRm, XDm); FADD..FCMP/GT FRn and FRm, FMAC FR0 too; FTRC, FSQRT,
+        //FSRRA FRn; FIPR FVn and FVm; FTRV FVn and XMTRX (every pair). FLOAT, FSCA and STS(.L) FPUL read FPUL;
+        //STS(.L) FPSCR only FPSCR.
+        if(hi == 4'hF && (lo == 4'h7 || lo == 4'hA || lo == 4'hB || lo <= 4'h5 || lo == 4'hE))
+            pd_route.frd_pairs[inst[7:5]] = 1'b1;
+        if(hi == 4'hF && (lo <= 4'h5 || lo == 4'hE ||
+                          (lo == 4'hD && (inst[7:4] == 4'h3 || inst[7:4] == 4'h6 || inst[7:4] == 4'h7))))
+            pd_route.frd_pairs[inst[11:9]] = 1'b1;
+        if(hi == 4'hF && lo == 4'hE)
+            pd_route.frd_pairs[0] = 1'b1;
+        if(hi == 4'hF && lo == 4'hD && inst[7:4] == 4'hE) begin
+            pd_route.frd_pairs[{inst[11:10], 1'b0}] = 1'b1; pd_route.frd_pairs[{inst[11:10], 1'b1}] = 1'b1;
+            pd_route.frd_pairs[{inst[9:8], 1'b0}]   = 1'b1; pd_route.frd_pairs[{inst[9:8], 1'b1}]   = 1'b1;
+        end
+        if(hi == 4'hF && inst[9:0] == 10'h1FD)
+            pd_route.frd_pairs = 8'hFF;
+        pd_route.frd_ul = (hi == 4'hF && lo == 4'hD && (inst[7:4] == 4'h2 || (inst[7:4] == 4'hF && !inst[8]))) ||
+                          (hi == 4'h0 && inst[7:0] == 8'h5A) || (hi == 4'h4 && inst[7:0] == 8'h52);
         //bpc: BT (8.9) / BF (8.B) / BT/S (8.D) / BF/S (8.F) / BRA (A) / BSR (B) - the ID
         //immediate is the full target. bctl: RTS (000B) / RTE (002B) - PR / SPC base.
         pd_route.bpc  = (hi == 4'h8 && (nn == 4'h9 || nn == 4'hB || nn == 4'hD || nn == 4'hF)) ||

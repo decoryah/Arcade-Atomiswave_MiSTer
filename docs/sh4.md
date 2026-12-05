@@ -220,13 +220,14 @@ The core takes that interrupt after the same instruction as the trace, and the h
 
 What is in `rtl/sh4/` now, each part marked "SH-4 port" in the source (about 450 lines into `int_pipe.sv` and
 `int_pipe_pkg.sv`):
-- **FPU registers:** FR0-15 of both banks, FPUL and FPSCR (reset 0x00040001), flip-flops for now. They are written only
+- **FPU registers:** FR0-15 of both banks (in small RAMs, `sh4_fpr.sv`), FPUL and FPSCR (reset 0x00040001). They are written only
   at WB, either with the packet's result word (a load's data, LDS Rm, an arithmetic result) or by a register move done
   there from the opcode: FMOV FRm,FRn and register pairs (SZ = 1, DR and XD), FLDS, FSTS, FNEG, FABS, FLDI0, FLDI1,
   FSCHG, FRCHG.
 - **No forwarding: two interlocks in ID**, predecoded with the other hazard classes. An instruction that reads an FPU
-  value in ID (an FPU store, STS FPUL/FPSCR, the arithmetic) waits for every older FPU write; an FMOV memory form waits
-  only for older FPSCR writes, since SZ sets its width. Loads into the FPU, register moves and FSCHG flow back to back.
+  value (an FPU store, STS FPUL/FPSCR and FSCA in ID, the arithmetic in MA) waits for every older write of what it
+  reads (the FR pairs and FPUL, from a predecoded mask; an FPSCR write holds them all); an FMOV memory form waits for
+  older FPSCR writes, since SZ sets its width. Loads into the FPU, register moves and FSCHG flow back to back.
 - **Memory moves on the integer path:** FMOV.S with @Rm, @Rm+, @(R0,Rm), @Rn, @-Rn, @(R0,Rn); LDS.L/STS.L and LDS/STS
   with FPUL and FPSCR. The store data word comes from the FPU registers on its own input of the store-data mux.
 - **Register-pair moves (SZ = 1)** run as two 32-bit micro-ops from one IF/ID packet: the first issue leaves the
@@ -244,9 +245,9 @@ What is in `rtl/sh4/` now, each part marked "SH-4 port" in the source (about 450
   SH-4; GPL), so it is built from a local Flycast checkout and never committed: `tools/sh4_fsca/mkfsca.py` writes the
   whole period, 0x10000 little-endian floats (256 KB), the second half negated as Flycast does.
 - **Arithmetic (step 2):** `sh4_fpu.sv` hangs off MA. An arithmetic packet holds MA while the unit works, reading its
-  operands straight from the FPU registers, which is exact because it left ID only with no older FPU write in flight;
-  the result leaves MA with the packet and commits at WB. A redirect or WB fault cancels the unit. FCMP's T comes out
-  of MA, so FCMP holds younger instructions as an LDC to SR does, and the running T resyncs from the committed SR.
+  operands straight from the FPU registers, which is exact because it left ID only with no older write of them in
+  flight; the result leaves MA with the packet and commits at WB. A redirect or WB fault cancels the unit. FCMP's T
+  comes out of MA into the running T as it leaves; an instruction that reads T waits while the FCMP is in EX or MA.
   Single precision only (PR = 1 is illegal for now). Not yet: FIPR, FTRV, FSCA, FSRRA.
 - **Cache instructions (step 3), cache-off form:** OCBI, OCBP and OCBWB do nothing and MOVCA.L is a plain store, which
   is exact while the caches are off. With the caches on they need the real line operations (done in step 5).
@@ -967,3 +968,30 @@ Demolish Fist's 493k -> 398k / 456k: 2 to 4% of their busy code. Each clock take
 (the Rumble Fish 280k at 3 clocks, 233k at 2, 192k at 1; Demolish Fist 493k, 424k, 363k). So the next steps are the
 clocks around the unit: FPU stores taking their data later, the arithmetic starting a clock sooner, FADD in 3, an
 arithmetic op waiting for the unit not holding everything behind it.
+
+## Speed work: the FPU value interlock by register; FCMP holds only T's readers (2026-12-05)
+
+**The interlock by register.** An instruction reading an FPU value (an FPU store, STS FPUL/FPSCR, FSCA in ID; the
+arithmetic in MA) waited for any FPU packet ahead of it in EX, MA or WB. Now only for one that writes what it reads:
+each reader's FR pairs (FR2k and FR2k+1 of either bank) and FPUL are a predecoded mask (`pd_route.frd_pairs`,
+`frd_ul`), checked against each stage's `fpu_dst`, which the WB moves (FMOV FRm,FRn, FSTS, FNEG, FABS, FLDI, FLDS) now
+carry too; an FPSCR writer (LDS FPSCR, FSCHG, FRCHG: the mode and the bank) holds every reader (`fpu_val_hz`). The
+unit's operands stay exact: an older write of them is never in MA or WB while the arithmetic is in EX or waits in MA.
+An operand an operation does not use may change meanwhile, so `sh4_fpu.sv`'s simulation check of go's promise looks
+at the used ones only.
+
+**FCMP.** Its T comes out of MA, so it held every younger instruction until it had passed WB, as an LDC to SR does.
+Now its T goes into the running T (`r_t`) as it leaves MA, as a byte test's does, and only an instruction reading T
+(BT, BF, BT/S, BF/S, ADDC, SUBC, NEGC, ROTCL, ROTCR, MOVT, DIV1, STC SR: `pd_route.reads_t`) waits, while the FCMP is
+in EX or MA. Knights of Valour's FCMPs (42,000 in its recording) cost ~10 clocks each before.
+
+**Measured** (every recording matches; HS3's bench passes, 122 tests): clocks Knights of Valour -3.7%, Dolphin Blue
+-2.2%, Demolish Fist -1.4%, the Rumble Fish -1.3%, The Rumble Fish 2 -1.3%, Metal Slug 6 -0.3%, the others -0.1% to 0.
+
+**What still waits** (`tb_trace -stall`, which now splits the FPU waits by what holds them and by the unit's
+operation). Most of it is an arithmetic op waiting in MA for the unit while an older result is still computed, holding
+everything behind it: Knights of Valour 425k clocks (16% of its busy code), Dolphin Blue 351k (11%), Demolish Fist
+247k (10%), the Rumble Fish 100k (5.5%). In Knights of Valour, Dolphin Blue, the Rumble Fishes and Metal Slug 6 the
+unit is then mostly dividing (FDIV: 251k, 151k, 37k, 26k), and the waiting op is mostly not the divide's reader (value
+waits on a divide's result: 13k, 8k, 6k, 0): a divider of its own beside the adder and multiplier would let them run.
+Demolish Fist's are spread over FSUB, FMUL, FTRV and FDIV.

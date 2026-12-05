@@ -374,9 +374,13 @@ module sh4_fpu (
 	end
 
 `ifdef VERILATOR
-	// go's promise: what is presented now is what was latched (a pipeline's forwarding into the latch, checked in sim)
+	// go's promise: what is presented now is what was latched (a pipeline's forwarding into the latch, checked in sim), for
+	// the operands the operation uses (others may change: a write to a register it does not read)
+	wire use_a = !(op == FSQRT || op == FSRRA || op == FLOAT);
+	wire use_b = !(op == FTRC || op == FLOAT);
 	always_ff @(posedge clk)
-		if (!rst && !cancel && go_now && (a_l != a || b_l != b || c_l != c || i_l != i || op_l != op))
+		if (!rst && !cancel && go_now && ((use_a && a_l != a) || (use_b && b_l != b) || (op == FMAC && c_l != c) ||
+		                                  (op == FLOAT && i_l != i) || op_l != op))
 			$fatal(1, "sh4_fpu: go with operands that changed (op %0d: a %08x/%08x b %08x/%08x c %08x/%08x i %08x/%08x)",
 			       op, a_l, a, b_l, b, c_l, c, i_l, i);
 `endif
