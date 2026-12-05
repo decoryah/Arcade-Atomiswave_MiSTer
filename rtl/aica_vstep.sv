@@ -66,6 +66,18 @@ module aica_vstep (
     // start's predictor still comes after it.
     logic [2:0]   nb_d;
     logic         qd;
+    // The sample's decode too (2026-12-05: one placement of `20261205q` missed the system clock by 0.40 ns from the wave
+    // memory's data through the step's three adds and the predictor's add): the whole nibble is kept (nb4_d) and the
+    // sample decoded in T_RD1, from q and prev as T_RD0 saw them (nothing writes them in T_RD0 now). Two of the three
+    // adds are made ahead from q, a clock after it is set (dq1, dq3: q is written in T_DEC or T_RD1, at least a clock
+    // before the T_RD1 that decodes with it), so the nibble chooses among sums and one add is left before the predictor's.
+    logic [3:0]   nb4_d;
+    logic         sd;
+    logic [18:0]  dq1, dq3;             // (q >> 3) + (q >> 2), (q >> 1) + q
+    always_ff @(posedge clk) begin
+        dq1 <= 19'(q >> 3) + 19'(q >> 2);
+        dq3 <= 19'(q >> 1) + 19'(q);
+    end
     wire  [28:0]  inc = rate * plfo;
 
     // one ADPCM decode: the new sample and the new predictor step
@@ -86,11 +98,26 @@ module aica_vstep (
         if (nq < 25'd127) nq = 25'd127; else if (nq > 25'd24576) nq = 25'd24576;
         dec = {nq[14:0], o[15:0]};
     endfunction
+    // the sample of dec, from the sums made ahead: the same four terms, each shifted on its own
+    function automatic logic signed [15:0] dec_s(input logic [3:0] nb, input logic signed [15:0] p, input logic [14:0] qq,
+                                                 input logic [18:0] s1, input logic [18:0] s3);
+        logic [18:0] x, y, diff;
+        logic signed [17:0] o;
+        x = nb[0] ? s1 : 19'(qq >> 3);
+        case (nb[2:1])
+            2'd0: y = 19'd0; 2'd1: y = 19'(qq >> 1); 2'd2: y = 19'(qq); default: y = s3;
+        endcase
+        diff = x + y;
+        if (diff > 19'h7fff) diff = 19'h7fff;
+        o = nb[3] ? 18'(p) - 18'(diff) : 18'(p) + 18'(diff);
+        if (o > 18'sd32767) o = 18'sd32767; else if (o < -18'sd32768) o = -18'sd32768;
+        dec_s = o[15:0];
+    endfunction
 
     always_ff @(posedge clk) begin
         done <= 1'b0;
         if (rst) begin
-            st <= T_IDLE; rd_req <= 1'b0; qd <= 1'b0;
+            st <= T_IDLE; rd_req <= 1'b0; qd <= 1'b0; sd <= 1'b0;
         end else case (st)
             T_IDLE: if (start) begin
                 n_ca <= ca; n_s0 <= s0; n_s1 <= s1; n_quant <= quant; n_ls_quant <= ls_quant; n_ls_prev <= ls_prev;
@@ -157,23 +184,24 @@ module aica_vstep (
                 end else if (fmt == PCM8) begin
                     if (!second) n_s0 <= {rd_data[7:0], 8'd0}; else n_s1 <= {rd_data[7:0], 8'd0};
                 end else begin
-                    logic [30:0] r;
                     logic [16:0] at;
-                    logic [14:0] qq;
-                    logic signed [15:0] pp;
                     at = second ? nx : c;
-                    qq = q; pp = prev;          // for s1: chosen when its read went out (T_RD1)
-                    r = dec(at[0] ? rd_data[7:4] : rd_data[3:0], pp, qq);
+                    nb4_d <= at[0] ? rd_data[7:4] : rd_data[3:0]; sd <= 1'b1;      // the sample: next clock (above)
                     if (!second) begin
-                        n_s0 <= r[15:0]; prev <= r[15:0];
                         nb_d <= at[0] ? rd_data[6:4] : rd_data[2:0]; qd <= 1'b1;   // the step: next clock (above)
                     end
-                    else n_s1 <= r[15:0];
                     if (!second && !last) n_s1 <= 16'sd0;
                 end
                 st <= T_RD1;
             end
             T_RD1: begin                // the second sample, at the last position
+                if (sd) begin           // the sample read in T_RD0, from q and prev as they were then (for s1: chosen
+                    logic signed [15:0] r;  // when its read went out, in the T_RD1 before)
+                    r = dec_s(nb4_d, prev, q, dq1, dq3);
+                    if (!second) begin n_s0 <= r; prev <= r; end
+                    else n_s1 <= r;
+                    sd <= 1'b0;
+                end
                 if (qd) begin
                     logic [30:0] rq;
                     rq = dec({1'b0, nb_d}, 16'sd0, q);
@@ -198,5 +226,14 @@ module aica_vstep (
             default: begin done <= 1'b1; st <= T_IDLE; end
         endcase
     end
+    // synthesis translate_off
+    // the sums made ahead are q's in every decode, and the decode from them is dec's sample
+    always_ff @(posedge clk) begin
+        if (!rst && st == T_RD1 && sd &&
+            (dq1 !== 19'(q >> 3) + 19'(q >> 2) || dq3 !== 19'(q >> 1) + 19'(q) ||
+             dec_s(nb4_d, prev, q, dq1, dq3) !== 16'(dec(nb4_d, prev, q))))
+            $fatal(1, "aica_vstep: the sample's decode from the sums made ahead differs from dec's");
+    end
+    // synthesis translate_on
 endmodule
 `default_nettype wire

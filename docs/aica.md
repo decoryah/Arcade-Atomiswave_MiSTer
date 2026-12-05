@@ -141,6 +141,11 @@ the memory.
   ADPCM decode's new step size (the nibble's scale select, the multiply, the clamp) is taken the clock after the read
   that brought the nibble, from the nibble registered, not from the wave memory's data; nothing reads it in between.
   `tb_vstep` (2 million voices) and `tb_voices -hw` (five games' traces, a million samples each): 0 differ.
+  A fifth (2026-12-05: one placement of `20261205q` missed the system clock by 0.40 ns from the wave memory's data
+  through the sample's decode, 295 of its 300 worst system paths): the sample is decoded in that clock too, from the
+  whole nibble registered, and two sums of the step's terms are made ahead from the step (a clock after it is set), so
+  the nibble chooses among sums and one add is left before the predictor's. No clock is added. `tb_vstep` (2 million
+  voices) and `tb_voices -hw` (the five traces, a million samples each): 0 differ, the same clocks a sample.
 
 ### The third block: what the registers mean, and the LFO, `rtl/aica_vregs.sv`
 
