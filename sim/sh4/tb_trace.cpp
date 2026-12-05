@@ -644,6 +644,20 @@ int main(int argc, char **argv)
 	}
 	printf("trace: %zu instructions from %08X, %zu loads/stores outside RAM and BIOS, %zu DMA blocks, %zu events\n",
 		   ins.size(), st0[36], mems.size(), dmas.size(), evts.size());
+	// TRACE_IOLOG=1: the trace's writes outside RAM and its DMA blocks, in order (what a game asks of the system)
+	if (getenv("TRACE_IOLOG"))
+	{
+		size_t di = 0;
+		for (const Mem& m : mems)
+		{
+			while (di < dmas.size() && dmas[di].ins <= m.ins)
+			{
+				const Dma& d = dmas[di++];
+				printf("io %9u DMA %s %08X %u bytes\n", d.ins, d.read ? "reads RAM" : "into RAM ", d.addr, d.size);
+			}
+			if (m.write) printf("io %9u W%u %08X %08llX\n", m.ins, m.size, m.addr, (unsigned long long)m.value);
+		}
+	}
 	if (!((st0[24] >> 30) & 1)) { printf("the trace starts in user mode: the stub cannot load it\n"); return 2; }
 	if ((st0[72] & 1) && !hasQ) printf("note: MMUCR.AT is set but the trace has no 'Q' records: transfers checked at QACR's targets\n");
 	if (hasU)
