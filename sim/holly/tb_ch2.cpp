@@ -156,6 +156,9 @@ int main(int argc, char **argv)
 	run(0x0C007000, 0x10000000, 0x40, false, false, 0x0001, n_ta, false);        // DMAOR forbids
 	run(0x04007000, 0x10000000, 0x40, false, false, 0x8201, n_ta, false);        // source in area 1
 	run(0x0C008000, 0x10000000, 0, false, false, 0x8201, n_ta, false);           // nothing to move
+	// Demolish Fist's character select (2026-12-05): 512 KB in one transfer, its textures, high in video memory
+	run(0x8CACE4E0, 0x116DE020, 0x80000, false, false, 0x8201, n_ta, false);     //   64-bit path
+	run(0x8CACE4E0, 0x116DE020, 0x80000, true, false, 0x8201, n_ta, false);      //   32-bit path
 
 	printf("random (%d)\n", nrand);
 	for (int k = 0; k < nrand; k++)

@@ -623,6 +623,7 @@ static bool loadDump(const char *path)
     if (nl[0] > 0 && strips[0].first + strips[0].count <= verts.size() && strips[0].count >= 3) {
         const DVert *b = &verts[strips[0].first];
         bgPlaneArgb = (uint32_t)b[0].col[3] << 24 | b[0].col[0] << 16 | b[0].col[1] << 8 | b[0].col[2];
+        if (!((strips[0].tsp >> 20) & 1)) bgPlaneArgb |= 0xff000000u;   // its TSP's "use alpha" off: alpha 1.0, as holly_pvr.sv
         memcpy(&bgPlaneDepth, &b[0].z, 4);
         if (!(b[0].z > 0)) bgPlaneDepth = 0;
         bgPlaneOdd = (strips[0].pcw >> 3) & 1;

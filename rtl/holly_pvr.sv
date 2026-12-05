@@ -358,12 +358,16 @@ module holly_pvr
 	logic [21:0] wdel;
 	always_ff @(posedge clk) wdel <= rdelay(words);
 	logic        ifin;                  // a TA_LIST_INIT finishes the picture still being built before it starts its own
-	typedef enum logic [3:0] { T_IDLE, T_FIN, T_FINW, T_BG0, T_BG0W, T_BG1, T_BG1W, T_BIAS, T_SHOW } tst_t;
+	typedef enum logic [3:0] { T_IDLE, T_FIN, T_FINW, T_BG0, T_BG0W, T_BGT, T_BGTW, T_BG1, T_BG1W, T_BIAS, T_SHOW } tst_t;
 	tst_t tst;
 	logic [1:0]  rb;                    // the buffer STARTRENDER asked for
 	logic        rb_ok;
 	logic [31:0] bg_isp;
 	logic [22:0] bg_a;                  // video memory over the 32-bit path
+	logic [22:0] bg_va;                 // the colour's address, while the TSP word is read
+	logic        bg_usea;               // the TSP's "use alpha": else the colour's alpha is 1.0 (2026-12-05: Block
+	                                    // Pong-Pong's background 00FFFFFF, its effects blended by the destination's alpha
+	                                    // came out black near the walls)
 	logic [21:0] rdcnt;                 // render done: clocks to go
 	logic        rd_run;
 	logic        sr_pend;               // a STARTRENDER waiting for the last to be done
@@ -478,7 +482,7 @@ module holly_pvr
 					bg_a <= bg_strip;
 					tst <= T_BG0;
 				end
-			// the background: ISP word, then the colour of vertex tag_offset
+			// the background: ISP word, TSP word (its "use alpha"), then the colour of vertex tag_offset
 			T_BG0:
 				if (bg_req && !m_busy[5]) tst <= T_BG0W;
 			T_BG0W:
@@ -493,7 +497,17 @@ module holly_pvr
 					// vertex: x, y, z, [u, v | uv], colour
 					vo = 8'(isp_backgnd_t[2:0]) * 8'(vs) + 8'd3;
 					va = bg_a + {13'd0, vo, 2'd0} + 23'd12 + (bg_word[25] ? (bg_word[22] ? 23'd4 : 23'd8) : 23'd0);
-					bg_a <= va;
+					bg_va <= va;
+					bg_a <= bg_a + 23'd4;
+					tst <= T_BGT;
+				end
+			T_BGT:
+				if (bg_req && !m_busy[5]) tst <= T_BGTW;
+			T_BGTW:
+				if (m_rvalid[5])
+				begin
+					bg_usea <= bg_word[20];
+					bg_a <= bg_va;
 					tst <= T_BG1;
 				end
 			T_BG1:
@@ -501,7 +515,7 @@ module holly_pvr
 			T_BG1W:
 				if (m_rvalid[5])
 				begin
-					bg_argb[rb] <= bg_word;
+					bg_argb[rb] <= bg_usea ? bg_word : {8'hFF, bg_word[23:0]};
 					tst <= T_BIAS;
 				end
 			T_BIAS:                             // the depth, as FillBGP biases it
@@ -750,7 +764,7 @@ module holly_pvr
 	wire  [8:0]  fwb_n = fwb + 9'(fwtake);
 	assign fc_reading = (fs == F_RD || fs == F_RDW);
 	assign bg_out = (tst == T_BG0W || tst == T_BG1W);
-	assign bg_req = (tst == T_BG0 || tst == T_BG1) && !fc_reading;
+	assign bg_req = (tst == T_BG0 || tst == T_BGT || tst == T_BG1) && !fc_reading;
 	assign fc_rd = (fs == F_RD) && !bg_out;
 	assign fc_raddr = VRAM_BASE + {6'd0, fsrc[21:2]};
 	assign fc_rburst = {1'b0, fn};
