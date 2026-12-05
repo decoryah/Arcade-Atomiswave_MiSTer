@@ -940,5 +940,30 @@ the trace bench the same clocks before and after on Demolish Fist, Metal Slug 6,
 background, with no register compare (no new pre-decoding, the least logic in decode): Knights of Valour 1.005x,
 Demolish Fist 1.050x, most of the gain gone. The register moves (FMOV FRm,FRn, FNEG, FABS, FLDI, FSTS, FLDS) waiting
 in MA instead of ID, since they touch the registers only at WB: 0.2 to 0.7% over `20261203f`, the waits being real
-dependencies; not worth the logic on MA's completion. What is left is the operations' latency itself: a pipelined
-unit (a new operation every clock, results after 3 to 5) is the next step that would show.
+dependencies; not worth the logic on MA's completion. What is left is the latency around the unit more than its own
+(below: a pipelined unit alone would win little).
+
+## The FPU registers in small RAMs; what the FPU's waits are made of (2026-12-05)
+
+**Room.** The 32 FPU registers (two banks of FR0-FR15) were 1,024 flip-flops with eight wide read multiplexers: ID's
+store data, the unit's three operands, FIPR / FTRV's two vectors and XMTRX's sixteen registers, WB's moves. Now they
+are small RAMs (`rtl/sh4/sh4_fpr.sv`): two halves by FRn's bit 0, so that a register pair (DRn, XDn) is one entry of
+each, and a copy of each half per reader (an MLAB gives one read), 13 even and 12 odd. Each half takes one write a
+clock, which `int_pipe.sv` chooses: WB's word or move first (from its packet's registered fields, as the old single
+port did), a result from the background in a clock its half is free (`bg_free`), FTRV's four two a clock (`fr4_ph`).
+FTRV reads XMTRX a row a clock (XF r, r+4, r+8, r+12, one half): the row the pipeline counts (`fv_row`, 0 in the
+unit's start clock, then `fv_n + 1`), not the unit's own (`start` is late in the clock). The trace bench puts the
+trace's values into every copy. The CPU alone in the FPGA (`sim/sh4/ooc`): synthesis estimates 11,352 ALMs instead of
+13,802, registers 8,566 instead of 9,589; its slowest paths stay the caches' tag reads. Every recording matches (the
+trace bench), HS3's bench passes (122 tests); clocks 0 to 0.27% more (Demolish Fist's: a background result waits
+for its half a clock now and then, FTRV writes over two clocks).
+
+**What the FPU's waits are made of** (`../work/sh4/fpumodel2.py`, `fpumodel3.py` on the recordings). `fpumodel.py`'s
+pipelined designs left out the ~3 clocks the core spends around the unit (the arithmetic's start in MA after ID and
+EX, its result's write, the reader's issue after it), which its `overlap` (the core as it is) has. With them, a
+pipelined adder and multiplier (FADD / FSUB / FMUL / FMAC / FLOAT, one started every clock, the rest as now) pays only
+at a latency of 2 or 3 (FMUL takes 2 now): the Rumble Fish's FPU waits 280k -> 235k at 2, 271k at 3, worse from 4 on;
+Demolish Fist's 493k -> 398k / 456k: 2 to 4% of their busy code. Each clock taken off the overhead instead is ~2.5%
+(the Rumble Fish 280k at 3 clocks, 233k at 2, 192k at 1; Demolish Fist 493k, 424k, 363k). So the next steps are the
+clocks around the unit: FPU stores taking their data later, the arithmetic starting a clock sooner, FADD in 3, an
+arithmetic op waiting for the unit not holding everything behind it.

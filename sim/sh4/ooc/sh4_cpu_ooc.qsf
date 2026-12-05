@@ -21,6 +21,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4/sh4_cache.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4/ctrl_reg.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4/exc_handler.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4/int_pipe_mem.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4/sh4_fpr.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4/int_pipe.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4/cpu_core.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4/sh4_periph.sv

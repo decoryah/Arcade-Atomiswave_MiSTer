@@ -660,7 +660,15 @@ assign  dec_bank_id  = inactive_bank_id(ifid.inst[6:4], r_bank1);
 //FPUL and FPSCR. Written only at WB, from the packet (FOP_DATA) or by an internal move decoded
 //from the opcode (FOP_INT); ID reads them only behind the fpu_rd / fpu_mode interlocks, so no
 //forwarding. Flip-flops for now (34 words).
-logic   [31:0]  fpr [0:31] /*verilator public_flat_rw*/;    //(the trace bench writes it: sim/sh4/tb_trace.cpp)
+//The registers themselves are in small RAMs (sh4_fpr.sv, 2026-12-05; 1,024 flip-flops with their read multiplexers were
+//about 2,100 ALMs): two halves by FRn's bit 0, one write into each a clock, a copy per reader (fr_*). WB's words and
+//moves are written first; a result from the background in a clock its half is free (bgf_wr), FTRV's four in two.
+wire    [31:0]  fr_st, fr_a, fr_b, fr_c, fr_mv_e, fr_mv_o;
+wire    [127:0] fr_fvn, fr_fvm, fr_xrow;
+wire    [1023:0] fr_dbg;                //(every register, for the trace bench only)
+logic           fr_e_we, fr_o_we;
+logic   [3:0]   fr_e_wa, fr_o_wa;
+logic   [31:0]  fr_e_wd, fr_o_wd;
 logic   [127:0] fpu_res4;               //SH-4 port: FTRV's four results (sh4_fpu.sv), held until the next FTRV
 logic   [31:0]  fpul_r;
 logic   [31:0]  fpscr_r;        //RM [1:0], flags, enables, cause, DN 18, PR 19, SZ 20, FR 21
@@ -707,7 +715,7 @@ logic           split_slot, split_taken;
 wire    [3:0]   st_fidx  = fpscr_r[20] ? {ifid.inst[7:5], ifid.inst[3:0] == 4'hB ? !split_q : split_q}
                                        : ifid.inst[7:4];
 wire            st_fbank = fpscr_r[21] ^ (fpscr_r[20] & ifid.inst[4]);
-wire    [31:0]  id_fpu_sdata = ifid.inst[15:12] == 4'hF ? fpr[{st_fbank, st_fidx}] :
+wire    [31:0]  id_fpu_sdata = ifid.inst[15:12] == 4'hF ? fr_st :      //(the file's st port: {st_fbank, st_fidx})
                                ifid.inst[4] ? fpul_r : fpscr_r;
 
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
@@ -734,29 +742,85 @@ wire            wb_fr = fpscr_r[21];
 wire            wb_sz = fpscr_r[20];
 wire            wb_pr = fpscr_r[19];
 
-//One write port for single registers: a packet's word at WB (FOP_DATA), or else a result from the
-//background (bgf_wr waits for a clock with no such write; never the same register, see id_hazard_early).
-//The port is the packet's whenever WB holds one (fw_hold, its registered fields only), written or not:
-//the commit's late terms (the interrupt redirect) then stay off the background write and the port's
-//data and address selects, which reach every FPU register (a path that missed 115.7 MHz).
+//The register file's writes (sh4_fpr.sv: one into each half a clock). WB's first: a packet's word (FOP_DATA, one
+//register), or a move done from the opcode (FOP_INT: FMOV FRm,FRn, a pair of halves with SZ = 1, FSTS, FNEG, FABS,
+//FLDI); then a result from the background into a half WB leaves free (bgf_wr; FTRV's four two a clock, fr4_ph: FR n+0
+//and n+1 first, then n+2 and n+3). Whether WB may write a half is from its packet's registered fields (wb_he, wb_ho),
+//written or not: the commit's late terms (the interrupt redirect) stay off the background write and the halves' write
+//selects (a path that missed 115.7 MHz when it reached every FPU register's write multiplexer).
+wire            wb_int  = mawb.fpu_op == FOP_INT;
+wire            wb_fmov = mawb.inst[3:0] == 4'hC;           //FOP_INT: FMOV FRm,FRn; else the F.D group by wb_fm
 wire            fw_hold = wb_valid && !mawb.fault && mawb.fpu_op == FOP_DATA && !mawb.fpu_dst[5];
 wire            fw_wb   = fpu_commit && mawb.fpu_op == FOP_DATA && !mawb.fpu_dst[5];
-assign          bgf_wr  = (bgf_ready || (fpu_done && bgf_busy && !bgf_armed)) && !fw_hold;
-wire    [5:0]   fw_dst  = fw_hold ? mawb.fpu_dst : bgf_dst;
-wire    [31:0]  fw_data = fw_hold ? mawb.gpr0_data : fpu_res;
+wire            wi_e    = wb_fmov ? (wb_sz || !wb_fn[0]) :
+                          ((wb_fm == 4'h0 || wb_fm == 4'h4) && !wb_fn[0]) || (wb_fm == 4'h5 && (wb_pr || !wb_fn[0])) ||
+                          ((wb_fm == 4'h8 || wb_fm == 4'h9) && !wb_pr && !wb_fn[0]);
+wire            wi_o    = wb_fmov ? (wb_sz || wb_fn[0]) :
+                          ((wb_fm == 4'h0 || wb_fm == 4'h4) && wb_fn[0]) || (wb_fm == 4'h5 && !wb_pr && wb_fn[0]) ||
+                          ((wb_fm == 4'h8 || wb_fm == 4'h9) && !wb_pr && wb_fn[0]);
+wire            wb_he   = wb_valid && !mawb.fault && ((mawb.fpu_op == FOP_DATA && !mawb.fpu_dst[5] && !mawb.fpu_dst[0]) ||
+                                                      (wb_int && wi_e));
+wire            wb_ho   = wb_valid && !mawb.fault && ((mawb.fpu_op == FOP_DATA && !mawb.fpu_dst[5] && mawb.fpu_dst[0]) ||
+                                                      (wb_int && wi_o));
+wire            bg_rdy  = bgf_ready || (fpu_done && bgf_busy && !bgf_armed);
+logic           fr4_ph;                 //FTRV's first two results written, the other two next
+wire            bg_free = bgf_dst[5] ? !wb_he && !wb_ho : bgf_dst[0] ? !wb_ho : !wb_he;
+assign          bgf_wr  = bg_rdy && bg_free && (!bgf_dst[5] || fr4_ph);
+wire            fr4_go  = bg_rdy && bg_free && bgf_dst[5] && !fr4_ph;
+//WB's moves read their source through the file's move port: an entry of each half (a pair's two, or one register)
+wire    [3:0]   mv_en   = (wb_fmov && wb_sz) ? {wb_fr ^ wb_fm[0], wb_fm[3:1]} : wb_fmov ? {wb_fr, wb_fm[3:1]} :
+                          {wb_fr, wb_fn[3:1]};
+wire    [31:0]  mv_src  = (wb_fmov ? wb_fm[0] : wb_fn[0] && !(wb_fm == 4'h5 && wb_pr)) ? fr_mv_o : fr_mv_e;
+always_comb begin
+    logic [31:0] wv;
+    wv = 32'd0;
+    fr_e_we = 1'b0; fr_e_wa = 4'd0; fr_e_wd = 32'd0;
+    fr_o_we = 1'b0; fr_o_wa = 4'd0; fr_o_wd = 32'd0;
+    //the background first, WB over it (they never meet in a half: bg_free)
+    if(bgf_wr && !bgf_dst[5]) begin
+        if(bgf_dst[0]) begin fr_o_we = 1'b1; fr_o_wa = {bgf_dst[4], bgf_dst[3:1]}; fr_o_wd = fpu_res; end
+        else           begin fr_e_we = 1'b1; fr_e_wa = {bgf_dst[4], bgf_dst[3:1]}; fr_e_wd = fpu_res; end
+    end
+    if((bgf_wr && bgf_dst[5]) || fr4_go) begin
+        fr_e_we = 1'b1; fr_e_wa = {bgf_dst[4], bgf_dst[3:2], fr4_ph}; fr_e_wd = fpu_res4[64 * fr4_ph +: 32];
+        fr_o_we = 1'b1; fr_o_wa = {bgf_dst[4], bgf_dst[3:2], fr4_ph}; fr_o_wd = fpu_res4[64 * fr4_ph + 32 +: 32];
+    end
+    if(fw_wb) begin
+        if(mawb.fpu_dst[0]) begin fr_o_we = 1'b1; fr_o_wa = {wb_fr ^ mawb.fpu_dst[4], mawb.fpu_dst[3:1]}; fr_o_wd = mawb.gpr0_data; end
+        else                begin fr_e_we = 1'b1; fr_e_wa = {wb_fr ^ mawb.fpu_dst[4], mawb.fpu_dst[3:1]}; fr_e_wd = mawb.gpr0_data; end
+    end
+    if(fpu_commit && wb_int) begin
+        if(wb_fmov && wb_sz) begin
+            //FMOV with SZ = 1: a pair, bit 0 of each field picking XD (the other bank)
+            fr_e_we = 1'b1; fr_e_wa = {wb_fr ^ wb_fn[0], wb_fn[3:1]}; fr_e_wd = fr_mv_e;
+            fr_o_we = 1'b1; fr_o_wa = {wb_fr ^ wb_fn[0], wb_fn[3:1]}; fr_o_wd = fr_mv_o;
+        end
+        else begin
+            //one register: FRn, or DRn's first for FABS with PR = 1
+            wv = 32'd0;
+            if(wb_fmov) wv = mv_src;                                    //FMOV FRm,FRn
+            else case(wb_fm)                                            //the F.D group, as Flycast's interpreter does them
+                4'h0:    wv = fpul_r;                                   //FSTS FPUL,FRn
+                4'h4:    wv = mv_src ^ 32'h8000_0000;                   //FNEG
+                4'h5:    wv = mv_src & 32'h7FFF_FFFF;                   //FABS FRn, DRn
+                4'h9:    wv = 32'h3F80_0000;                            //FLDI1 (FLDI0: 0)
+                default: wv = 32'd0;
+            endcase
+            if(wi_e) begin fr_e_we = 1'b1; fr_e_wa = {wb_fr, wb_fn[3:1]}; fr_e_wd = wv; end
+            if(wi_o) begin fr_o_we = 1'b1; fr_o_wa = {wb_fr, wb_fn[3:1]}; fr_o_wd = wv; end
+        end
+    end
+end
 
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) begin
-        for(int i = 0; i < 32; i++) fpr[i] <= 32'd0;
         fpul_r  <= 32'd0;
         fpscr_r <= 32'h0004_0001;   //SH-4 reset value
+        fr4_ph  <= 1'b0;
     end
-    else if(fpu_commit || bgf_wr) begin
-        if(fw_wb || (bgf_wr && !bgf_dst[5])) fpr[{fw_hold ? wb_fr ^ fw_dst[4] : fw_dst[4], fw_dst[3:0]}] <= fw_data;
-        //SH-4 port: FTRV's four results from the background, straight from the unit (it holds them until
-        //the next FTRV, which cannot start before this write)
-        if(bgf_wr && bgf_dst[5])
-            for(int k = 0; k < 4; k++) fpr[{bgf_dst[4], bgf_dst[3:2], 2'(k)}] <= fpu_res4[32 * k +: 32];
+    else begin
+        if(bgf_kill || bgf_wr) fr4_ph <= 1'b0;
+        else if(fr4_go)        fr4_ph <= 1'b1;
         if(!fpu_commit) begin end
         else if(mawb.fpu_op == FOP_DATA) begin
             if(mawb.fpu_dst[5]) begin
@@ -764,25 +828,11 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 else                fpul_r  <= mawb.gpr0_data;
             end
         end
-        else if(mawb.inst[3:0] == 4'hC) begin
-            //FMOV FRm,FRn; with SZ = 1 a pair, bit 0 of each field picking XD (the other bank)
-            if(!wb_sz) fpr[{wb_fr, wb_fn}] <= fpr[{wb_fr, wb_fm}];
-            else begin
-                fpr[{wb_fr ^ wb_fn[0], wb_fn[3:1], 1'b0}] <= fpr[{wb_fr ^ wb_fm[0], wb_fm[3:1], 1'b0}];
-                fpr[{wb_fr ^ wb_fn[0], wb_fn[3:1], 1'b1}] <= fpr[{wb_fr ^ wb_fm[0], wb_fm[3:1], 1'b1}];
-            end
-        end
-        else begin
-            case(wb_fm)     //the F.D group, as Flycast's interpreter does them
-                4'h0: fpr[{wb_fr, wb_fn}] <= fpul_r;                                //FSTS FPUL,FRn
-                4'h1: fpul_r <= fpr[{wb_fr, wb_fn}];                                //FLDS FRm,FPUL
-                4'h4: fpr[{wb_fr, wb_fn}] <= fpr[{wb_fr, wb_fn}] ^ 32'h8000_0000;   //FNEG
-                4'h5: if(!wb_pr) fpr[{wb_fr, wb_fn}][31] <= 1'b0;                  //FABS FRn
-                      else       fpr[{wb_fr, wb_fn[3:1], 1'b0}][31] <= 1'b0;        //FABS DRn
-                4'h8: if(!wb_pr) fpr[{wb_fr, wb_fn}] <= 32'h0000_0000;             //FLDI0
-                4'h9: if(!wb_pr) fpr[{wb_fr, wb_fn}] <= 32'h3F80_0000;             //FLDI1
-                4'hF: if(wb_fn == 4'h3) fpscr_r[20] <= !wb_sz;                     //FSCHG
-                      else              fpscr_r[21] <= !wb_fr;                     //FRCHG
+        else if(wb_int && !wb_fmov) begin
+            case(wb_fm)
+                4'h1: fpul_r <= mv_src;                                         //FLDS FRm,FPUL
+                4'hF: if(wb_fn == 4'h3) fpscr_r[20] <= !wb_sz;                  //FSCHG
+                      else              fpscr_r[21] <= !wb_fr;                  //FRCHG
                 default: ;
             endcase
         end
@@ -793,10 +843,14 @@ end
 //FPU state for the trace bench (no hardware use)
 assign  o_FPUL  = fpul_r;
 assign  o_FPSCR = fpscr_r;
+`ifdef VERILATOR
 genvar g_fo;
 generate for(g_fo = 0; g_fo < 32; g_fo = g_fo + 1) begin : g_fpr_out
-    assign o_FPR[32*g_fo +: 32] = fpr[g_fo];
+    assign o_FPR[32*g_fo +: 32] = fr_dbg[32*g_fo +: 32];
 end endgenerate
+`else
+assign  o_FPR = '0;
+`endif
 
 always_comb begin
     //Defaults describe an illegal, side-effect-free instruction packet.
@@ -3548,7 +3602,7 @@ logic           fpu_pre /*verilator public_flat_rw*/;  //(the trace bench clears
 logic           fpu_busy;
 //The background write for this port, kept as a net of its own: with bgf_wr itself read here, synthesis
 //builds every FPU register's write multiplexer anew, 21 inputs instead of 7 (+1,300 ALMs, the build did not fit)
-(* keep *) wire op_bgwr = (bgf_ready || (fpu_done && bgf_busy && !bgf_armed)) && !fw_hold;
+(* keep *) wire op_bgwr = (bgf_ready || (fpu_done && bgf_busy && !bgf_armed)) && bg_free && (!bgf_dst[5] || fr4_ph);
 wire            op_ma  = fpu_arith_ma && !fpu_started;
 wire    [15:0]  op_i   = op_ma ? exma.inst : idex.inst;
 wire    [3:0]   op_fn  = op_i[11:8];
@@ -3586,12 +3640,20 @@ end
 //FIPR / FTRV operands: FVn and FVm of the current bank (inst[11:10], inst[9:8]), XMTRX the other bank
 wire    [1:0]   ma_vn = exma.inst[11:10];
 wire    [1:0]   ma_vm = exma.inst[9:8];
-wire    [127:0] fpu_fvn = {fpr[{ma_fb, ma_vn, 2'd3}], fpr[{ma_fb, ma_vn, 2'd2}], fpr[{ma_fb, ma_vn, 2'd1}],
-                           fpr[{ma_fb, ma_vn, 2'd0}]};
-wire    [127:0] fpu_fvm = {fpr[{ma_fb, ma_vm, 2'd3}], fpr[{ma_fb, ma_vm, 2'd2}], fpr[{ma_fb, ma_vm, 2'd1}],
-                           fpr[{ma_fb, ma_vm, 2'd0}]};
+wire    [127:0] fpu_fvn = fr_fvn;
+wire    [127:0] fpu_fvm = fr_fvm;
+//XMTRX: the file gives one row a clock, the row FTRV reads (sh4_fvec.sv's row_now: 0 in its start clock, then 1, 2,
+//3 in the three it holds MA after: fv_n + 1), put at every row's place of the matrix the unit takes
+wire    [1:0]   fv_row = fpu_started ? fv_n + 2'd1 : 2'd0;
 logic   [511:0] fpu_xmtrx;
-always_comb for(int k = 0; k < 16; k++) fpu_xmtrx[32 * k +: 32] = fpr[{!ma_fb, 4'(k)}];
+always_comb for(int k = 0; k < 16; k++) fpu_xmtrx[32 * k +: 32] = fr_xrow[32 * (k >> 2) +: 32];
+sh4_fpr u_fpr (
+    .clk(i_CLK),
+    .e_we(fr_e_we), .e_wa(fr_e_wa), .e_wd(fr_e_wd), .o_we(fr_o_we), .o_wa(fr_o_wa), .o_wd(fr_o_wd),
+    .st_r({st_fbank, st_fidx}), .st(fr_st), .a_r(op_ra), .a(fr_a), .b_r(op_rb), .b(fr_b), .c_bank(ma_fb), .c(fr_c),
+    .mv_ea(mv_en), .mv_oa(mv_en), .mv_e(fr_mv_e), .mv_o(fr_mv_o),
+    .v_bank(ma_fb), .vn(ma_vn), .vm(ma_vm), .fvn(fr_fvn), .fvm(fr_fvm), .xr(fv_row), .xrow(fr_xrow), .dbg(fr_dbg)
+);
 sh4_fpu u_fpu (
     .clk    (i_CLK),
     .rst    (!i_RST_n),
@@ -3599,9 +3661,9 @@ sh4_fpu u_fpu (
     .go     (fpu_go && fpu_pre),                    //(no kill in it: a kill cancels in the same clock)
     .cancel ((fpu_kill && (fpu_started || fpu_go)) || bgf_kill),
     .op     (fpu_opc),
-    .a      (fpu_opnd(op_ra, fpr[op_ra], op_bgwr, bgf_dst, fpu_res, fpu_res4)),
-    .b      (fpu_opnd(op_rb, fpr[op_rb], op_bgwr, bgf_dst, fpu_res, fpu_res4)),
-    .c      (fpu_opnd(op_rc, fpr[op_rc], op_bgwr, bgf_dst, fpu_res, fpu_res4)),
+    .a      (fpu_opnd(op_ra, fr_a, op_bgwr, bgf_dst, fpu_res, fpu_res4)),
+    .b      (fpu_opnd(op_rb, fr_b, op_bgwr, bgf_dst, fpu_res, fpu_res4)),
+    .c      (fpu_opnd(op_rc, fr_c, op_bgwr, bgf_dst, fpu_res, fpu_res4)),
     .i      (fpul_r),                                                //FPUL (FLOAT)
     .fvn    (fpu_fvn),
     .fvm    (fpu_fvm),

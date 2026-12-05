@@ -666,6 +666,19 @@ int main(int argc, char **argv)
 	const u64 limit = std::min<u64>(maxIns, ins.size() - 1);	// the last instruction has no state after it
 
 	Vtrace_top *top = new Vtrace_top;
+	// an FPU register given the trace's value: every copy of its half of the file (sh4_fpr.sv: a RAM copy per reader);
+	// and fpu_pre cleared: the FPU's operand latch, read a clock before, has the old value (int_pipe.sv)
+	auto setFpr = [&](u32 r, u32 v) {
+		auto *q = top->rootp;
+		const u32 e = ((r >> 4) << 3) | ((r & 15) >> 1);
+#define FPRC(h, k) q->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__u_fpr__DOT__##h##k[e] = v
+		if (r & 1) { FPRC(od, 0); FPRC(od, 1); FPRC(od, 2); FPRC(od, 4); FPRC(od, 5); FPRC(od, 6); FPRC(od, 7); FPRC(od, 8);
+		             FPRC(od, 9); FPRC(od, 10); FPRC(od, 11); FPRC(od, 12); }
+		else { FPRC(ev, 0); FPRC(ev, 1); FPRC(ev, 2); FPRC(ev, 3); FPRC(ev, 4); FPRC(ev, 5); FPRC(ev, 6); FPRC(ev, 7);
+		       FPRC(ev, 8); FPRC(ev, 9); FPRC(ev, 10); FPRC(ev, 11); FPRC(ev, 12); }
+#undef FPRC
+		q->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__fpu_pre = 0;
+	};
 	top->clk = 0; top->rst_n = 0; top->req_ready = 0; top->rsp_valid = 0; top->rsp_rdata = 0; top->rsp_fault = 0;
 	top->int_valid = 0; top->int_level = 0; top->int_code = 0;
 	for (int i = 0; i < 4; i++) { top->clk = !top->clk; top->eval(); }
@@ -733,7 +746,6 @@ int main(int argc, char **argv)
 		if (bgPend.on && !top->rootp->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgf_busy)
 		{
 			bgPend.on = false;
-			auto& fw = top->rootp->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__fpr;
 			bool bad = false;
 			for (int j = 0; j < bgPend.n && !bad; j++)
 			{
@@ -743,7 +755,7 @@ int main(int argc, char **argv)
 				{
 					if (got != bgPend.want[j])
 					{
-						fw[r] = bgPend.want[j]; top->rootp->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__fpu_pre = 0; top->eval();
+						setFpr(r, bgPend.want[j]); top->eval();
 						if (bgPend.vec) fvecResync++; else nanResync++;
 					}
 				}
@@ -924,7 +936,6 @@ int main(int argc, char **argv)
 					for (u32 i = 0; i < 4; i++) { fvn[i] = frBefore[4 * n + i]; fvm[i] = frBefore[4 * m + i]; hw[i] = fvn[i]; }
 					if (ftrv) sh4_ftrv(frBefore + 16, hw, 0);
 					else hw[3] = sh4_fipr(fvm, fvn, 0);
-					auto& fpr = top->rootp->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__fpr;
 					for (u32 i = ftrv ? 0 : 3; i < 4; i++)
 					{
 						const u32 r = (fb << 4) | (4 * n + i);
@@ -934,7 +945,7 @@ int main(int argc, char **argv)
 							snprintf(t, sizeof t, " %s FR%u core %08X chip %08X;", ftrv ? "FTRV" : "FIPR", 4 * n + i, top->fpr[r], hw[i]);
 							diff += t;
 						}
-						else if (hw[i] != rare[4 * n + i]) { fpr[r] = rare[4 * n + i]; top->rootp->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__fpu_pre = 0; fvecResync++; }
+						else if (hw[i] != rare[4 * n + i]) { setFpr(r, rare[4 * n + i]); fvecResync++; }
 					}
 					fvecChecked++;
 					top->eval();
@@ -946,10 +957,9 @@ int main(int argc, char **argv)
 					// a NaN for a NaN: the SH-4 makes 0x7FBFFFFF (or passes one on), Flycast whatever the PC's FPU makes
 					// (0xFFFFFFFF, a payload kept): taken as equal, the trace's put in so that moves and stores of it
 					// stay in step
-					auto& fprw = top->rootp->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__fpr;
 					auto isNaN = [](u32 v) { return (v & 0x7F800000) == 0x7F800000 && (v & 0x007FFFFF); };
 					auto chkf = [&](const char *name, u32 r, u32 want) {
-						if (top->fpr[r] != want && isNaN(top->fpr[r]) && isNaN(want)) { fprw[r] = want; top->rootp->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__fpu_pre = 0; nanResync++; top->eval(); }
+						if (top->fpr[r] != want && isNaN(top->fpr[r]) && isNaN(want)) { setFpr(r, want); nanResync++; top->eval(); }
 						else chk(name, top->fpr[r], want);
 					};
 					const u32 fb = (e.fpscr >> 21) & 1;

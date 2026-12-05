@@ -30,6 +30,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4/cache_mem.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4/ctrl_reg.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4/exc_handler.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4/int_pipe_mem.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4/sh4_fpr.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4/int_pipe.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4/lbus_merge.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4/sh4_cache_mem.sv
