@@ -785,8 +785,18 @@ endfunction
 //the redirect drops takes the packet with it, so its own late terms stay out.
 wire            wb_fpscr_ld = wb_valid && !mawb.fault && mawb.fpu_op == FOP_DATA && mawb.fpu_dst[5] && mawb.fpu_dst[0];
 wire            wb_fschg    = wb_valid && !mawb.fault && wb_int && !wb_fmov && wb_fm == 4'hF && wb_fn == 4'h3;
+wire            wb_frchg    = wb_valid && !mawb.fault && wb_int && !wb_fmov && wb_fm == 4'hF && wb_fn != 4'h3;
 wire            fw_sz   = wb_fpscr_ld ? mawb.gpr0_data[20] : wb_fschg ? !wb_sz : wb_sz;
 wire            fw_pr   = wb_fpscr_ld ? mawb.gpr0_data[19] : wb_pr;
+wire            fw_fr   = wb_fpscr_ld ? mawb.gpr0_data[21] : wb_frchg ? !wb_fr : wb_fr;
+//WB's moves read their source through the file's move port, an entry of each half (a pair's two, or one register).
+//The entry comes with the packet too (mawb.fw_mva, FR as WB will have it: fw_fr): from FPSCR.FR and WB's opcode it was
+//before the port's address, and so before an FMOV's word forwarded to an FCMP in MA, its T and the running T (r seed
+//4's worst paths, 2026-12-05)
+function automatic logic [3:0] mv_entry(input logic [15:0] inst, input logic fr, input logic sz);
+    if(inst[3:0] == 4'hC) mv_entry = {fr ^ (sz && inst[4]), inst[7:5]};    //FMOV FRm,FRn: FRm (with SZ = 1 a pair, XD the other bank)
+    else                  mv_entry = {fr, inst[11:9]};                     //the F.D group: FRn
+endfunction
 wire            wi_e    = mawb.fw_ie;
 wire            wi_o    = mawb.fw_io;
 wire            wb_he   = wb_valid && mawb.fw_he;
@@ -797,7 +807,8 @@ always_ff @(posedge i_CLK) begin
     if(i_RST_n && wb_valid && !mawb.fault &&
        ((wb_int && (mawb.fw_ie !== fwi_half(mawb.inst, wb_sz, wb_pr, 1'b0) ||
                     mawb.fw_io !== fwi_half(mawb.inst, wb_sz, wb_pr, 1'b1) ||
-                    mawb.fw_pair !== (wb_fmov && wb_sz))) ||
+                    mawb.fw_pair !== (wb_fmov && wb_sz) ||
+                    mawb.fw_mva !== mv_entry(mawb.inst, wb_fr, wb_sz))) ||
         mawb.fw_he !== ((mawb.fpu_op == FOP_DATA && !mawb.fpu_dst[5] && !mawb.fpu_dst[0]) ||
                         (wb_int && fwi_half(mawb.inst, wb_sz, wb_pr, 1'b0))) ||
         mawb.fw_ho !== ((mawb.fpu_op == FOP_DATA && !mawb.fpu_dst[5] && mawb.fpu_dst[0]) ||
@@ -813,9 +824,7 @@ wire            fr4_go  = bg_rdy && bg_free && bgf_dst[5] && !fr4_ph;
 //the divider's result: in a clock its half is free of WB and the main unit has none to write
 wire            bgd_rdy = bgd_ready || (div_done && bgd_busy && !bgd_armed);
 assign          bgd_wr  = bgd_rdy && (bgd_dst[0] ? !wb_ho : !wb_he) && !bg_rdy;
-//WB's moves read their source through the file's move port: an entry of each half (a pair's two, or one register)
-wire    [3:0]   mv_en   = wb_pair ? {wb_fr ^ wb_fm[0], wb_fm[3:1]} : wb_fmov ? {wb_fr, wb_fm[3:1]} :
-                          {wb_fr, wb_fn[3:1]};
+wire    [3:0]   mv_en   = mawb.fw_mva;      //WB's move port entry (mv_entry, above)
 wire    [31:0]  mv_src  = (wb_fmov ? wb_fm[0] : wb_fn[0] && !(wb_fm == 4'h5 && wb_pr)) ? fr_mv_o : fr_mv_e;
 //WB's words into the halves this clock, as the write below takes them, from the packet's registered fields (wb_he,
 //wb_ho say whether; no commit in it: a WB the redirect drops takes its readers with it): for the units' operands
@@ -3736,8 +3745,9 @@ always_comb begin
         ma_result.gpr1_we     = 1'b0;
         ma_result.fpu_op      = FOP_NONE;
     end
-    //SH-4 port: WB's FPU register writes decoded as the packet leaves MA, SZ and PR as WB will have them (fw_sz, fw_pr)
-    //SH-4 port: WB's FPU register writes decoded here, as the packet leaves MA (SZ and PR as they will be there: fw_sz, fw_pr)
+    //SH-4 port: WB's FPU register writes and move port entry decoded as the packet leaves MA, FR, SZ and PR as WB will
+    //have them (fw_fr, fw_sz, fw_pr)
+    ma_result.fw_mva  = mv_entry(exma.inst, fw_fr, fw_sz);
     ma_result.fw_pair = exma.inst[3:0] == 4'hC && fw_sz;
     ma_result.fw_ie   = fwi_half(exma.inst, fw_sz, fw_pr, 1'b0);
     ma_result.fw_io   = fwi_half(exma.inst, fw_sz, fw_pr, 1'b1);

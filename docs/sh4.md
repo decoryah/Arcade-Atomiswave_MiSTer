@@ -1122,3 +1122,11 @@ The changes:
 The same logic as before: simulation checks EX's T against the selector, the register's next value against the old
 statements and an FCMP's operands against the scalar port's, every clock. HS3's bench passes (122 tests), and all 39
 recordings end as with the CPU before, in the same clocks (35 retire and match, the same four stop).
+
+Build `r` seed 4 (these changes) still missed the CPU clock by 0.41 ns, on the FCMP's other route: an FMOV, FNEG or
+FABS in WB reads its source through the file's move port, and its word is forwarded to an FCMP in MA. The port's
+entry came from FPSCR.FR and WB's opcode (`mv_en`: a gate, and FR's long wire), before the read, the forward, the
+compare and T. The entry now comes with the packet (`mawb.fw_mva`, set as it leaves MA with FR as WB will have it,
+as the halves' write selects already were: an FRCHG or LDS ...,FPSCR committing in WB that clock changes it), so the
+read starts from a flip-flop. Simulation checks it against WB's own decode every clock; HS3's bench passes (122
+tests), and the 39 recordings end as before, in the same clocks.

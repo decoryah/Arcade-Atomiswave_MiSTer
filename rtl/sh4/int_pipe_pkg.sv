@@ -475,6 +475,7 @@ typedef struct packed {
     logic           fw_pair;        //FMOV FRm,FRn with SZ = 1
     logic           fw_ie, fw_io;   //a FOP_INT move's even / odd half
     logic           fw_he, fw_ho;   //the halves WB writes: FOP_DATA's register or a FOP_INT move's (not faulted)
+    logic   [3:0]   fw_mva;         //the move port's entry WB reads (FPSCR.FR as WB will have it)
 
     //Retirement events for external state control
     logic           event_trapa;
