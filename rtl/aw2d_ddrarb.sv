@@ -42,6 +42,9 @@ module aw2d_ddrarb #(
 	output logic [63:0] ddr_din,
 	output logic [7:0]  ddr_be,
 	output logic        ddr_we,
+	output logic        w_take,         // a write beat taken this clock (a flushed master's too) ...
+	output logic [N-1:0] w_own,         // ... and its master, one-hot, from registers (valid with w_take): for followers of
+	                                    // the port's writes, without every master's request through the choice into busy
 	output logic [15:0] dbg             // the diagnostic overlay: busy, reads outstanding / full, a write burst and its owner,
 	                                    // a write starved, a write offered, the read FIFO's pointers
 );
@@ -122,6 +125,8 @@ module aw2d_ddrarb #(
 		m_busy = '1;
 		if (do_rd || do_wr || do_wb)
 			m_busy[sel] = 1'b0;
+		w_take = do_wr || do_wb;
+		w_own = N'(1) << wown;
 
 		m_rdata = r_dout;
 		m_rvalid = (of_ne && r_ready) ? h_own : '0;

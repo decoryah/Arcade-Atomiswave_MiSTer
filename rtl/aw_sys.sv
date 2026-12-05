@@ -341,15 +341,19 @@ module aw_sys
 	`undef PVRM
 
 	// the renderer's copy of video memory (vram_snap.sv): every write beat DDR3 takes is followed (one write burst is on
-	// the port at a time), whoever makes it
+	// the port at a time), whoever makes it. The arbiter says which (a_wtake; its master a_wown, from its registers): taken
+	// from the masters' busy (m_we & ~m_busy), it was every master's request through the arbiter's choice into vw_left
+	// (r seed 4's worst system clock path, -0.716 ns, 2026-12-05). A flushed master's closing beats now count too (they
+	// write nothing; before, an unfinished burst left vw_left counting into the next one's beats)
 	logic [25:0] vw_addr, vw_a0;
 	logic [7:0]  vw_left, vw_b0;
-	wire  [N-1:0] vw_t = m_we & ~m_busy;
-	wire         vw_take = |vw_t;
+	logic         a_wtake;
+	logic [N-1:0] a_wown;
+	wire         vw_take = a_wtake;
 	always_comb
 	begin
 		vw_a0 = '0; vw_b0 = '0;
-		for (int i = 0; i < N; i++) if (vw_t[i]) begin vw_a0 = vw_a0 | m_addr[i]; vw_b0 = vw_b0 | m_burst[i]; end
+		for (int i = 0; i < N; i++) if (a_wown[i]) begin vw_a0 = vw_a0 | m_addr[i]; vw_b0 = vw_b0 | m_burst[i]; end
 	end
 	wire  [25:0] vw_cur = (vw_left == 8'd0) ? vw_a0 : vw_addr;
 	always_ff @(posedge clk)
@@ -548,8 +552,19 @@ module aw_sys
 	aw2d_ddrarb #(.N(N), .AW(26), .BASE(29'h400_0000)) u_arb (
 		.clk, .rst(rst_mem), .flush(arb_flush), .quiet(arb_quiet),
 		.m_rd(a_rd), .m_we(a_we), .m_addr, .m_burst, .m_wdata, .m_be, .m_busy(a_busy), .m_rvalid(a_rvalid), .m_rdata,
-		.ddr_busy, .ddr_burst, .ddr_addr, .ddr_dout, .ddr_dout_ready, .ddr_rd, .ddr_din, .ddr_be, .ddr_we, .dbg()
+		.ddr_busy, .ddr_burst, .ddr_addr, .ddr_dout, .ddr_dout_ready, .ddr_rd, .ddr_din, .ddr_be, .ddr_we,
+		.w_take(a_wtake), .w_own(a_wown), .dbg()
 	);
+`ifndef AW_MAIN_SDRAM
+	// synthesis translate_off
+	// the video memory copy's write follower (vw_take, above): the same beats as the masters' busy says, but for a
+	// flushed master's closing ones
+	always_ff @(posedge clk)
+		if (!rst_mem && (|(m_we & ~m_busy) && !vw_take || |(m_we & ~m_busy) && (m_we & ~m_busy) != a_wown ||
+		                 vw_take && !(|(m_we & ~m_busy)) && !(|(arb_flush & a_wown))))
+			$fatal(1, "aw_sys: the arbiter's w_take / w_own differ from the write beats the masters see taken");
+	// synthesis translate_on
+`endif
 
 	// ---------------------------------------------------------------- debug
 	// the CPU's last retired PC (crossed loosely: for the overlay and the bench)
