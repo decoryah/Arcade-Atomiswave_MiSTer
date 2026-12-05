@@ -1015,3 +1015,15 @@ Measured (every recording matches; HS3's bench passes, 122 tests), clocks agains
 The Rumble Fish 2 -1.9%, Demolish Fist -1.9%, Metal Slug 6 -0.7%, the others -0.1% to 0. What the op waiting in MA
 for the main unit now sits behind: Knights of Valour 199k clocks (FMAC 72k, FTRV 48k, FLOAT 27k), Dolphin Blue
 265k (FADD 49k, FIPR 47k, FMUL 43k, FMAC 40k, FTRV 33k), Demolish Fist 227k (FSUB 70k, FMUL 61k, FTRV 51k).
+
+## Speed work: FCMP compares in MA (2026-12-05)
+
+FCMP/EQ and FCMP/GT no longer go through the unit (two clocks there after it started): they compare in MA, from the
+register file's reads (`fcmp_res`, the unit's rules: denormals as zero, +0 == -0, a NaN never), once no result is in
+the main unit's background and no division writes one of their registers (`fcmp_ok`); their T leaves MA with the
+packet into the running T. The units' `go` holds only while the packet in MA stayed there, so an FCMP leaving clears
+it too (the trace bench's first run caught that: the main unit started the next operation with the FCMP's operands).
+Clocks against before the day's speed work: Knights of Valour -11.0%, Dolphin Blue -5.4%, Demolish Fist -2.6%, the
+Rumble Fish -2.5%, The Rumble Fish 2 -2.2%, Metal Slug 6 -0.9% (every recording matches, HS3's bench passes).
+`tb_trace -stall` now also splits the value waits by their writers' stage and kind: in Knights of Valour an
+arithmetic op waits 81k clocks with a WB move (FMOV, FNEG, FABS, FLDI) in MA as its only writer, 15k with a load.

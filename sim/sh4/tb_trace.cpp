@@ -432,7 +432,7 @@ static const char *slName[SL_N] = { "issue", "IF/ID empty, cache busy", "IF/ID e
 	"MA waits, MAC", "MA waits, other", "EX waits, cache busy", "EX waits for the bus", "EX waits, delay slot",
 	"other (a taken BT/BF drops the next)" };
 static bool stallStat;
-static u64 maw[5], mawOp[16], fwBgOp[16];	// (by the unit's operation: sh4_fpu.sv's op codes)
+static u64 maw[5], mawOp[16], fwBgOp[16], valBy[128];	// (by the unit's operation: sh4_fpu.sv's op codes)
 static u64 maw_unused;							// MA waits, FPU: the op waits for the unit, FTRV's rows, FCMP, FTRC, other (dbg_ma_fpu)
 static u64 fwBg, fwTrue, fwFalse, fwOther;	// FPU value waits: a background result, a packet ahead writing what ID reads, one
 											// the coarse interlock alone held (none since the exact one), other (dbg_fpu_split, int_pipe.sv)
@@ -1073,6 +1073,7 @@ int main(int argc, char **argv)
 				if (g(16)) mawOp[(h >> 20) & 15]++;
 			}
 			if (committed >= statFrom && c == SL_HZ_FPU && g(15)) fwBgOp[(h >> 20) & 15]++;
+			if (committed >= statFrom && c == SL_HZ_FPU && g(14)) valBy[(h >> 24) & 127]++;
 			if (committed >= statFrom)
 			{
 				stallPc[pc][c]++;
@@ -1253,6 +1254,15 @@ int main(int argc, char **argv)
 						for (int k = 0; k < 16; k++) if (mawOp[k]) printf(" %s %llu", opn[k], (unsigned long long)mawOp[k]);
 						printf("\n    the unit's operation while a value reader waits for a background result:");
 						for (int k = 0; k < 16; k++) if (fwBgOp[k]) printf(" %s %llu", opn[k], (unsigned long long)fwBgOp[k]);
+						printf("\n");
+						// the writers a value reader waits for (dbg_fpu_val): the reader (ID: stores, STS, FSCA; MA: the
+						// arithmetic), then the kind of writer in EX, MA, WB (- none, L a load or LDS, M a WB move, A arithmetic)
+						static const char kn[4] = { '-', 'L', 'M', 'A' };
+						printf("  FPU value waits by their writers (reader: EX MA WB):");
+						for (int v = 0; v < 128; v++)
+							if (valBy[v])
+								printf(" %s:%c%c%c %llu", (v >> 6) ? "ID" : "MA", kn[v & 3], kn[(v >> 2) & 3], kn[(v >> 4) & 3],
+									   (unsigned long long)valBy[v]);
 						printf("\n");
 					}
 					printf("  FPU value waits by what holds them: a background result %llu, a packet ahead writing what ID reads %llu, "
