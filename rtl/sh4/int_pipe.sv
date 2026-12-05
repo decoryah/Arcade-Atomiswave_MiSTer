@@ -1811,8 +1811,9 @@ always_comb begin
                      (exma.mem_op == MEM_NONE || exma.mem_op == MEM_STORE)) ||
                     //SH-4 port: FPU arithmetic, done, or one for the background starting
                     (exma.fpu_op == FOP_ARITH && ((fpu_started && fpu_done) || fv_last ||
-                                                  (fpu_bg_op && !ftrv_ma && !bgf_busy &&
-                                                   (ma_div ? !bgd_busy : !div_cf)) ||
+                                                  (fpu_bg_op && !ftrv_ma &&
+                                                   (ma_div ? !bgf_busy && !bgd_busy
+                                                           : (!bgf_busy || (main_wr_now && !ma_vec)) && !div_cf)) ||
                                                   (ma_fcmp && fcmp_ok)));
     ma_cpl_on_rsp = (exma.mem_op == MEM_RMW && exma.byte_op != BYTE_TST && ma_second_access) ||
                     (exma.mem_op == MEM_MAC && ma_second_access) ||
@@ -3670,12 +3671,18 @@ wire            ma_div       = exma.inst[3:0] == 4'h3 ||
 wire            ma_vec       = exma.inst[3:0] == 4'hD && exma.inst[7:4] >= 4'hE;
 wire            div_cf       = bgd_busy && (ma_vec || exma.inst[11:8] == bgd_dst[3:0] || exma.inst[7:4] == bgd_dst[3:0] ||
                                             (exma.inst[3:0] == 4'hE && bgd_dst[3:0] == 4'd0));
-wire            fpu_go       = fpu_arith_ma && !fpu_started && !bgf_busy && !ma_div && !div_cf && !ma_fcmp;
+//An operation of the main unit may start in the clock the result before it is written (2026-12-05: a clock sooner;
+//main_wr_now, not FTRV's four): the unit takes it, where it is an operand, from its result register (byp_*, from
+//registered compares a clock ahead), the other operands from its latch (taken in every clock). Not FIPR and FTRV, which
+//read the registers themselves, and not a division (the divider has no such bypass).
+wire            main_wr_now  = bgf_wr && !bgf_dst[5];
+wire            fpu_go       = fpu_arith_ma && !fpu_started && (!bgf_busy || (main_wr_now && !ma_vec)) && !ma_div &&
+                               !div_cf && !ma_fcmp;
 //FCMP/EQ and FCMP/GT (2026-12-05) compare in MA, from the register file's reads, without the unit (it took two clocks
 //there): once no result is in the main unit's background and no division writes one of their registers, all their
 //operands are in the file (fcmp_ok). Their T leaves MA with the packet into the running T (r_t).
 wire            ma_fcmp      = fpu_is_fcmp(exma.inst);
-wire            fcmp_ok      = !bgf_busy && !div_cf;
+wire            fcmp_ok      = (!bgf_busy || main_wr_now) && !div_cf;   //(the written result forwarded: fpu_opnd)
 wire            div_go       = fpu_arith_ma && ma_div && !bgf_busy && !bgd_busy;
 wire            div_bg_go    = !fpu_kill && div_go;
 wire            bgd_kill     = bgd_armed && i_REDIRECT_VALID;
@@ -3690,6 +3697,9 @@ wire            bgf_kill     = bgf_armed && i_REDIRECT_VALID;
 //background), [1] FTRC, [2] FCMP, [3] FTRV's rows
 wire    [3:0]   dbg_ma_fpu   = {ftrv_ma, fpu_is_fcmp(exma.inst), exma.fpu_dst == FPU_DST_FPUL,
                                 fpu_arith_ma && !fpu_started && !fpu_go && !div_go && !(ma_fcmp && fcmp_ok)};
+//Debug only (tb_trace -stall): a clock that waits for a background result in the very clock it is written. [0] an
+//FPU op in MA waiting for a unit, [1] a value reader in ID waiting for a background result
+wire    [1:0]   dbg_gap      = {fpu_bg_hz && (op_bgwr || bgd_wr), dbg_ma_fpu[0] && (op_bgwr || bgd_wr)};
 wire    [3:0]   ma_fn = exma.inst[11:8];
 wire    [3:0]   ma_fm = exma.inst[7:4];
 wire            ma_fb = fpscr_r[21];
@@ -3734,6 +3744,18 @@ wire    [31:0]  fpu_b = fpu_wbf(op_rb, fpu_opnd(op_rb, fr_b, op_bgwr, bgf_dst, f
                                 wb_he, wbf_ea, wbf_ed, wb_ho, wbf_oa, wbf_od);
 wire    [31:0]  fpu_c = fpu_wbf(op_rc, fpu_opnd(op_rc, fr_c, op_bgwr, bgf_dst, fpu_res, fpu_res4),
                                 wb_he, wbf_ea, wbf_ed, wb_ho, wbf_oa, wbf_od);
+//The bypass: an operand of the operation presented now is the main unit's pending single result (registered, for the
+//unit's next clock: if it starts then, in the clock that result is written, the latch has the register's old word)
+logic           byp_a_q, byp_b_q, byp_c_q;
+logic           bgf_wr_q /*verilator public_flat_rd*/;      //(the trace bench: the main result written a clock ago,
+logic   [5:0]   bgf_wq_dst /*verilator public_flat_rd*/;    // and its register)
+always_ff @(posedge i_CLK) begin
+    byp_a_q    <= bgf_busy && !bgf_dst[5] && op_ra == bgf_dst[4:0];
+    byp_b_q    <= bgf_busy && !bgf_dst[5] && op_rb == bgf_dst[4:0];
+    byp_c_q    <= bgf_busy && !bgf_dst[5] && op_rc == bgf_dst[4:0];
+    bgf_wr_q   <= bgf_wr;
+    bgf_wq_dst <= bgf_dst;
+end
 //the operands the units latch from EX may still be a load's or move's in MA (ex_stale): no go from that latch
 wire            ex_stale = !op_ma && exma.valid && exma_wbfwd &&
                            (exma.fpu_dst[3:1] == op_ra[3:1] || exma.fpu_dst[3:1] == op_rb[3:1] ||
@@ -3758,7 +3780,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
     else begin
         //(the packet in MA stays there unless a unit takes it or it is an FCMP comparing; a division's result
         //written this clock is not in the operands the units latch: they read again)
-        fpu_pre <= !fpu_busy && (op_ma ? !fpu_go && !div_go && !(ma_fcmp && fcmp_ok) : ex_advance && !ex_stale) && !bgd_wr;
+        //(the main unit latches in every clock, busy or not)
+        fpu_pre <= (op_ma ? !fpu_go && !div_go && !(ma_fcmp && fcmp_ok) : ex_advance && !ex_stale) && !bgd_wr;
         div_pre <= !div_busy && (op_ma ? !fpu_go && !div_go && !(ma_fcmp && fcmp_ok) : ex_advance && !ex_stale) && !bgd_wr;
     end
 end
@@ -3806,6 +3829,9 @@ sh4_fpu u_fpu (
     .a      (fpu_a),
     .b      (fpu_b),
     .c      (fpu_c),
+    .byp_a  (byp_a_q),
+    .byp_b  (byp_b_q),
+    .byp_c  (byp_c_q),
     .i      (fpul_r),                                                //FPUL (FLOAT)
     .fvn    (fpu_fvn),
     .fvm    (fpu_fvm),
@@ -3826,6 +3852,9 @@ sh4_fpu #(.DIVU(1'b1)) u_fdiv (
     .a      (fpu_a),
     .b      (fpu_b),
     .c      (32'd0),
+    .byp_a  (1'b0),
+    .byp_b  (1'b0),
+    .byp_c  (1'b0),
     .i      (32'd0),
     .fvn    (128'd0),
     .fvm    (128'd0),

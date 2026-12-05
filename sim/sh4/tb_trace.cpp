@@ -432,7 +432,7 @@ static const char *slName[SL_N] = { "issue", "IF/ID empty, cache busy", "IF/ID e
 	"MA waits, MAC", "MA waits, other", "EX waits, cache busy", "EX waits for the bus", "EX waits, delay slot",
 	"other (a taken BT/BF drops the next)" };
 static bool stallStat;
-static u64 maw[5], mawOp[16], fwBgOp[16], valBy[128];	// (by the unit's operation: sh4_fpu.sv's op codes)
+static u64 maw[5], mawOp[16], fwBgOp[16], valBy[128], gapMa, gapId;	// (by the unit's operation: sh4_fpu.sv's op codes)
 static u64 maw_unused;							// MA waits, FPU: the op waits for the unit, FTRV's rows, FCMP, FTRC, other (dbg_ma_fpu)
 static u64 fwBg, fwTrue, fwFalse, fwOther;	// FPU value waits: a background result, a packet ahead writing what ID reads, one
 											// the coarse interlock alone held (none since the exact one), other (dbg_fpu_split, int_pipe.sv)
@@ -560,7 +560,7 @@ static bool isBgArith(u32 op)
 static bool isNaN32(u32 v) { return (v & 0x7F800000) == 0x7F800000 && (v & 0x007FFFFF); }
 // an operation in the background, one a unit: its physical registers (bank << 4 | n; FTRV four), the trace's values after the
 // instruction, and for FIPR / FTRV the chip's (vec), the instruction
-static struct { bool on; int n; int reg[4]; u32 want[4]; bool vec; u32 chip[4]; u32 k; } bgPendU[2];	// the main unit, the divider
+static struct { bool on; int n; int reg[4]; u32 want[4]; bool vec; u32 chip[4]; u32 k; u32 dst; } bgPendU[2];	// the main unit, the divider
 static u64 bgDeferred;			// results checked when written rather than at their instruction
 static size_t rareCur, dmaCur;
 static u64 dmaReads, dmaReadBytes, dmaReadDiff;	// the trace's 'E' records checked
@@ -753,8 +753,12 @@ int main(int argc, char **argv)
 		for (int u = 0; u < 2 && !bgBad; u++)
 		{
 			auto &bgPend = bgPendU[u];
-			const bool uBusy = u ? top->rootp->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgd_busy
-			                     : top->rootp->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgf_busy;
+			// (the main unit's: busy no more, or its result written a clock ago: the next may have started in that clock)
+			const auto *ipq = top->rootp;
+			const bool uBusy = u ? ipq->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgd_busy
+			                     : ipq->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgf_busy &&
+			                       !(ipq->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgf_wr_q &&
+			                         ipq->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__bgf_wq_dst == bgPendU[0].dst);
 			if (!bgPend.on || uBusy) continue;
 			bgPend.on = false;
 			bool &bad = bgBad;
@@ -932,7 +936,7 @@ int main(int argc, char **argv)
 				const bool fipr = (op & 0xF0FF) == 0xF0ED, ftrvOp = (op & 0xF3FF) == 0xF1FD;
 				if (bgBusy && !bgPend.on && isBgArith(op))
 				{
-					bgPend.on = true; bgPend.k = k; bgPend.vec = fipr || ftrvOp; bgPend.n = bgGrp ? 4 : 1;
+					bgPend.on = true; bgPend.k = k; bgPend.vec = fipr || ftrvOp; bgPend.n = bgGrp ? 4 : 1; bgPend.dst = bgDst;
 					for (int j = 0; j < bgPend.n; j++)
 					{
 						const u32 i = bgGrp ? (bgDst & 12) + j : bgDst & 15;
@@ -1074,6 +1078,8 @@ int main(int argc, char **argv)
 			}
 			if (committed >= statFrom && c == SL_HZ_FPU && g(15)) fwBgOp[(h >> 20) & 15]++;
 			if (committed >= statFrom && c == SL_HZ_FPU && g(14)) valBy[(h >> 24) & 127]++;
+			if (committed >= statFrom && c == SL_MA_FPU && (top->dbg_gap & 1)) gapMa++;
+			if (committed >= statFrom && c == SL_HZ_FPU && (top->dbg_gap & 2)) gapId++;
 			if (committed >= statFrom)
 			{
 				stallPc[pc][c]++;
@@ -1258,6 +1264,8 @@ int main(int argc, char **argv)
 						// the writers a value reader waits for (dbg_fpu_val): the reader (ID: stores, STS, FSCA; MA: the
 						// arithmetic), then the kind of writer in EX, MA, WB (- none, L a load or LDS, M a WB move, A arithmetic)
 						static const char kn[4] = { '-', 'L', 'M', 'A' };
+						printf("  waits in the clock a background result is written: an FPU op in MA %llu, a value reader in ID %llu\n",
+							   (unsigned long long)gapMa, (unsigned long long)gapId);
 						printf("  FPU value waits by their writers (reader: EX MA WB):");
 						for (int v = 0; v < 128; v++)
 							if (valBy[v])

@@ -1038,3 +1038,18 @@ latch taken in MA (forwarded too) a clock later instead of at once. FPUL and FPS
 and FTRV (`pd_route.frd_vec`), which read the registers in MA themselves. Clocks against before the day's speed work:
 Knights of Valour -11.4%, Dolphin Blue -6.0%, the Rumble Fish -2.8%, Demolish Fist -2.8%, The Rumble Fish 2 -2.4%,
 Metal Slug 6 -1.3%, KOF XI -0.3% (every recording matches, HS3's bench passes).
+
+## Speed work: an FPU operation starts in the clock the one before it is written (2026-12-05)
+
+An operation waiting in MA for the main unit started the clock after the result before it was written (`bgf_busy`
+cleared then): in busy code that clock was 4.3% of Knights of Valour's, 3.7% of Demolish Fist's, 3.0% of Dolphin
+Blue's, 2.6% of Block Pong-Pong's (`tb_trace -stall`, `dbg_gap`). Now it starts in that clock (`main_wr_now`: the
+main unit's single result written now; not after FTRV's four). `sh4_fpu` latches its operands in every clock, not only
+when idle (they are read only as an operation starts), and where an operand is the result being written it takes the
+unit's result register instead (`byp_a/b/c`, registered in `int_pipe.sv` a clock ahead from the operand's register
+against `bgf_dst`, so only a 2:1 select from flip-flops sits before the multiplier). FCMP compares in that clock too
+(the written result is forwarded into `fpu_a/b`). Not FIPR or FTRV (they read the registers themselves) and not a
+division (the divider has no bypass). The trace bench checks a pending main result when it is written (`bgf_wr_q`),
+the unit no longer going idle between two. Clocks against before the day's speed work: Knights of Valour -12.8%,
+Dolphin Blue -7.7%, Demolish Fist -4.6%, the Rumble Fish -3.6%, The Rumble Fish 2 -3.1%, Metal Slug 6 -1.5%; Block
+Pong-Pong -1.7% against build m (every recording matches, the FPU bench and HS3's bench pass).

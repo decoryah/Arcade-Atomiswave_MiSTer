@@ -40,6 +40,7 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 	input  logic        cancel,
 	input  logic [3:0]  op,
 	input  logic [31:0] a, b, c, i,
+	input  logic        byp_a, byp_b, byp_c,  // take that operand from res (the last result) instead of the latch
 	input  logic [127:0] fvn, fvm,      // FIPR / FTRV: FVn (FR n+0 in bits 31:0) and FVm
 	input  logic [511:0] xmtrx,         // FTRV: XF0-XF15 (XF0 in bits 31:0)
 	output logic        busy,
@@ -70,7 +71,12 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 	                           S_VEC } st_t;
 	st_t         st;
 	logic [3:0]  o;
-	logic [31:0] a_l, b_l, c_l, i_l;      // the operands, latched in every idle clock
+	logic [31:0] a_l, b_l, c_l, i_l;      // the operands, latched in every clock
+	// what the operation starting takes: the latch, or the last result where byp_* says (2026-12-05: an operation can
+	// start in the clock the one before it is done and written, int_pipe.sv; byp_* registered there a clock ahead)
+	wire  [31:0] a_x = byp_a ? res : a_l;
+	wire  [31:0] b_x = byp_b ? res : b_l;
+	wire  [31:0] c_x = byp_c ? res : c_l;
 	logic [3:0]  op_l;
 	// the operations this unit does; any other is taken as an unknown one (never started by int_pipe.sv)
 	wire         op_div = op_l == FDIV || op_l == FSQRT || op_l == FSRRA;
@@ -144,14 +150,15 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 		st_t nx;
 		nx = S_IDLE;
 		done <= 1'b0;
-		if (st == S_IDLE) begin a_l <= a; b_l <= b; c_l <= c; i_l <= i; op_l <= op; end
+		// (in every clock: they are read only as an operation starts, so the next one's can be taken while one works)
+		a_l <= a; b_l <= b; c_l <= c; i_l <= i; op_l <= op;
 		case (st)
 			// S_START's work runs in the idle clocks too, on the latched operands (its registers are free then);
 			// it takes effect when the state moves on: from S_START, or from S_IDLE with go
 			S_IDLE, S_START:
 				begin
 					fp_t A, B, C;
-					A = unpack(a_l); B = unpack(b_l); C = unpack(c_l);
+					A = unpack(a_x); B = unpack(b_x); C = unpack(c_x);
 					o <= op_l;
 					sp <= 1'b0; rst_k <= 1'b0; t <= 1'b0;
 					case (op_k)
@@ -162,8 +169,8 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 							else if (B.inf) begin sp <= 1'b1; spec <= {B.s, 8'hff, 23'd0}; end
 							else if (A.inf) begin sp <= 1'b1; spec <= {as_, 8'hff, 23'd0}; end
 							else if (A.zero && B.zero) begin sp <= 1'b1; spec <= {as_ & B.s, 31'd0}; end
-							else if (A.zero) begin sp <= 1'b1; spec <= {B.s, b_l[30:0]}; end
-							else if (B.zero) begin sp <= 1'b1; spec <= {as_, a_l[30:0]}; end
+							else if (A.zero) begin sp <= 1'b1; spec <= {B.s, b_x[30:0]}; end
+							else if (B.zero) begin sp <= 1'b1; spec <= {as_, a_x[30:0]}; end
 							// the larger magnitude first
 							if ({B.e, B.m} >= {A.e, A.m}) begin
 								xs <= B.s; xe <= {3'd0, B.e}; xm <= {1'b0, B.m, 26'd0};
@@ -193,7 +200,7 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 								else if (A.inf || C.inf) begin sp <= 1'b1; spec <= {ps, 8'hff, 23'd0}; end
 								else if (B.inf) begin sp <= 1'b1; spec <= {B.s, 8'hff, 23'd0}; end
 								else if ((A.zero || C.zero) && B.zero) begin sp <= 1'b1; spec <= {ps & B.s, 31'd0}; end
-								else if (A.zero || C.zero) begin sp <= 1'b1; spec <= {B.s, b_l[30:0]}; end
+								else if (A.zero || C.zero) begin sp <= 1'b1; spec <= {B.s, b_x[30:0]}; end
 								// the product with its leading one at bit 49, as b's: the two then compare by exponent
 								// and magnitude, and the sum's carry fits
 								pr = 48'(C.m) * 48'(A.m);
@@ -257,14 +264,14 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 						end
 						FCMPEQ, FCMPGT: begin
 							logic eq, gt;
-							eq = !A.nan && !B.nan && ((A.zero && B.zero) || (a_l == b_l));
+							eq = !A.nan && !B.nan && ((A.zero && B.zero) || (a_x == b_x));
 							// b > a, with zeros equal and denormals as zero
 							gt = 1'b0;
 							if (!A.nan && !B.nan && !(A.zero && B.zero)) begin
 								if (B.zero) gt = A.s;
 								else if (A.zero) gt = !B.s;
 								else if (B.s != A.s) gt = !B.s;
-								else gt = B.s ? (b_l[30:0] < a_l[30:0]) : (b_l[30:0] > a_l[30:0]);
+								else gt = B.s ? (b_x[30:0] < a_x[30:0]) : (b_x[30:0] > a_x[30:0]);
 							end
 							t <= (op_l == FCMPEQ) ? eq : gt;
 							sp <= 1'b1; spec <= 32'd0;
@@ -388,10 +395,10 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 	wire use_a = !(op == FSQRT || op == FSRRA || op == FLOAT);
 	wire use_b = !(op == FTRC || op == FLOAT);
 	always_ff @(posedge clk)
-		if (!rst && !cancel && go_now && ((use_a && a_l != a) || (use_b && b_l != b) || (op == FMAC && c_l != c) ||
+		if (!rst && !cancel && go_now && ((use_a && a_x != a) || (use_b && b_x != b) || (op == FMAC && c_x != c) ||
 		                                  (op == FLOAT && i_l != i) || op_l != op))
 			$fatal(1, "sh4_fpu: go with operands that changed (op %0d: a %08x/%08x b %08x/%08x c %08x/%08x i %08x/%08x)",
-			       op, a_l, a, b_l, b, c_l, c, i_l, i);
+			       op, a_x, a, b_x, b, c_x, c, i_l, i);
 `endif
 
 endmodule
