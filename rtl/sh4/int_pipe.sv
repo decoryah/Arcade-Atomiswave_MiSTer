@@ -769,16 +769,42 @@ wire            wb_int  = mawb.fpu_op == FOP_INT;
 wire            wb_fmov = mawb.inst[3:0] == 4'hC;           //FOP_INT: FMOV FRm,FRn; else the F.D group by wb_fm
 wire            fw_hold = wb_valid && !mawb.fault && mawb.fpu_op == FOP_DATA && !mawb.fpu_dst[5];
 wire            fw_wb   = fpu_commit && mawb.fpu_op == FOP_DATA && !mawb.fpu_dst[5];
-wire            wi_e    = wb_fmov ? (wb_sz || !wb_fn[0]) :
-                          ((wb_fm == 4'h0 || wb_fm == 4'h4) && !wb_fn[0]) || (wb_fm == 4'h5 && (wb_pr || !wb_fn[0])) ||
-                          ((wb_fm == 4'h8 || wb_fm == 4'h9) && !wb_pr && !wb_fn[0]);
-wire            wi_o    = wb_fmov ? (wb_sz || wb_fn[0]) :
-                          ((wb_fm == 4'h0 || wb_fm == 4'h4) && wb_fn[0]) || (wb_fm == 4'h5 && !wb_pr && wb_fn[0]) ||
-                          ((wb_fm == 4'h8 || wb_fm == 4'h9) && !wb_pr && wb_fn[0]);
-wire            wb_he   = wb_valid && !mawb.fault && ((mawb.fpu_op == FOP_DATA && !mawb.fpu_dst[5] && !mawb.fpu_dst[0]) ||
-                                                      (wb_int && wi_e));
-wire            wb_ho   = wb_valid && !mawb.fault && ((mawb.fpu_op == FOP_DATA && !mawb.fpu_dst[5] && mawb.fpu_dst[0]) ||
-                                                      (wb_int && wi_o));
+//A FOP_INT move's halves (odd: the odd half), from its opcode and FPSCR's SZ and PR
+function automatic logic fwi_half(input logic [15:0] inst, input logic sz, input logic pr, input logic odd);
+    logic [3:0] fn, fm;
+    fn = inst[11:8]; fm = inst[7:4];
+    if(inst[3:0] == 4'hC) fwi_half = sz || (fn[0] == odd);                     //FMOV FRm,FRn: a pair with SZ = 1
+    else if(fm == 4'h5)   fwi_half = odd ? (!pr && fn[0]) : (pr || !fn[0]);    //FABS: DRn's first with PR = 1
+    else fwi_half = (fm == 4'h0 || fm == 4'h4 || ((fm == 4'h8 || fm == 4'h9) && !pr)) && fn[0] == odd;
+endfunction
+//WB's writes into the halves come decoded with the packet (2026-12-05: mawb.fw_*, set as it leaves MA): the decode of
+//WB's opcode and FPU fields sat between mawb and the background write (op_bgwr, bgf_wr), and so before the operands of
+//an FCMP in MA, its T, the running T (73.6 MHz worst paths), and since 86f7325 before MA's completion. The decode
+//takes SZ and PR as they will be in WB (fw_sz, fw_pr): an FSCHG or LDS ...,FPSCR committing in WB as the packet leaves
+//MA changes them, and an FPU register move does not wait for it in ID (FMOV FR1,FR0 right after an FSCHG). A commit
+//the redirect drops takes the packet with it, so its own late terms stay out.
+wire            wb_fpscr_ld = wb_valid && !mawb.fault && mawb.fpu_op == FOP_DATA && mawb.fpu_dst[5] && mawb.fpu_dst[0];
+wire            wb_fschg    = wb_valid && !mawb.fault && wb_int && !wb_fmov && wb_fm == 4'hF && wb_fn == 4'h3;
+wire            fw_sz   = wb_fpscr_ld ? mawb.gpr0_data[20] : wb_fschg ? !wb_sz : wb_sz;
+wire            fw_pr   = wb_fpscr_ld ? mawb.gpr0_data[19] : wb_pr;
+wire            wi_e    = mawb.fw_ie;
+wire            wi_o    = mawb.fw_io;
+wire            wb_he   = wb_valid && mawb.fw_he;
+wire            wb_ho   = wb_valid && mawb.fw_ho;
+wire            wb_pair = mawb.fw_pair;     //FMOV FRm,FRn with SZ = 1: a pair of halves
+// synthesis translate_off
+always_ff @(posedge i_CLK) begin
+    if(i_RST_n && wb_valid && !mawb.fault &&
+       ((wb_int && (mawb.fw_ie !== fwi_half(mawb.inst, wb_sz, wb_pr, 1'b0) ||
+                    mawb.fw_io !== fwi_half(mawb.inst, wb_sz, wb_pr, 1'b1) ||
+                    mawb.fw_pair !== (wb_fmov && wb_sz))) ||
+        mawb.fw_he !== ((mawb.fpu_op == FOP_DATA && !mawb.fpu_dst[5] && !mawb.fpu_dst[0]) ||
+                        (wb_int && fwi_half(mawb.inst, wb_sz, wb_pr, 1'b0))) ||
+        mawb.fw_ho !== ((mawb.fpu_op == FOP_DATA && !mawb.fpu_dst[5] && mawb.fpu_dst[0]) ||
+                        (wb_int && fwi_half(mawb.inst, wb_sz, wb_pr, 1'b1)))))
+        $fatal(1, "WB's FPU write decode taken in MA differs from WB's own: inst=%04x", mawb.inst);
+end
+// synthesis translate_on
 wire            bg_rdy  = bgf_ready || (fpu_done && bgf_busy && !bgf_armed);
 logic           fr4_ph;                 //FTRV's first two results written, the other two next
 wire            bg_free = bgf_dst[5] ? !wb_he && !wb_ho : bgf_dst[0] ? !wb_ho : !wb_he;
@@ -788,7 +814,7 @@ wire            fr4_go  = bg_rdy && bg_free && bgf_dst[5] && !fr4_ph;
 wire            bgd_rdy = bgd_ready || (div_done && bgd_busy && !bgd_armed);
 assign          bgd_wr  = bgd_rdy && (bgd_dst[0] ? !wb_ho : !wb_he) && !bg_rdy;
 //WB's moves read their source through the file's move port: an entry of each half (a pair's two, or one register)
-wire    [3:0]   mv_en   = (wb_fmov && wb_sz) ? {wb_fr ^ wb_fm[0], wb_fm[3:1]} : wb_fmov ? {wb_fr, wb_fm[3:1]} :
+wire    [3:0]   mv_en   = wb_pair ? {wb_fr ^ wb_fm[0], wb_fm[3:1]} : wb_fmov ? {wb_fr, wb_fm[3:1]} :
                           {wb_fr, wb_fn[3:1]};
 wire    [31:0]  mv_src  = (wb_fmov ? wb_fm[0] : wb_fn[0] && !(wb_fm == 4'h5 && wb_pr)) ? fr_mv_o : fr_mv_e;
 //WB's words into the halves this clock, as the write below takes them, from the packet's registered fields (wb_he,
@@ -809,7 +835,7 @@ always_comb begin
     if(mawb.fpu_op == FOP_DATA) begin
         wbf_ea = {wb_fr ^ mawb.fpu_dst[4], mawb.fpu_dst[3:1]}; wbf_ed = mawb.gpr0_data; wbf_od = mawb.gpr0_data;
     end
-    else if(wb_fmov && wb_sz) begin
+    else if(wb_pair) begin
         wbf_ea = {wb_fr ^ wb_fn[0], wb_fn[3:1]}; wbf_ed = fr_mv_e; wbf_od = fr_mv_o;
     end
     else begin
@@ -840,7 +866,7 @@ always_comb begin
         else                begin fr_e_we = 1'b1; fr_e_wa = {wb_fr ^ mawb.fpu_dst[4], mawb.fpu_dst[3:1]}; fr_e_wd = mawb.gpr0_data; end
     end
     if(fpu_commit && wb_int) begin
-        if(wb_fmov && wb_sz) begin
+        if(wb_pair) begin
             //FMOV with SZ = 1: a pair, bit 0 of each field picking XD (the other bank)
             fr_e_we = 1'b1; fr_e_wa = {wb_fr ^ wb_fn[0], wb_fn[3:1]}; fr_e_wd = fr_mv_e;
             fr_o_we = 1'b1; fr_o_wa = {wb_fr ^ wb_fn[0], wb_fn[3:1]}; fr_o_wd = fr_mv_o;
@@ -3381,6 +3407,24 @@ end
 //the coming r_bank1), so the registered ids equal the old live pd_qualify(ifid, r_bank1)
 //recompute EVERY cycle - the ifid.inst -> id -> dst-compare -> sel legs (fit9/10
 //ifid.inst -> idex.src class) now launch from these flops. Sim-asserted below.
+//Per-arm LATE SELECT (2026-12-05), as the GPR read addresses above: each arm's ids from its OWN inst/pd (pair and
+//hold arms registered, the response arm the live fetch), kept apart, so pair_serve/ifid_ld (the advance loop:
+//idex_allow, the cache hit resolve) cross one 3:1 mux at the flops instead of the nx mux, the id maps and the
+//qualify mux. The common tail of the 73.6 MHz worst CPU paths (the IMASK interrupt accept, the T-driven early branch
+//target, through early_d_req_valid -> idex_allow -> ifid_ld -> hz_*_id) ended there, 1-2 ns of it after ifid_ld.
+function automatic logic [4:0] hz_id_of(input pd_src_sel_t sel, input logic [15:0] inst, input logic b1);
+    hz_id_of = pd_qualify(sel, active_gpr_id(inst[11:8], b1), active_gpr_id(inst[7:4], b1),
+                          active_gpr_id(4'd0, b1), inactive_bank_id(inst[6:4], b1));
+endfunction
+(* keep *) wire [4:0] hz_a_pair  = hz_id_of(pair_pd.a_sel,   pair_inst,  bank1_nx);
+(* keep *) wire [4:0] hz_b_pair  = hz_id_of(pair_pd.b_sel,   pair_inst,  bank1_nx);
+(* keep *) wire [4:0] hz_st_pair = hz_id_of(pair_pd.st_sel,  pair_inst,  bank1_nx);
+(* keep *) wire [4:0] hz_a_rsp   = hz_id_of(pd_fetch.a_sel,  i_rsp_inst, bank1_nx);
+(* keep *) wire [4:0] hz_b_rsp   = hz_id_of(pd_fetch.b_sel,  i_rsp_inst, bank1_nx);
+(* keep *) wire [4:0] hz_st_rsp  = hz_id_of(pd_fetch.st_sel, i_rsp_inst, bank1_nx);
+(* keep *) wire [4:0] hz_a_hold  = hz_id_of(ifid.pd.a_sel,   ifid.inst,  bank1_nx);
+(* keep *) wire [4:0] hz_b_hold  = hz_id_of(ifid.pd.b_sel,   ifid.inst,  bank1_nx);
+(* keep *) wire [4:0] hz_st_hold = hz_id_of(ifid.pd.st_sel,  ifid.inst,  bank1_nx);
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) begin
         //= pd_qualify of the all-zero IF/ID under the reset bank (MD=RB=1): R0_BANK1.
@@ -3389,11 +3433,24 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         hz_st_id <= 5'd8;
     end
     else begin if(cen) begin
-        hz_a_id  <= pd_qualify(nx_pd.a_sel,  nx_n_id, nx_m_id, nx_r0_id, nx_bank_id);
-        hz_b_id  <= pd_qualify(nx_pd.b_sel,  nx_n_id, nx_m_id, nx_r0_id, nx_bank_id);
-        hz_st_id <= pd_qualify(nx_pd.st_sel, nx_n_id, nx_m_id, nx_r0_id, nx_bank_id);
+        hz_a_id  <= pair_serve ? hz_a_pair  : ifid_ld ? hz_a_rsp  : hz_a_hold;
+        hz_b_id  <= pair_serve ? hz_b_pair  : ifid_ld ? hz_b_rsp  : hz_b_hold;
+        hz_st_id <= pair_serve ? hz_st_pair : ifid_ld ? hz_st_rsp : hz_st_hold;
     end end
 end
+// synthesis translate_off
+//the per-arm composition against the shared-mux original, every clock
+always_ff @(posedge i_CLK) begin
+    if(i_RST_n && cen &&
+       ((pair_serve ? hz_a_pair : ifid_ld ? hz_a_rsp : hz_a_hold) !==
+            pd_qualify(nx_pd.a_sel,  nx_n_id, nx_m_id, nx_r0_id, nx_bank_id) ||
+        (pair_serve ? hz_b_pair : ifid_ld ? hz_b_rsp : hz_b_hold) !==
+            pd_qualify(nx_pd.b_sel,  nx_n_id, nx_m_id, nx_r0_id, nx_bank_id) ||
+        (pair_serve ? hz_st_pair : ifid_ld ? hz_st_rsp : hz_st_hold) !==
+            pd_qualify(nx_pd.st_sel, nx_n_id, nx_m_id, nx_r0_id, nx_bank_id)))
+        $fatal(1, "hz_* late select differs from the shared-mux original");
+end
+// synthesis translate_on
 
 //Request-valid for the EX primary access (the exma_allow leg carries the live response).
 assign  early_d_req_valid  = early_d_req_base && exma_allow;
@@ -3645,6 +3702,17 @@ always_comb begin
         ma_result.gpr1_we     = 1'b0;
         ma_result.fpu_op      = FOP_NONE;
     end
+    //SH-4 port: WB's FPU register writes decoded as the packet leaves MA, SZ and PR as WB will have them (fw_sz, fw_pr)
+    //SH-4 port: WB's FPU register writes decoded here, as the packet leaves MA (SZ and PR as they will be there: fw_sz, fw_pr)
+    ma_result.fw_pair = exma.inst[3:0] == 4'hC && fw_sz;
+    ma_result.fw_ie   = fwi_half(exma.inst, fw_sz, fw_pr, 1'b0);
+    ma_result.fw_io   = fwi_half(exma.inst, fw_sz, fw_pr, 1'b1);
+    ma_result.fw_he   = !ma_result.fault &&
+                        ((ma_result.fpu_op == FOP_DATA && !ma_result.fpu_dst[5] && !ma_result.fpu_dst[0]) ||
+                         (ma_result.fpu_op == FOP_INT && ma_result.fw_ie));
+    ma_result.fw_ho   = !ma_result.fault &&
+                        ((ma_result.fpu_op == FOP_DATA && !ma_result.fpu_dst[5] && ma_result.fpu_dst[0]) ||
+                         (ma_result.fpu_op == FOP_INT && ma_result.fw_io));
 end
 
 ///////////////////////////////////////////////////////////

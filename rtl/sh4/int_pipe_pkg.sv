@@ -470,6 +470,10 @@ typedef struct packed {
     fpu_op_t        fpu_op;         //SH-4 port: FPU-state write committed here (data in gpr0_data)
     logic   [5:0]   fpu_dst;
     logic           fpu_first;
+    //SH-4 port: WB's writes into the FPU register halves, decoded as the packet leaves MA (int_pipe.sv, timing)
+    logic           fw_pair;        //FMOV FRm,FRn with SZ = 1
+    logic           fw_ie, fw_io;   //a FOP_INT move's even / odd half
+    logic           fw_he, fw_ho;   //the halves WB writes: FOP_DATA's register or a FOP_INT move's (not faulted)
 
     //Retirement events for external state control
     logic           event_trapa;

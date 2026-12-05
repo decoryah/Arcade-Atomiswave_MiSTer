@@ -1064,3 +1064,31 @@ since stores and operations now take it from there (the store queues' transfers 
 against before the day's speed work: Knights of Valour -13.4%, Dolphin Blue -8.4%, Demolish Fist -4.9%, the Rumble
 Fish -4.0%, The Rumble Fish 2 -3.5%, Metal Slug 6 -1.7%; Block Pong-Pong -2.2% against build m (every recording
 matches, HS3's bench passes).
+
+## Timing: the hazard ids and WB's FPU write decode off the advance loop (2026-12-05)
+
+A larger design built around the same CPU as build `m` (the FPU interlock by register, FCMP in MA, the divider of
+its own, a load's word into the arithmetic) froze most of its games at 115.7 MHz on the MMS2 in one placement (0.32 ns
+to spare at 73.6 MHz) where the same design without that work ran all of them; build `m`'s own seed 4 (0.30 ns short)
+ran all 27 games. That placement's worst CPU paths shared one tail: the interrupt accept (SR's IMASK against the
+request's level), or the running T through the early branch target and the AGU, into `early_d_req_valid` ->
+`idex_allow` -> the IF/ID load (`ifid_ld`) -> the next instruction's predecode (`nx_pd`) -> the hazard ids `hz_a_id`, `hz_st_id`,
+mostly routing (1.1 to 2.0 ns a hop). Next came the mode decode of WB's packet (`mawb.fpu_op`, the halves it writes)
+-> the background write (`op_bgwr`) -> an FCMP's operands in MA -> its compare -> T -> the running T: 13 levels.
+
+- **The hazard ids** (`hz_a_id`, `hz_b_id`, `hz_st_id`) are a late select of three arms, each computed from its own
+  instruction and predecode (the pair slot's and IF/ID's registered, the fetch response's live), kept apart
+  (`hz_*_pair`, `hz_*_rsp`, `hz_*_hold`): `pair_serve` and `ifid_ld` now cross one 3:1 multiplexer at the flip-flops
+  instead of the next-instruction multiplexer, the register maps and the source select, as the register file's read
+  addresses already did. Simulation checks it against the old form every clock.
+- **WB's FPU register writes** come decoded with the packet (`mawb.fw_he`, `fw_ho`, `fw_ie`, `fw_io`, `fw_pair`, set
+  as it leaves MA), so the background write, its forwarding into the operands and the divider's write read flip-flops
+  instead of the opcode decode. SZ and PR are taken as WB will have them (`fw_sz`, `fw_pr`): a register move does not
+  wait in ID for an FSCHG or an LDS ...,FPSCR ahead of it (the trace bench's first run stopped at FMOV FR1,FR0 right
+  behind an FSCHG when MA's FPSCR was used). Simulation checks the decode against WB's own every clock.
+
+Both are the same logic as before: HS3's bench passes (122 tests); of the 39 recordings on disk 35 retire and match
+in the same clocks as before (Block Pong-Pong 3,703,438, Demolish Fist 3,944,708), and the other four stop where the
+CPU before stops, in the same clock (Dolphin Blue's `f1426` and Knights of Valour's `f1999` after 15 instructions, on
+a value read at their start; KOF XI's and Samurai Shodown VI's `f2950` an instruction or two before their end; their
+`b`, `e` and `q` recordings match).
