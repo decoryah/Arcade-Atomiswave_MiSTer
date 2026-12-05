@@ -411,6 +411,7 @@ typedef struct packed {
     fpu_op_t        fpu_op;         //SH-4 port: FPU-state write at WB (data in gpr0_data)
     logic   [5:0]   fpu_dst;
     logic           fpu_first;
+    logic   [1:0]   fv_m;           //the FV the file's fvm port reads in MA: FIPR's FVm, an FCMP's FRm's (int_pipe.sv)
 
     //CPU-state events
     logic           event_trapa;

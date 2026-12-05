@@ -1092,3 +1092,33 @@ in the same clocks as before (Block Pong-Pong 3,703,438, Demolish Fist 3,944,708
 CPU before stops, in the same clock (Dolphin Blue's `f1426` and Knights of Valour's `f1999` after 15 instructions, on
 a value read at their start; KOF XI's and Samurai Shodown VI's `f2950` an instruction or two before their end; their
 `b`, `e` and `q` recordings match).
+
+## Timing: the running T's writers (2026-12-05)
+
+Build `p` (seed 1; its CPU is the one before the section above) missed the CPU clock by 0.48 ns at 73.6 MHz. Of its
+300 worst CPU paths, 299 end at the running T (`r_t` and its copies `r_t_agu`, `r_t_idx`), down to -0.18 ns, along two
+routes; the paths the section above rearranged had 0.10 to 0.17 ns to spare in that placement.
+
+- **An EX compare:** a forwarded operand (`fwd_wbsel_a`) -> CMP/HS, HI, GE or GT, built as four levels of gates ->
+  the CEU's case -> the T selector's priority (two levels) -> the register's choice among its writers (two levels):
+  5.7 ns after the comparison.
+- **An FCMP in MA:** whether MA's packet is FPU arithmetic (`op_ma`) -> the scalar read port's register numbers
+  (`op_i`, `op_ra`: MA's instruction or EX's, then FTRC's case) -> the forward of a result written this clock (its
+  register compared) -> the operand -> the compare -> T.
+
+The changes:
+
+- **EX's T:** the four magnitude compares come from two subtractions on the carry chain (the borrow of a - b is
+  a < b, of b - a is a > b; a signed compare is the unsigned one turned over when the signs differ) and one gate
+  (`t_mag`). The register's input chooses it last (`r_t_d`). One gate before it come EX's other T (`t_ex_rest`: the
+  selector as it was, with the CEU's other compares) and an FCMP's (`fcmp_t`), and before those the other writers
+  (`t_base`: a redirect's resync, RTE's SSR.T, a byte RMW in MA, a drained pipeline's SR.T). The order of priority
+  is the one the statements had.
+- **An FCMP's operands** come through the register file's vector ports (FIPR's), whose register numbers are
+  flip-flops: FRn is FVn's word `inst[9:8]`; FVm's number is `exma.fv_m` (set as the packet leaves EX: FIPR's
+  `inst[9:8]`, an FCMP's `inst[7:6]`) and FRm its word `inst[5:4]`. The forwards are the scalar port's: the main
+  unit's single result (an FCMP never compares while a vector result waits) and WB's write.
+
+The same logic as before: simulation checks EX's T against the selector, the register's next value against the old
+statements and an FCMP's operands against the scalar port's, every clock. HS3's bench passes (122 tests), and all 39
+recordings end as with the CPU before, in the same clocks (35 retire and match, the same four stop).

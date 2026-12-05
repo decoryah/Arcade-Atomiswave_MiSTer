@@ -2628,6 +2628,39 @@ always_comb begin
     else                alu_t_value = idex.t_decode_value;
 end
 
+//EX's T as the running T takes it (2026-12-05). Build p's worst CPU paths ran from a forwarded operand through a
+//CMP/HS, HI, GE or GT, the CEU's case and the selector above into r_t: five gates after the comparison. The four
+//magnitude compares come here from two subtractions on the carry chain (the borrow of a - b is a < b, of b - a is
+//a > b, unsigned; a signed compare is the unsigned one turned over when the signs differ) and one gate (t_mag), which
+//the register's input chooses last (r_t_d). Every other T from EX (t_ex_rest) is the selector above with the CEU's
+//other compares (ceu_rest). alu_t_value stays as the reference the simulation checks t_ex against.
+wire    [32:0]  cmp_ab  = {1'b0, ex_a} - {1'b0, ex_b};
+wire    [32:0]  cmp_ba  = {1'b0, ex_b} - {1'b0, ex_a};
+wire            cmp_mag = idex.alu_op == ALU_CMP_HS || idex.alu_op == ALU_CMP_HI ||
+                          idex.alu_op == ALU_CMP_GE || idex.alu_op == ALU_CMP_GT;
+wire            cmp_gt  = idex.alu_op == ALU_CMP_HI || idex.alu_op == ALU_CMP_GT;
+wire            cmp_sgn = idex.alu_op == ALU_CMP_GE || idex.alu_op == ALU_CMP_GT;
+(* keep *) wire t_mag   = (cmp_gt ? cmp_ba[32] : !cmp_ab[32]) ^ (cmp_sgn && (ex_a[31] ^ ex_b[31]));
+logic           ceu_rest, t_ex_rest_c;
+always_comb begin
+    case(idex.alu_op)
+        ALU_TST:     ceu_rest = (ex_a & ex_b) == 32'd0;
+        ALU_CMP_EQ:  ceu_rest = ex_a == ex_b;
+        ALU_CMP_PZ:  ceu_rest = !ex_a[31];
+        ALU_CMP_PL:  ceu_rest = !ex_a[31] && ex_a != 32'd0;
+        ALU_CMP_STR: ceu_rest = (ex_a[31:24] == ex_b[31:24]) || (ex_a[23:16] == ex_b[23:16]) ||
+                                (ex_a[15:8] == ex_b[15:8]) || (ex_a[7:0] == ex_b[7:0]);
+        default:     ceu_rest = 1'b0;
+    endcase
+    if(arith_t_we)      t_ex_rest_c = arith_t_value;
+    else if(shift_t_we) t_ex_rest_c = shift_t_value;
+    else if(ceu_t_we)   t_ex_rest_c = ceu_rest;
+    else if(div_t_we)   t_ex_rest_c = div_t_value;
+    else                t_ex_rest_c = idex.t_decode_value;
+end
+(* keep *) wire t_ex_rest = t_ex_rest_c;
+wire            t_ex    = cmp_mag ? t_mag : t_ex_rest;
+
 always_comb begin
     //Address modes implement manual table 2.2, pp.28-31.
     case(idex.mem_size)
@@ -2958,6 +2991,7 @@ always_comb begin
     ex_result.dbr           = idex.branch_delayed ||    //interrupt-defer marker (pair atomicity)
                               idex.fpu_first;           //SH-4 port: also the first half of a pair FMOV
     ex_result.fpu_first     = idex.fpu_first;
+    ex_result.fv_m          = idex.inst[3] ? idex.inst[9:8] : idex.inst[7:6];  //FIPR (..1101): FVm; FCMP (..010x): FRm's
     ex_result.nd_taken      = idex.branch_op != BR_NONE && !idex.branch_delayed &&
                               branch_taken;         //commit successor = redirect target
     ex_result.pair_taken    = idex.pair_taken;      //taken-pair slot marker (see arch_next_pc)
@@ -2977,7 +3011,7 @@ always_comb begin
     ex_result.ctrl_dst      = idex.ctrl_dst;
     ex_result.ctrl_data     = alu_result;
     ex_result.t_we          = alu_t_we;
-    ex_result.t_data        = alu_t_value;
+    ex_result.t_data        = t_ex;
     ex_result.s_we          = idex.s_write_decode;
     ex_result.s_data        = idex.s_decode_value;
     ex_result.mq_we         = div_mq_we;
@@ -3851,7 +3885,7 @@ function automatic logic fcmp_res(input logic [31:0] a, input logic [31:0] b, in
     else if(b[31] != a[31]) fcmp_res = !b[31];
     else              fcmp_res = b[31] ? (b[30:0] < a[30:0]) : (b[30:0] > a[30:0]);
 endfunction
-wire            fcmp_t = fcmp_res(fpu_a, fpu_b, exma.inst[0]);
+//(an FCMP's own operands, fc_a and fc_b, are below the vector ports they come from)
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) begin fpu_pre <= 1'b0; div_pre <= 1'b0; end
     else begin
@@ -3881,9 +3915,27 @@ always_comb begin
 end
 //FIPR / FTRV operands: FVn and FVm of the current bank (inst[11:10], inst[9:8]), XMTRX the other bank
 wire    [1:0]   ma_vn = exma.inst[11:10];
-wire    [1:0]   ma_vm = exma.inst[9:8];
+wire    [1:0]   ma_vm = exma.fv_m;              //(inst[9:8] for FIPR, inst[7:6] for an FCMP)
 wire    [127:0] fpu_fvn = fr_fvn;
 wire    [127:0] fpu_fvm = fr_fvm;
+//An FCMP's operands (2026-12-05) come through these two ports: FRn is FVn's word inst[9:8], FRm the word inst[5:4]
+//of the FV that exma.fv_m names, and both ports' numbers are registers. The scalar port's op_ra / op_rb are the same
+//registers whenever an FCMP compares (op_ma), but two gates later (MA's instruction or EX's, then FTRC's case), and
+//build p's worst FCMP paths ran through them into r_t. The two writes of this clock forwarded as fpu_a has them:
+//the main unit's single result (fpu_opnd; an FCMP never compares while a vector result waits: fcmp_ok) and WB's.
+wire    [4:0]   fc_ra = {ma_fb, ma_fm};
+wire    [4:0]   fc_rb = {ma_fb, ma_fn};
+wire    [31:0]  fc_a  = fpu_wbf(fc_ra, fpu_opnd(fc_ra, fpu_fvm[32 * ma_fm[1:0] +: 32], op_bgwr && !bgf_dst[5], bgf_dst,
+                                                fpu_res, 128'd0), wb_he, wbf_ea, wbf_ed, wb_ho, wbf_oa, wbf_od);
+wire    [31:0]  fc_b  = fpu_wbf(fc_rb, fpu_opnd(fc_rb, fpu_fvn[32 * ma_fn[1:0] +: 32], op_bgwr && !bgf_dst[5], bgf_dst,
+                                                fpu_res, 128'd0), wb_he, wbf_ea, wbf_ed, wb_ho, wbf_oa, wbf_od);
+wire            fcmp_t = fcmp_res(fc_a, fc_b, exma.inst[0]);
+// synthesis translate_off
+always_ff @(posedge i_CLK) begin
+    if(i_RST_n && fpu_arith_ma && ma_fcmp && fcmp_ok && (fc_a !== fpu_a || fc_b !== fpu_b))
+        $fatal(1, "an FCMP's operands through the vector ports differ from the scalar port's: inst=%04x", exma.inst);
+end
+// synthesis translate_on
 //XMTRX: the file gives one row a clock, the row FTRV reads (sh4_fvec.sv's row_now: 0 in its start clock, then 1, 2,
 //3 in the three it holds MA after: fv_n + 1), put at every row's place of the matrix the unit takes
 wire    [1:0]   fv_row = fpu_started ? fv_n + 2'd1 : 2'd0;
@@ -4167,8 +4219,6 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         idex_br_dslot_idx <= 1'b0;
         agu_base_own     <= 1'b0;
         tgt_fired_q      <= 1'b0;
-        r_t_agu          <= 1'b0;
-        r_t_idx          <= 1'b0;
         ifid_valid_agu   <= 1'b0;
         ifid_valid_idx   <= 1'b0;
         exma.valid        <= 1'b0;
@@ -4266,7 +4316,6 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         mac_armed         <= 1'b0;
         agu_base_q        <= 32'd0;
         au_addend_q       <= 32'd0;
-        r_t             <= 1'b0;   //running SR.T flag; reset matches SR.T=0
         r_s             <= 1'b0;   //running SR.S flag; resyncs to committed SR on first drain
         r_m             <= 1'b0;   //running SR.M flag; resyncs to committed SR on first drain
         r_q             <= 1'b0;   //running SR.Q flag; resyncs to committed SR on first drain
@@ -4343,10 +4392,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             exma          <= '0;
             mawb          <= '0;
             fault_hold    <= 1'b0;
-            r_t           <= i_SR[0];   //exception/RTE entry: resync running flags to committed SR
-            r_t_agu       <= i_SR[0];
-            r_t_idx       <= i_SR[0];
-            r_s           <= i_SR[1];   //SR.S
+            r_s           <= i_SR[1];   //SR.S (exception/RTE entry: resync running flags to committed SR)
             r_m           <= i_SR[9];   //SR.M
             r_q           <= i_SR[8];   //SR.Q
             mac_armed         <= 1'b0;  //(u_mac_dsp drops what was not retired: i_CANCEL)
@@ -4441,18 +4487,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 dsp_sat    <= exma.mac_saturate;
             end
 
-            //Running SR.T latch. Each leaving instruction deposits its T at its own boundary
-            //so the next EX reads r_t as a plain register (no forward) and it holds across
-            //bubbles. A drained pipeline (nothing in MA/WB) resyncs to the committed SR.T;
-            //ALU/compare T is known leaving EX; byte-RMW and FCMP T only when leaving MA. Listed
-            //oldest-to-newest so the newest write (EX) wins when several land the same edge.
-            if(!exma.valid && !mawb.valid) begin r_t <= i_SR[0]; r_t_agu <= i_SR[0]; r_t_idx <= i_SR[0]; end
-            if(ma_complete && exma.valid && !exma.fault && !wb_fault_pending &&
-               (exma.mem_op == MEM_RMW || (exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst))) &&
-               ma_result.t_we) begin
-                r_t <= ma_result.t_data; r_t_agu <= ma_result.t_data; r_t_idx <= ma_result.t_data;
-            end
-            if(ex_advance && alu_t_we) begin r_t <= alu_t_value; r_t_agu <= alu_t_value; r_t_idx <= alu_t_value; end
+            //(the running SR.T, r_t and its copies: their own block after this one, r_t_d)
 
             //Running SR.S/M/Q latches - same model as r_t (deposit leaving EX, hold across
             //bubbles, resync to committed SR on drain). SETS/CLRS (S) and DIV0S/DIV0U/DIV1
@@ -4474,7 +4509,6 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             //resync. A same-edge ALU deposit cannot coexist (one packet in EX); a later
             //kill of the RTE heals through the i_REDIRECT_VALID resync above.
             if(ex_advance && idex.event_rte) begin
-                r_t <= i_SSR[0]; r_t_agu <= i_SSR[0]; r_t_idx <= i_SSR[0];
                 r_s <= i_SSR[1];
                 r_m <= i_SSR[9];
                 r_q <= i_SSR[8];
@@ -4808,6 +4842,60 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         else if(tgt_fire)                                   tgt_fired_q <= 1'b1;
     end end
 end
+
+//Running SR.T (r_t, and its copies for the branch's AGU and index clusters). Each leaving instruction deposits its T
+//at its own boundary so the next EX reads r_t as a plain register (no forward), and it holds across bubbles. A drained
+//pipeline (nothing in MA/WB) resyncs to the committed SR.T; ALU/compare T is known leaving EX; byte-RMW and FCMP T only
+//when leaving MA. The newest write wins when several land the same edge: a redirect's resync, then RTE's SSR.T (it
+//deposits at its own EX exit: the manual orders the restore before the delay slot, sw manual 8.2.53 p.241), EX's T,
+//MA's, the drain's.
+//2026-12-05: the choice made in the order the writers' values arrive. An EX magnitude compare's T (t_mag) is chosen
+//last, at the register; before it EX's other T or an FCMP's (t_pre), which come late too; before them the rest (t_base).
+wire            t_rte    = ex_advance && idex.event_rte;
+wire            t_ex_we  = !i_REDIRECT_VALID && !t_rte && ex_advance && alu_t_we;
+wire            t_ma_we  = ma_complete && exma.valid && !exma.fault && !wb_fault_pending && ma_result.t_we;
+wire            t_fc_we  = !i_REDIRECT_VALID && !t_rte && t_ma_we && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst);
+(* keep *) wire t_base   = i_REDIRECT_VALID ? i_SR[0] : t_rte ? i_SSR[0] :
+                           (t_ma_we && exma.mem_op == MEM_RMW) ? ma_result.t_data :
+                           (!exma.valid && !mawb.valid) ? i_SR[0] : r_t;
+(* keep *) wire t_pre    = t_ex_we ? t_ex_rest : t_fc_we ? fcmp_t : t_base;
+(* keep *) wire t_mag_we = t_ex_we && cmp_mag;
+wire            r_t_d    = t_mag_we ? t_mag : t_pre;
+always_ff @(posedge i_CLK or negedge i_RST_n) begin
+    if(!i_RST_n) begin
+        r_t     <= 1'b0;   //reset matches SR.T = 0
+        r_t_agu <= 1'b0;
+        r_t_idx <= 1'b0;
+    end
+    else if(cen) begin
+        r_t     <= r_t_d;
+        r_t_agu <= r_t_d;
+        r_t_idx <= r_t_d;
+    end
+end
+// synthesis translate_off
+//the order above against the original's statements, every clock: EX's T from the selector (alu_t_value), MA's from
+//ma_result (whose FCMP T is fcmp_t: its operands are checked against the scalar port's where they are made)
+logic           r_t_ref;
+always_comb begin
+    r_t_ref = r_t;
+    if(i_REDIRECT_VALID) r_t_ref = i_SR[0];
+    else begin
+        if(!exma.valid && !mawb.valid) r_t_ref = i_SR[0];
+        if(ma_complete && exma.valid && !exma.fault && !wb_fault_pending &&
+           (exma.mem_op == MEM_RMW || (exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst))) && ma_result.t_we)
+            r_t_ref = ma_result.t_data;
+        if(ex_advance && alu_t_we) r_t_ref = alu_t_value;
+        if(ex_advance && idex.event_rte) r_t_ref = i_SSR[0];
+    end
+end
+always_ff @(posedge i_CLK) begin
+    if(i_RST_n && cen && r_t_d !== r_t_ref)
+        $fatal(1, "the running T's next value differs from the original order: r_t_d=%b ref=%b", r_t_d, r_t_ref);
+    if(i_RST_n && cen && ex_advance && alu_t_we && t_ex !== alu_t_value)
+        $fatal(1, "EX's T differs from the selector's: t_ex=%b alu_t_value=%b alu_op=%0d", t_ex, alu_t_value, idex.alu_op);
+end
+// synthesis translate_on
 
 endmodule
 
