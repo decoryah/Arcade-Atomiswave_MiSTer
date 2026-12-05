@@ -5,6 +5,7 @@
 // row parities) and the frame buffer is written out and compared with the tile core bench's picture of the same dump.
 // Also checked: the end-of-list and render-done interrupts, and the background colour fetched from video memory against
 // the dump's first vertex. -again: a second picture right behind the first; -loop, -ahead: pictures a field (see below).
+// -rtt: then a render to texture (FB_W_SOF1 bit 24): its render done raised, the game's picture still the one shown.
 #include "Vtb_pvr_top.h"
 #include "verilated.h"
 #include "ddr3port.h"
@@ -144,12 +145,13 @@ int main(int argc, char **argv)
 	}
 	if (argc < 3) { printf("usage: tb_pvr dump.bin out.ppm [-ref ref.ppm] [-cpu] [-p240]\n"); return 2; }
 	const char *ref = nullptr;
-	bool viaCpu = false, p240 = false, again = false, idle = false, palAfter = false, srLate = false;
+	bool viaCpu = false, p240 = false, again = false, idle = false, palAfter = false, srLate = false, rtt = false;
 	int loopN = 0, loopHalf = 0, aheadN = 0;
 	for (int i = 3; i < argc; i++)
 	{
 		if (!strcmp(argv[i], "-ref")) ref = argv[++i];
 		else if (!strcmp(argv[i], "-again")) again = true;
+		else if (!strcmp(argv[i], "-rtt")) rtt = true;
 		else if (!strcmp(argv[i], "-palafter")) palAfter = true;
 		else if (!strcmp(argv[i], "-srlate")) srLate = true;
 		else if (!strcmp(argv[i], "-idle")) idle = true;
@@ -373,6 +375,25 @@ int main(int argc, char **argv)
 	auto edge = [] { while (!t->vblank) tick(); while (t->vblank) tick(); };
 	auto drawn = [] { return (u32)((t->dbg[3] >> 24) & 0xff); };
 	u32 idleKept = 0, idleCopy = 0;
+	// -rtt: the next picture rendered into texture memory, as Demolish Fist's character select does every other frame
+	// (its render to texture after its picture): render done comes, and the picture shown stays the game's
+	bool rttDone = false; size_t rttShown = 0, rttShownBefore = 0;
+	if (rtt)
+	{
+		rttShownBefore = pendSeq.size();
+		const u32 rd0 = evSeen[2];
+		reg(true, 0x144, 0x80000000);
+		stream();
+		reg(true, 0x060, 0x01000000 | 0x200000);   // FB_W_SOF1: texture memory
+		reg(true, 0x014, 1);
+		const u64 tr = clocks;
+		while (evSeen[2] == rd0 && clocks - tr < 4000000) tick();
+		rttDone = evSeen[2] != rd0;
+		for (int f = 0; f < 3; f++) edge();
+		while ((t->dbg[1] & 1)) tick();
+		for (int i = 0; i < 200000; i++) tick();
+		rttShown = pendSeq.size();
+	}
 	if (idle)
 	{
 		// eight fields with no STARTRENDER: the picture stays (drawn once, two fields; nothing more is drawn), also
@@ -421,6 +442,12 @@ int main(int argc, char **argv)
 		printf(", again: end-of-list interrupts %u, shown from buffers", eolAgain);
 		for (u32 b : pendSeq) printf(" %u", b);
 		if (!ok) { printf(" WRONG"); rc = 1; }
+	}
+	if (rtt)
+	{
+		const bool ok = rttDone && rttShown == rttShownBefore;
+		printf(", rtt: render done %s, buffers shown %zu -> %zu%s", rttDone ? "yes" : "no", rttShownBefore, rttShown, ok ? "" : " WRONG");
+		if (!ok) rc = 1;
 	}
 	if (ref)
 	{

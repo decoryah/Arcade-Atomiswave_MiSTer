@@ -740,3 +740,19 @@ pixels and every step is 0. Its corners are compared exactly (a far coordinate b
 far values saturate alike). A sprite with a far corner is still left out. `tb_lb`'s random streams now hold such quads
 (some textured, some of two colours, some one corner off by 1,000 pixels), RTL equal to the model; every capture as
 before; the title's fading frame against `r3d`: 286,576 pixels differing, now 0.
+
+## Renders to a texture (2026-12-05)
+
+A render whose STARTRENDER comes with FB_W_SOF1 bit 24 set goes into texture memory, for the game to draw with
+afterwards. The core does not draw such a picture into video memory, and it used to show it like any other: the latest
+STARTRENDER's picture is the one shown. Demolish Fist's character select renders, every other frame, its picture and
+then a texture of its own (4444, 512 x 480 at 0x6DE020: a dark overlay drawn over the picture), so the board showed
+that texture's render, a black screen, while the music played (the owner, 2026-12-05, on every build). A render to a
+texture is now not shown (`holly_pvr.sv`: its buffer is not handed over; render done as before), and the select screen
+is drawn. The texture keeps what the game uploaded there (`../work/board6/mem_dfsel_aero2`, a board grab on the black
+screen: the select picture drawn with that video memory comes out as Flycast's but for a faint overlay). `tb_pvr -rtt`:
+a picture, then a render to a texture: render done comes and the picture stays shown (the old RTL showed the second).
+
+Maximum Speed's intro (frames 369 to 694 of its start) builds a blurred title in a texture it renders into every other
+frame and draws on the screen, and the texture's render reads its own last picture: without the texture drawn it is
+garbage either way. Drawing a render to a texture into video memory is the next step.

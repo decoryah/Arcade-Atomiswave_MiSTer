@@ -105,6 +105,7 @@ module holly_pvr
 	logic [23:0] sc_rgb;
 	assign rgb = vo_blank ? 24'd0 : sc_rgb;
 	logic [22:0] fb_w_sof1;
+	logic        fb_w_tex;           // FB_W_SOF1 bit 24: the picture goes into texture memory (render to texture)
 	logic [31:0] param_base, isp_backgnd_d, isp_backgnd_t, fpu_shad_scale, spg_hblank_int, spg_vblank_int, spg_control,
 		spg_load, spg_vblank, ta_isp_base;
 	logic [1:0]  pal_ctrl;
@@ -163,7 +164,7 @@ module holly_pvr
 				A_FB_R_SOF1: fb_r_sof1 <= r_wdata;
 				A_FB_R_SOF2: fb_r_sof2 <= r_wdata;
 				A_FB_R_SIZE: fb_r_size <= r_wdata;
-				A_FB_W_SOF1: fb_w_sof1 <= r_wdata[22:0];
+				A_FB_W_SOF1: begin fb_w_sof1 <= r_wdata[22:0]; fb_w_tex <= r_wdata[24]; end
 				A_TA_LIST_INIT: begin list_init <= r_wdata[31]; if (r_wdata[31]) ta_itp <= ta_isp_base[23:0]; end
 				default: ;
 			endcase
@@ -204,7 +205,7 @@ module holly_pvr
 			spg_hblank_int <= 32'h031D_0000; spg_vblank_int <= 32'h0015_0104; spg_control <= '0;
 			spg_load <= 32'h0106_0359; spg_vblank <= 32'h0150_0104; pal_ctrl <= '0; ta_isp_base <= '0; ta_itp <= '0;
 			vo_blank <= 1'b1;
-			fb_r_ctrl <= '0; fb_r_sof1 <= '0; fb_r_sof2 <= '0; fb_r_size <= '0;
+			fb_r_ctrl <= '0; fb_r_sof1 <= '0; fb_r_sof2 <= '0; fb_r_size <= '0; fb_w_tex <= 1'b0;
 			r_ack <= 1'b0;
 		end
 	end
@@ -371,6 +372,10 @@ module holly_pvr
 	logic [21:0] rdcnt;                 // render done: clocks to go
 	logic        rd_run;
 	logic        sr_pend;               // a STARTRENDER waiting for the last to be done
+	// a render to texture (FB_W_SOF1 bit 24 at its STARTRENDER) is not shown: the core does not draw into video memory, and
+	// shown it took the place of the game's picture. Demolish Fist's character select renders to a texture and then
+	// its picture every other frame, the texture's render last: the board showed a black screen (2026-12-05)
+	logic        sr_tex, sr_pend_tex;
 	logic        snap_req_q;
 	wire  [22:0] bg_strip = {param_base[22:20], 20'd0} + {isp_backgnd_t[23:3], 2'd0};
 
@@ -393,7 +398,7 @@ module holly_pvr
 		lb_finish <= 1'b0;
 		ev_ta <= '0;
 		snap_req <= 1'b0;
-		if (startrender && (tst != T_IDLE || ifin)) sr_pend <= 1'b1;
+		if (startrender && (tst != T_IDLE || ifin)) begin sr_pend <= 1'b1; sr_pend_tex <= fb_w_tex; end
 		if (lb_eol)
 			case (lb_eol_list)
 				3'd0: ev_ta[7] <= 1'b1;
@@ -453,6 +458,7 @@ module holly_pvr
 				begin
 					logic [21:0] d;
 					sr_pend <= 1'b0;
+					sr_tex <= startrender ? fb_w_tex : sr_pend_tex;
 					rb_ok <= 1'b0;
 					d = wdel;
 					for (int b = 0; b < 4; b++)
@@ -522,7 +528,7 @@ module holly_pvr
 				if (bias_done) begin bg_depth[rb] <= bias_q; tst <= T_SHOW; end
 			T_SHOW:
 			begin
-				pend <= rb; have_pend <= 1'b1;
+				if (!sr_tex) begin pend <= rb; have_pend <= 1'b1; end
 				snap_req <= 1'b1;
 				tst <= T_IDLE;
 			end
@@ -737,7 +743,7 @@ module holly_pvr
 	logic [1:0]  rsof_n;
 	always_ff @(posedge clk)
 	begin
-		if (startrender) begin rsof_b <= rsof_a; rsof_a <= fb_w_sof1; rsof_n <= {rsof_n[0], 1'b1}; end
+		if (startrender && !fb_w_tex) begin rsof_b <= rsof_a; rsof_a <= fb_w_sof1; rsof_n <= {rsof_n[0], 1'b1}; end
 		if (rst) rsof_n <= 2'd0;
 	end
 	wire shows_render = (rsof_n[0] && fb_r_sof1[22:0] == rsof_a) || (rsof_n[1] && fb_r_sof1[22:0] == rsof_b);
