@@ -294,7 +294,7 @@ struct LbModel {
         // user clipping (1), object list set (2) and the reserved kinds are read and ignored
     }
 
-    // A coordinate the 24 bits do not hold (beyond 32768 pixels) but below 2^23 pixels (exponent 141 to 149) is kept
+    // A coordinate the 24 bits do not hold (beyond 32768 pixels) but below 2^31 pixels (exponent 141 to 157) is kept
     // as well as its float's mantissa rounded to 23 bits, a step being 2^sc of the 24 bits' (sc = exponent - 141, 1 at
     // 141): a far coordinate. Others out of range are bad.
     static bool farCoord(uint32_t f, bool sat, int32_t& c, int& sc)
@@ -302,7 +302,7 @@ struct LbModel {
         c = 0; sc = 0;
         if (!sat) return true;
         const int e = (f >> 23) & 255;
-        if (e < 141 || e > 149) return false;
+        if (e < 141 || e > 157) return false;
         sc = e == 141 ? 1 : e - 141;
         const uint32_t mant = 0x800000 | (f & 0x7fffff), t = e == 141 ? mant >> 1 : mant;
         const uint32_t m = std::min<uint32_t>((t >> 1) + (t & 1), 0x7fffff);
@@ -636,8 +636,10 @@ struct LbModel {
                 int s = 0;
                 while ((am >> s) >= (1 << 19)) s++;
                 const bool kf = k == 1 && cf;
-                int64_t r = (A * ((kf ? ex >> fs : ex) - ox[k]) + B * ((kf ? ey >> fs : ey) - oy[k]) - (topLeft ? 0 : 1))
-                            >> (2 * FB - 8 + s - (kf ? fs : 0));
+                // (edge 1 between far corners beyond 2^23 pixels: its shift goes below zero, a left shift: 2026-12-05)
+                const int64_t v = A * ((kf ? ex >> fs : ex) - ox[k]) + B * ((kf ? ey >> fs : ey) - oy[k]) - (topLeft ? 0 : 1);
+                const int sh = 2 * FB - 8 + s - (kf ? fs : 0);
+                int64_t r = sh >= 0 ? v >> sh : v * ((int64_t)1 << -sh);
                 r = std::max<int64_t>(-(1 << 30), std::min<int64_t>(1 << 30, r));
                 p.ddx[6 + k] = (int32_t)(A8 >> s);
                 p.ddy[6 + k] = (int32_t)(B8 >> s);

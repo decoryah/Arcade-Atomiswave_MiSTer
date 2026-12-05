@@ -171,9 +171,9 @@ module aw2d_lb (
     wire [24:0]  c_m    = c_sat ? c_lim : c_mag[24:0];
     wire signed [25:0] c_val = c2_zero ? 26'sd0 : c2_neg ? -$signed({1'b0, c_m}) : $signed({1'b0, c_m});
     wire         conv_busy = c1_v || c2_v || int_pend || s_k || s_f || s_o || s_ko || ofs_pend || s_c;
-    // a far x or y (exponent 141 to 149): the mantissa rounded to 23 bits (at 141 to 22), saturating; its scale
+    // a far x or y (exponent 141 to 157): the mantissa rounded to 23 bits (at 141 to 22), saturating; its scale
     reg          c2_fok;
-    reg   [3:0]  c2_fs;
+    reg   [4:0]  c2_fs;
     reg  [22:0]  c2_fm;
     wire  [7:0]  c1_e  = c1_f[30:23];
     wire [23:0]  f_t   = (c1_e == 8'd141) ? {2'b01, c1_f[22:1]} : {1'b1, c1_f[22:0]};
@@ -192,13 +192,13 @@ module aw2d_lb (
     reg  [31:0]  vc [0:3];
     reg  [23:0]  vs [0:3];
     reg   [3:0]  vbad;
-    // A coordinate the 24 bits do not hold (beyond 32768 pixels) but below 2^23 pixels is far: vx / vy keep it
+    // A coordinate the 24 bits do not hold (beyond 32768 pixels) but below 2^31 pixels is far: vx / vy keep it
     // saturated (for the bounding box), vfx / vfy its float's mantissa rounded to 23 bits, a step 2^vsx (2^vsy) of
     // the 24 bits' (vsx = exponent - 141, 1 at 141; 0: not far). A triangle with far corners: see "far corners" below.
     reg signed [23:0] vfx [0:3];
     reg signed [23:0] vfy [0:3];
-    reg   [3:0]  vsx [0:3];
-    reg   [3:0]  vsy [0:3];
+    reg   [4:0]  vsx [0:3];
+    reg   [4:0]  vsy [0:3];
     wire  [3:0]  vfar = {|vsx[3] || |vsy[3], |vsx[2] || |vsy[2], |vsx[1] || |vsy[1], |vsx[0] || |vsy[0]};
     reg   [2:1]  vzq, vcq;              // the vertex's depth, colour equal the one before it
 
@@ -206,9 +206,9 @@ module aw2d_lb (
     wire         zq3 = vz[3] == vz[2];
     wire         cq3 = vc[3] == vc[2];
     // corners compared exactly: a far coordinate by its mantissa and scale too (two far values saturate alike)
-    function automatic ceq(input [23:0] a, input [23:0] b, input [3:0] sa, input [3:0] sb, input [23:0] fa,
+    function automatic ceq(input [23:0] a, input [23:0] b, input [4:0] sa, input [4:0] sb, input [23:0] fa,
                            input [23:0] fb);
-        ceq = a == b && sa == sb && (sa == 4'd0 || fa == fb);
+        ceq = a == b && sa == sb && (sa == 5'd0 || fa == fb);
     endfunction
     wire         x10 = ceq(vx[1], vx[0], vsx[1], vsx[0], vfx[1], vfx[0]), x20 = ceq(vx[2], vx[0], vsx[2], vsx[0], vfx[2], vfx[0]);
     wire         x30 = ceq(vx[3], vx[0], vsx[3], vsx[0], vfx[3], vfx[0]), x21 = ceq(vx[2], vx[1], vsx[2], vsx[1], vfx[2], vfx[1]);
@@ -355,18 +355,18 @@ module aw2d_lb (
     // before they are subtracted (mp_f); the edges below. The corners are turned back in E_DONE. A sprite with a far
     // corner, or a triangle with no corner in range, is left out. lbmodel.h does the same.
     reg          c1_r, c2_r;            // delta 1 (to corner 1), delta 2 (to corner 2) at scale fs_r
-    reg   [3:0]  fs_r;
+    reg   [4:0]  fs_r;
     reg          rotd;                  // the corners were turned round: E_START's second time
     reg   [1:0]  rot_c;                 // places turned, modulo 3
     wire         far_any = !rect_r && (vfar[0] || vfar[1] || vfar[2]);
     wire         far_bad = far_any && (sprite || (vfar[0] && vfar[1] && vfar[2]));
     wire         far_go  = far_any && !far_bad && !(vbad[0] || vbad[1] || vbad[2]);
-    function automatic [3:0] max4(input [3:0] a, input [3:0] b);
+    function automatic [4:0] max4(input [4:0] a, input [4:0] b);
         begin
             max4 = a > b ? a : b;
         end
     endfunction
-    wire  [3:0]  fs_n = max4(max4(max4(vsx[0], vsy[0]), max4(vsx[1], vsy[1])), max4(vsx[2], vsy[2]));
+    wire  [4:0]  fs_n = max4(max4(max4(vsx[0], vsy[0]), max4(vsx[1], vsy[1])), max4(vsx[2], vsy[2]));
     // the corner the sums start from: the first on the screen if there is one (the steps' rounding times the
     // distance to the pixels is least), else the first in range; rot_t places to turn
     function automatic on_scr(input signed [23:0] x, input signed [23:0] y, input far);
@@ -383,9 +383,9 @@ module aw2d_lb (
     wire         fd_y  = st == E_FD1 || st == E_FD3;
     wire signed [23:0] fd_c = fd_y ? (fd_i2 ? vy[2] : vy[1]) : (fd_i2 ? vx[2] : vx[1]);
     wire signed [23:0] fd_f = fd_y ? (fd_i2 ? vfy[2] : vfy[1]) : (fd_i2 ? vfx[2] : vfx[1]);
-    wire  [3:0]  fd_s = fd_y ? (fd_i2 ? vsy[2] : vsy[1]) : (fd_i2 ? vsx[2] : vsx[1]);
+    wire  [4:0]  fd_s = fd_y ? (fd_i2 ? vsy[2] : vsy[1]) : (fd_i2 ? vsx[2] : vsx[1]);
     wire signed [23:0] fd_0 = fd_y ? vy[0] : vx[0];
-    wire signed [23:0] fd_a = (fd_s != 4'd0) ? fd_f >>> (fs_r - fd_s) : fd_c >>> fs_r;
+    wire signed [23:0] fd_a = (fd_s != 5'd0) ? fd_f >>> (fs_r - fd_s) : fd_c >>> fs_r;
     wire signed [23:0] fd_0s = fd_0 >>> fs_r;
     wire signed [24:0] fd_d = $signed({fd_a[23], fd_a}) - $signed({fd_0s[23], fd_0s});
 
@@ -423,7 +423,7 @@ module aw2d_lb (
     always_ff @(posedge clk) mp <= ma * mb;
     // far corners: an attribute step's products (A_M2 da1 * dy2, A_M3 da2 * dy1, A_M4 da2 * dx1, A_M5 da1 * dx2), each
     // shifted down by the scale of the delta it does not hold
-    wire  [3:0]  m_sh = (st == A_M2 || st == A_M5) ? (c1_r ? fs_r : 4'd0) : (c2_r ? fs_r : 4'd0);
+    wire  [4:0]  m_sh = (st == A_M2 || st == A_M5) ? (c1_r ? fs_r : 5'd0) : (c2_r ? fs_r : 5'd0);
     wire signed [51:0] mp_f = mp >>> m_sh;
     reg signed [52:0] acc, nxr, sum_r;
     reg signed [25:0] ddx_r, ddy_r;
@@ -493,7 +493,7 @@ module aw2d_lb (
     // fs_r): edge 1's two deltas are put on one scale (the one to a corner in range shifted down); edge 1 between two
     // far corners is measured from corner 1 at their scale (e_cf: the pixel's offset shifted down, the value fs_r bits
     // less down). An edge may be scaled as a whole: only its sign counts.
-    wire  [3:0]  al1 = (c2_r && !c1_r) ? fs_r : 4'd0, al2 = (c1_r && !c2_r) ? fs_r : 4'd0;
+    wire  [4:0]  al1 = (c2_r && !c1_r) ? fs_r : 5'd0, al2 = (c1_r && !c2_r) ? fs_r : 5'd0;
     wire signed [25:0] dx1a = dx1w >>> al1, dy1a = dy1w >>> al1, dx2a = dx2w >>> al2, dy2a = dy2w >>> al2;
     always_ff @(posedge clk) begin
         logic signed [25:0] a, b;
@@ -527,10 +527,13 @@ module aw2d_lb (
     wire         e_cf = c1_r && c2_r && ek == 2'd1;
     // the shift's amount as a register: its inputs are the edge's (es_r from G_M2 on, ek, the far scale) and settled
     // a clock before G_W0 uses it (it took the shift's adder off the system clock's tightest list builder path)
-    reg   [3:0]  e_sa;
-    always_ff @(posedge clk) e_sa <= 4'd8 + {1'b0, es_r} - (e_cf ? fs_r : 4'd0);
-    wire signed [52:0] e_sh = sum_r >>> e_sa;
-    wire  [31:0] e_ref = (e_sh > 53'sd1073741824) ? 32'h40000000 : (e_sh < -53'sd1073741824) ? 32'hC0000000 : e_sh[31:0];
+    // Edge 1 between far corners beyond 2^23 pixels shifts its value left (8 + es - fs below zero, to -8): the sum
+    // with 8 bits below it, shifted right by 16 + es - fs (0 to 22), then clamped (2026-12-05: Demolish Fist's corners
+    // at 2^25 to 2^27 pixels)
+    reg   [4:0]  e_sa;
+    always_ff @(posedge clk) e_sa <= 5'd16 + {2'd0, es_r} - (e_cf ? fs_r : 5'd0);
+    wire signed [60:0] e_sh = $signed({sum_r, 8'd0}) >>> e_sa;
+    wire  [31:0] e_ref = (e_sh > 61'sd1073741824) ? 32'h40000000 : (e_sh < -61'sd1073741824) ? 32'hC0000000 : e_sh[31:0];
     wire signed [24:0] ex_f = e_cf ? ex >>> fs_r : ex, ey_f = e_cf ? ey >>> fs_r : ey;
     wire signed [25:0] e_x = $signed({ex_f[24], ex_f}) - eox;  // a pixel from a corner: within 25 bits
     wire signed [25:0] e_y = $signed({ey_f[24], ey_f}) - eoy;
@@ -654,21 +657,21 @@ module aw2d_lb (
         c2_ovf  <= c1_f[30:23] != 8'd0 && c_r[9];
         c2_neg  <= c1_f[31];
         c2_dst  <= c1_dst;
-        c2_fok  <= c1_e >= 8'd141 && c1_e <= 8'd149;
-        c2_fs   <= (c1_e == 8'd141) ? 4'd1 : f_sc[3:0];
+        c2_fok  <= c1_e >= 8'd141 && c1_e <= 8'd157;
+        c2_fs   <= (c1_e == 8'd141) ? 5'd1 : f_sc[4:0];
         c2_fm   <= f_sum[23] ? 23'h7fffff : f_sum[22:0];
         if (c2_v) begin
             case (c2_dst)
                 D_X: begin
                     vx[3] <= c_val[23:0];
                     vfx[3] <= c2_neg ? -$signed({1'b0, c2_fm}) : $signed({1'b0, c2_fm});
-                    vsx[3] <= (c_sat && !c2_zero && c2_fok) ? c2_fs : 4'd0;
+                    vsx[3] <= (c_sat && !c2_zero && c2_fok) ? c2_fs : 5'd0;
                     if (c_sat && !c2_zero && !c2_fok) vbad[3] <= 1'b1;
                 end
                 D_Y: begin
                     vy[3] <= c_val[23:0];
                     vfy[3] <= c2_neg ? -$signed({1'b0, c2_fm}) : $signed({1'b0, c2_fm});
-                    vsy[3] <= (c_sat && !c2_zero && c2_fok) ? c2_fs : 4'd0;
+                    vsy[3] <= (c_sat && !c2_zero && c2_fok) ? c2_fs : 5'd0;
                     if (c_sat && !c2_zero && !c2_fok) vbad[3] <= 1'b1;
                 end
                 D_U: vu[3] <= c_val;

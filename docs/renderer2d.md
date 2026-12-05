@@ -541,6 +541,12 @@ says which textures and polygons it leaves out and why. What was wrong, in the o
    frames at 700, 900, 1,000 and 1,500 vblanks draw the same pictures either way. It fits with the entry cache
    tied off (6. below): build `fx6`, 95% of the chip; on the board the tower intro's black wedges at its right edge
    are gone.
+   **Wider** (2026-12-05): far coordinates up to 2^31 pixels (float exponents 141 to 157, the scale 5 bits; a
+   saturating shift where a far value's scale is below the triangle's), for Demolish Fist's corners at 2^25 to 2^27
+   pixels. Over the 842 captured 3D frames the triangles left out for a coordinate out of range go from 1,937 to 540
+   in Demolish Fist and from 30 to 18 in Dolphin Blue (the rest are beyond 2^31); triangles whose three corners are
+   all far (Knights of Valour 8,125, Demolish Fist 622, Dolphin Blue 351, Dirty Pigskin 38) are still left out.
+   Every captured stream word for word against the model, every bench frame as before.
 4. A tile holds at most 127 entries; busy 3D tiles drop what comes last (up to 3,065 entries a frame), often the text
    and the meters drawn over the 3D, or the background drawn after the models (on the board: black squares around
    Dolphin Blue's ships in its intro, scenery showing through its black bars). **Fixed**: 511 entries a tile, in
