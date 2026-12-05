@@ -1027,3 +1027,14 @@ Clocks against before the day's speed work: Knights of Valour -11.0%, Dolphin Bl
 Rumble Fish -2.5%, The Rumble Fish 2 -2.2%, Metal Slug 6 -0.9% (every recording matches, HS3's bench passes).
 `tb_trace -stall` now also splits the value waits by their writers' stage and kind: in Knights of Valour an
 arithmetic op waits 81k clocks with a WB move (FMOV, FNEG, FABS, FLDI) in MA as its only writer, 15k with a load.
+
+## Speed work: a load's or move's word straight into the arithmetic (2026-12-05)
+
+An arithmetic op waited in ID until a load (FMOV to FRn, FSCA) or a WB move (FMOV FRm,FRn, FNEG, FABS, FLDI, FSTS)
+writing its operand had left MA. Now a scalar arithmetic op leaves ID while it is in MA: in EX it meets it in WB, whose
+word the units' operand latch takes (`wbf_*`, `fpu_wbf`: WB's words into the halves, from its registered fields). If
+it reaches MA in the very clock the writer reaches WB, the latch from EX is stale (`ex_stale`): it starts from the
+latch taken in MA (forwarded too) a clock later instead of at once. FPUL and FPSCR writers still hold, and so do FIPR
+and FTRV (`pd_route.frd_vec`), which read the registers in MA themselves. Clocks against before the day's speed work:
+Knights of Valour -11.4%, Dolphin Blue -6.0%, the Rumble Fish -2.8%, Demolish Fist -2.8%, The Rumble Fish 2 -2.4%,
+Metal Slug 6 -1.3%, KOF XI -0.3% (every recording matches, HS3's bench passes).

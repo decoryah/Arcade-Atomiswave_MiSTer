@@ -268,6 +268,7 @@ typedef struct packed {
     //(bit k: FR2k, FR2k+1 of either bank), and FPUL. FPSCR is read by every one of them (its writers hold them all).
     logic   [7:0]   frd_pairs;
     logic           frd_ul;
+    logic           frd_vec;     //FIPR, FTRV: they read the FPU registers in MA themselves (not through the units' latch)
 } pd_route_t;
 
 //IF/ID means the register between instruction-fetch and instruction-decode stages.
@@ -785,6 +786,7 @@ function automatic pd_route_t pd_route(input logic [15:0] inst);
         end
         if(hi == 4'hF && inst[9:0] == 10'h1FD)
             pd_route.frd_pairs = 8'hFF;
+        pd_route.frd_vec = hi == 4'hF && lo == 4'hD && (inst[7:4] == 4'hE || inst[9:0] == 10'h1FD);
         pd_route.frd_ul = (hi == 4'hF && lo == 4'hD && (inst[7:4] == 4'h2 || (inst[7:4] == 4'hF && !inst[8]))) ||
                           (hi == 4'h0 && inst[7:0] == 8'h5A) || (hi == 4'h4 && inst[7:0] == 8'h52);
         //bpc: BT (8.9) / BF (8.B) / BT/S (8.D) / BF/S (8.F) / BRA (A) / BSR (B) - the ID

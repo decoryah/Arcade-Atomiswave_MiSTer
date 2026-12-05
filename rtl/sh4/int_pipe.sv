@@ -782,6 +782,32 @@ assign          bgd_wr  = bgd_rdy && (bgd_dst[0] ? !wb_ho : !wb_he) && !bg_rdy;
 wire    [3:0]   mv_en   = (wb_fmov && wb_sz) ? {wb_fr ^ wb_fm[0], wb_fm[3:1]} : wb_fmov ? {wb_fr, wb_fm[3:1]} :
                           {wb_fr, wb_fn[3:1]};
 wire    [31:0]  mv_src  = (wb_fmov ? wb_fm[0] : wb_fn[0] && !(wb_fm == 4'h5 && wb_pr)) ? fr_mv_o : fr_mv_e;
+//WB's words into the halves this clock, as the write below takes them, from the packet's registered fields (wb_he,
+//wb_ho say whether; no commit in it: a WB the redirect drops takes its readers with it): for the units' operands
+logic   [3:0]   wbf_ea, wbf_oa;
+logic   [31:0]  wbf_ed, wbf_od;
+always_comb begin
+    logic [31:0] v1;
+    v1 = 32'd0;
+    if(wb_fmov) v1 = mv_src;
+    else case(wb_fm)
+        4'h0:    v1 = fpul_r;
+        4'h4:    v1 = mv_src ^ 32'h8000_0000;
+        4'h5:    v1 = mv_src & 32'h7FFF_FFFF;
+        4'h9:    v1 = 32'h3F80_0000;
+        default: v1 = 32'd0;
+    endcase
+    if(mawb.fpu_op == FOP_DATA) begin
+        wbf_ea = {wb_fr ^ mawb.fpu_dst[4], mawb.fpu_dst[3:1]}; wbf_ed = mawb.gpr0_data; wbf_od = mawb.gpr0_data;
+    end
+    else if(wb_fmov && wb_sz) begin
+        wbf_ea = {wb_fr ^ wb_fn[0], wb_fn[3:1]}; wbf_ed = fr_mv_e; wbf_od = fr_mv_o;
+    end
+    else begin
+        wbf_ea = {wb_fr, wb_fn[3:1]}; wbf_ed = v1; wbf_od = v1;
+    end
+    wbf_oa = wbf_ea;
+end
 always_comb begin
     logic [31:0] wv;
     wv = 32'd0;
@@ -1837,7 +1863,12 @@ wire            fpu_val_hz =
                         fpu_writes_read(exma.valid, exma.fpu_op, exma.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) ||
                         fpu_writes_read(mawb.valid, mawb.fpu_op, mawb.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul))) ||
     (ifid.pd.fpu_rd_ma && (fpu_writes_read(idex.valid, idex.fpu_op, idex.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) ||
-                           fpu_writes_read(exma.valid, exma.fpu_op, exma.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul)));
+                           (fpu_writes_read(exma.valid, exma.fpu_op, exma.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) &&
+                            !(exma_wbfwd && !ifid.pd.frd_vec))));
+//A load or WB move in MA (an FR, not FPUL / FPSCR) does not hold a scalar arithmetic reader (2026-12-05): its word
+//reaches the units' operand latch from WB (wbf_*, fpu_opnd), while the reader is in EX, or in MA (no go then:
+//ex_stale). FIPR and FTRV read the registers in MA themselves, so they still wait.
+wire            exma_wbfwd = (exma.fpu_op == FOP_DATA || exma.fpu_op == FOP_INT) && !exma.fpu_dst[5];
 
 always_comb begin
     //Only two cases serialize every younger instruction: an LDC ...,SR (it may
@@ -3691,8 +3722,22 @@ function automatic logic [31:0] fpu_opnd(input logic [4:0] r, input logic [31:0]
 endfunction
 //the scalar operands both units take (FCMP compares them here: b > a, b == a, as sh4_fpu does: denormals as zero,
 //+0 == -0, a NaN never)
-wire    [31:0]  fpu_a = fpu_opnd(op_ra, fr_a, op_bgwr, bgf_dst, fpu_res, fpu_res4);
-wire    [31:0]  fpu_b = fpu_opnd(op_rb, fr_b, op_bgwr, bgf_dst, fpu_res, fpu_res4);
+function automatic logic [31:0] fpu_wbf(input logic [4:0] r, input logic [31:0] v, input logic he, input logic [3:0] ea,
+                                        input logic [31:0] ed, input logic ho, input logic [3:0] oa, input logic [31:0] od);
+    if(!r[0] && he && ea == {r[4], r[3:1]})     fpu_wbf = ed;
+    else if(r[0] && ho && oa == {r[4], r[3:1]}) fpu_wbf = od;
+    else                                        fpu_wbf = v;
+endfunction
+wire    [31:0]  fpu_a = fpu_wbf(op_ra, fpu_opnd(op_ra, fr_a, op_bgwr, bgf_dst, fpu_res, fpu_res4),
+                                wb_he, wbf_ea, wbf_ed, wb_ho, wbf_oa, wbf_od);
+wire    [31:0]  fpu_b = fpu_wbf(op_rb, fpu_opnd(op_rb, fr_b, op_bgwr, bgf_dst, fpu_res, fpu_res4),
+                                wb_he, wbf_ea, wbf_ed, wb_ho, wbf_oa, wbf_od);
+wire    [31:0]  fpu_c = fpu_wbf(op_rc, fpu_opnd(op_rc, fr_c, op_bgwr, bgf_dst, fpu_res, fpu_res4),
+                                wb_he, wbf_ea, wbf_ed, wb_ho, wbf_oa, wbf_od);
+//the operands the units latch from EX may still be a load's or move's in MA (ex_stale): no go from that latch
+wire            ex_stale = !op_ma && exma.valid && exma_wbfwd &&
+                           (exma.fpu_dst[3:1] == op_ra[3:1] || exma.fpu_dst[3:1] == op_rb[3:1] ||
+                            (op_i[3:0] == 4'hE && exma.fpu_dst[3:1] == 3'd0));
 function automatic logic fcmp_res(input logic [31:0] a, input logic [31:0] b, input logic gt);
     logic an, bn, az, bz;
     an = a[30:23] == 8'hFF && a[22:0] != 23'd0;
@@ -3713,8 +3758,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
     else begin
         //(the packet in MA stays there unless a unit takes it or it is an FCMP comparing; a division's result
         //written this clock is not in the operands the units latch: they read again)
-        fpu_pre <= !fpu_busy && (op_ma ? !fpu_go && !div_go && !(ma_fcmp && fcmp_ok) : ex_advance) && !bgd_wr;
-        div_pre <= !div_busy && (op_ma ? !fpu_go && !div_go && !(ma_fcmp && fcmp_ok) : ex_advance) && !bgd_wr;
+        fpu_pre <= !fpu_busy && (op_ma ? !fpu_go && !div_go && !(ma_fcmp && fcmp_ok) : ex_advance && !ex_stale) && !bgd_wr;
+        div_pre <= !div_busy && (op_ma ? !fpu_go && !div_go && !(ma_fcmp && fcmp_ok) : ex_advance && !ex_stale) && !bgd_wr;
     end
 end
 logic   [3:0]   fpu_opc;
@@ -3760,7 +3805,7 @@ sh4_fpu u_fpu (
     .op     (fpu_opc),
     .a      (fpu_a),
     .b      (fpu_b),
-    .c      (fpu_opnd(op_rc, fr_c, op_bgwr, bgf_dst, fpu_res, fpu_res4)),
+    .c      (fpu_c),
     .i      (fpul_r),                                                //FPUL (FLOAT)
     .fvn    (fpu_fvn),
     .fvm    (fpu_fvm),
