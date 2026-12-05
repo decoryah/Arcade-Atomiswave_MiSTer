@@ -194,6 +194,8 @@ struct LbModel {
     int nScaled = 0;        // triangles whose edges were scaled down (a corner beyond about 1024 pixels)
     int nSubpix = 0;        // triangles within 2 x 2 pixels covering none of their centres: no entries
     int nFar = 0;           // triangles with a corner beyond 32768 pixels (below 2^23), made from one in range
+    int nBadCoord = 0, nBadAllFar = 0, nBadSprite = 0;   // nBad by cause: a coordinate beyond 2^23 (or not a number),
+                                                         // a triangle with every corner far, a sprite with a far corner
     int cSpriteRect = 0, cSpriteFan = 0, cGrad = 0, cIntensity = 0, cUv16 = 0, cFlush = 0, cGlobal64 = 0, cModVol = 0;
     int cFloat = 0;         // vertices with float colours
 
@@ -468,7 +470,7 @@ struct LbModel {
         Prim p{};
         zRescaled = false;
         const bool tr = list == 2, g = gouraud();
-        if (q[0].bad || q[1].bad || q[2].bad || (rect && q[3].bad)) { nBad++; return; }
+        if (q[0].bad || q[1].bad || q[2].bad || (rect && q[3].bad)) { nBad++; nBadCoord++; return; }
         // A triangle with far corners (beyond 32768 pixels: Knights of Valour's sky in its tower intro reaches 2.2
         // million) is worked out from a corner in range: the corners are turned round until the first one is (R; the
         // record's depth and colours stay the first corner's as sent), and its deltas to a far corner are taken at the
@@ -477,7 +479,9 @@ struct LbModel {
         // an attribute step's two are put on one before they are subtracted. A sprite with a far corner, or a
         // triangle with no corner in range, is left out.
         const bool far = !rect && (isFar(q[0]) || isFar(q[1]) || isFar(q[2]));
-        if (far && (kind == K_SPRITE || (isFar(q[0]) && isFar(q[1]) && isFar(q[2])))) { nBad++; return; }
+        if (far && (kind == K_SPRITE || (isFar(q[0]) && isFar(q[1]) && isFar(q[2])))) {
+            nBad++; if (kind == K_SPRITE) nBadSprite++; else nBadAllFar++; return;
+        }
         // (the first corner on the screen if there is one, else the first in range: its sums reach the pixels with
         // the least error, the steps' rounding times the distance)
         auto onScreen = [&](const Vert& v) { return !isFar(v) && v.x >= 0 && v.x < (SCRW << FB) && v.y >= 0 && v.y < (SCRH << FB); };

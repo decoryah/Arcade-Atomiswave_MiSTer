@@ -679,6 +679,8 @@ static bool buildFromStream()
     printf("textures the core lacks: YUV %d, bump %d, format 7 %d, mipmapped VQ %d, mipmapped 4-bit palette %d, stride %d; "
            "polygons not read: two volumes %d; vertices with float colours (read) %d\n", lbm.nTexWhy[0], lbm.nTexWhy[1],
            lbm.nTexWhy[2], lbm.nTexWhy[3], lbm.nTexWhy[4], lbm.nTexWhy[5], lbm.nPolyWhy[1], lbm.cFloat);
+    printf("out of range by cause: a coordinate beyond 2^23 %d, every corner far %d, a sprite with a far corner %d\n",
+           lbm.nBadCoord, lbm.nBadAllFar, lbm.nBadSprite);
     printf("vertices out of range, by distance (pixels, up to 2^k):"); for (int k = 12; k < 32; k++) if (lbm.farHist[k]) printf(" 2^%d %d", k, lbm.farHist[k]); printf("\n");
     printf("triangles with their edges scaled down (a corner beyond about 1024 pixels): %d\n", lbm.nScaled);
     { int mx = 0, o1 = 0, o2 = 0, o3 = 0; for (int t = 0; t < 300; t++) { mx = std::max(mx, lbm.want[t]); o1 += lbm.want[t] > 127; o2 += lbm.want[t] > 255; o3 += lbm.want[t] > 511; }
