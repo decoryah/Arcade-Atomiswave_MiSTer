@@ -777,4 +777,5 @@ reference picture converted, the bytes outside the clip and the frame buffer unt
 wrong. The frame benches are unchanged (`pvr_all`: 58 frames, 0 pixels differ; the tile core's random scenes too).
 Maximum Speed's intro renders into 0x68C400 as 565 (1,024 pixels a row, 640 x 480): played as a chain (each texture
 the bench draws written into the next frame's dump), it builds up the white screen with the title's blurred trails
-instead of garbage. On the board: not yet.
+instead of garbage. On the board (build `20261205s`, the owner, 2026-12-06): the intro right, and Demolish Fist's
+character select drawn.

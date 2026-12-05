@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """mkmra.py <out dir>: a set of .mra files for each build of the core (SETS: the DV1 build's in <out dir>/_DV1/,
 its <rbf> AtomiswaveDV1), each with an .mra for the 28 games (and the six clones in
-_alternatives/_<the parent's name>/; the eleven preliminary games in _preliminary/, a clone of one in
+_alternatives/_<the parent's name>/; the ten preliminary games in _preliminary/, a clone of one in
 _preliminary/_alternatives/), so that Main_MiSTer loads them from your MAME 0.289 zips
 (games/mame/<game>.zip and awbios.zip, merged or split) with no converted image.
 
@@ -57,8 +57,9 @@ NAMES = {
 }
 # Preliminary (in _preliminary/, their clones in _preliminary/_alternatives/_<the parent's name>/): games not tested
 # for play yet, most of them made for a controller the core does not have yet (a gun, a wheel, a fishing reel), and
-# Block Pong-Pong (planes wrong, play slowish: 2026-11-30); they boot and run their attract.
-PRELIM = {'dirtypig', 'basschal', 'xtrmhunt', 'xtrmhnt2', 'rangrmsn', 'claychal', 'sprtshot', 'ftspeed', 'maxspeed',
+# Block Pong-Pong (play slowish); they boot and run their attract. Dirty Pigskin Football is in the main folder since
+# 2026-12-06 (the owner's test: it plays, slowly).
+PRELIM = {'basschal', 'xtrmhunt', 'xtrmhnt2', 'rangrmsn', 'claychal', 'sprtshot', 'ftspeed', 'maxspeed',
           'vfurlong', 'blokpong'}
 
 

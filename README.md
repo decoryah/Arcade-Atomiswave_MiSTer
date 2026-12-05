@@ -1,7 +1,7 @@
 # Sammy Atomiswave for MiSTer
 
-> **Work in progress.** This is an early release of a core that is still being developed: 17 games play, five of them
-> with known faults (below), and eleven more are only preliminary. **Only direct video (DV1) and the analogue output
+> **Work in progress.** This is an early release of a core that is still being developed: 18 games play, six of them
+> with known faults (below), and ten more are only preliminary. **Only direct video (DV1) and the analogue output
 > to a 15 kHz CRT are supported at this point**: the core puts out 480i or 240p at 15 kHz and has no HDMI scaler. An
 > HDMI build is planned for later.
 
@@ -19,6 +19,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 |---|---|---|
 | Animal Basket | `anmlbskt`, `anmlbskta` (19 Jan 2005) | Works |
 | Demolish Fist | `demofist` | Slow gameplay |
+| Dirty Pigskin Football | `dirtypig` | Slow gameplay |
 | Dolphin Blue | `dolphin` | Slow gameplay, graphical glitches |
 | Fist Of The North Star | `fotns` | Works |
 | Guilty Gear Isuka | `ggisuka` | Works |
@@ -35,7 +36,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | The Rumble Fish 2 | `rumblef2`, `rumblf2p` (prototype) | Slow gameplay, audio wavers in one passage |
 | WaiWai Drive | `waidrive` | Works |
 
-**Preliminary** (in `_preliminary/`): Block Pong-Pong, Dirty Pigskin Football, Extreme Hunting 1 and 2, Faster Than Speed,
+**Preliminary** (in `_preliminary/`): Block Pong-Pong, Extreme Hunting 1 and 2, Faster Than Speed,
 Maximum Speed, Ranger Mission, Sega Bass Fishing Challenge (both versions), Sega Clay Challenge, Sports Shooting USA and
 Victory Furlong. They boot and run their attract loops, but most need a controller the core does not have yet (a gun, a
 wheel, a fishing reel) and none has been tested for play.
@@ -71,6 +72,7 @@ the state names what is wrong:
 | Game | What is wrong |
 |---|---|
 | Demolish Fist | Play at about 50% speed |
+| Dirty Pigskin Football | Play slow |
 | Dolphin Blue | The 3D intro and play slowish (the 2D parts at full speed); graphical glitches |
 | Knights of Valour - The Seven Spirits | The IGS logo's sound cuts out; at 115.7 MHz the game's own check can stop it now and then |
 | The Rumble Fish | The fighters move at about 60% speed |
