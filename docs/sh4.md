@@ -1130,3 +1130,12 @@ compare and T. The entry now comes with the packet (`mawb.fw_mva`, set as it lea
 as the halves' write selects already were: an FRCHG or LDS ...,FPSCR committing in WB that clock changes it), so the
 read starts from a flip-flop. Simulation checks it against WB's own decode every clock; HS3's bench passes (122
 tests), and the 39 recordings end as before, in the same clocks.
+
+**Against the last release's CPU** (release 20261206 against 20261202, commit 257dcb5's CPU in the same trace bench,
+2026-12-06): on the 39 recordings the current CPU needs fewer clocks for the same instructions: Knights of Valour's
+summon 23.5% (`kov7sprt_f1999b`), Dolphin Blue 17.2% (`dolphin_f1426b`), Block Pong-Pong's play 15.9%, Demolish Fist's
+play 14.4%, The Rumble Fish 8.7%, The Rumble Fish 2 7.8% and 1.4%, Metal Slug 6 0.4-3.4%, Samurai Shodown VI 0.3-3.4%,
+KOF XI 0.8-1.5%, the rest about 1% or less (Block Pong-Pong's logo and Demolish Fist's character select none). Dirty Pigskin Football's attract recording (`dirtypig_f3247`, its title screens, the CPU
+idle in a 16-instruction loop for half of it) gains 0.1%; a recording of its play (`dirtypig_p3800`: the profile run's
+input script from frame 2100, 2 million instructions from frame 3839, about 13,500 triangles a picture) 4.5% in all and
+7.3% in its busy code (2,110,844 -> 1,956,146 clocks; the idle loop's 1,292,212 the same).

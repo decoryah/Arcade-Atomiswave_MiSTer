@@ -701,6 +701,8 @@ says which textures and polygons it leaves out and why. What was wrong, in the o
    and holed the swirl at 5,210 (drawn earlier, its depth then hides what the chip, sorting per pixel, blends): tried
    and taken out. What would fix both is per-pixel order for translucent layers, or not letting translucent depth
    hide translucent layers where the order cannot matter.
+   On the board (build `20261205s`, the owner, 2026-12-06): Knights of Valour's intro without its black planes and
+   wedges.
 
 The fixes keep the ten 2D games' frames exactly as they were (`regress.sh`: the list builder against its model and
 the core against its model on every captured frame, word for word and pixel for pixel; the pictures against the

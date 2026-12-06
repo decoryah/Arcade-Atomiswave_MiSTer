@@ -1,17 +1,17 @@
-Fitter Status : Successful - Wed Dec 02 16:29:36 2026
+Fitter Status : Successful - Sat Dec 05 21:41:18 2026
 Quartus Prime Version : 17.0.2 Build 602 07/19/2017 SJ Lite Edition
 Revision Name : Atomiswave
 Top-level Entity Name : sys_top
 Family : Cyclone V
 Device : 5CSEBA6U23I7
 Timing Models : Final
-Logic utilization (in ALMs) : 40,990 / 41,910 ( 98 % )
-Total registers : 40676
+Logic utilization (in ALMs) : 38,805 / 41,910 ( 93 % )
+Total registers : 39663
 Total pins : 145 / 314 ( 46 % )
 Total virtual pins : 0
-Total block memory bits : 3,279,652 / 5,662,720 ( 58 % )
-Total RAM Blocks : 464 / 553 ( 84 % )
-Total DSP Blocks : 78 / 112 ( 70 % )
+Total block memory bits : 3,356,648 / 5,662,720 ( 59 % )
+Total RAM Blocks : 479 / 553 ( 87 % )
+Total DSP Blocks : 79 / 112 ( 71 % )
 Total HSSI RX PCSs : 0
 Total HSSI PMA RX Deserializers : 0
 Total HSSI TX PCSs : 0

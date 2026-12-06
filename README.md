@@ -20,7 +20,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | Animal Basket | `anmlbskt`, `anmlbskta` (19 Jan 2005) | Works |
 | Demolish Fist | `demofist` | Slow gameplay |
 | Dirty Pigskin Football | `dirtypig` | Slow gameplay |
-| Dolphin Blue | `dolphin` | Slow gameplay, graphical glitches |
+| Dolphin Blue | `dolphin` | Slow gameplay |
 | Fist Of The North Star | `fotns` | Works |
 | Guilty Gear Isuka | `ggisuka` | Works |
 | Guilty Gear X ver. 1.5 | `ggx15` | Works |
@@ -33,7 +33,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | The King of Fighters NeoWave | `kofnw`, `kofnwj` (Japan) | Works |
 | The King of Fighters XI | `kofxi` | Works |
 | The Rumble Fish | `rumblef`, `rumblefp` (prototype) | Slow gameplay |
-| The Rumble Fish 2 | `rumblef2`, `rumblf2p` (prototype) | Slow gameplay, audio wavers in one passage |
+| The Rumble Fish 2 | `rumblef2`, `rumblf2p` (prototype) | Slow gameplay |
 | WaiWai Drive | `waidrive` | Works |
 
 **Preliminary** (in `_preliminary/`): Block Pong-Pong, Extreme Hunting 1 and 2, Faster Than Speed,
@@ -47,6 +47,7 @@ The pictures are the core's own frame buffer on a MiSTer (480i): each game's tit
 |---|---|---|
 | Animal Basket | ![Animal Basket title screen](docs/title_anmlbskt.png) | ![Animal Basket gameplay](docs/play_anmlbskt.png) |
 | Demolish Fist | ![Demolish Fist title screen](docs/title_demofist.png) | ![Demolish Fist gameplay](docs/play_demofist.png) |
+| Dirty Pigskin Football | ![Dirty Pigskin Football title screen](docs/title_dirtypig.png) | ![Dirty Pigskin Football gameplay](docs/play_dirtypig.png) |
 | Dolphin Blue | ![Dolphin Blue title screen](docs/title_dolphin.png) | ![Dolphin Blue gameplay](docs/play_dolphin.png) |
 | Fist Of The North Star | ![Fist Of The North Star title screen](docs/title_fotns.png) | ![Fist Of The North Star gameplay](docs/play_fotns.png) |
 | Guilty Gear Isuka | ![Guilty Gear Isuka title screen](docs/title_ggisuka.png) | ![Guilty Gear Isuka gameplay](docs/play_ggisuka.png) |
@@ -71,20 +72,18 @@ the state names what is wrong:
 
 | Game | What is wrong |
 |---|---|
-| Demolish Fist | Play at about 50% speed |
-| Dirty Pigskin Football | Play slow |
-| Dolphin Blue | The 3D intro and play slowish (the 2D parts at full speed); graphical glitches |
-| Knights of Valour - The Seven Spirits | The IGS logo's sound cuts out; at 115.7 MHz the game's own check can stop it now and then |
+| Demolish Fist | Gameplay at about 50% speed |
+| Dirty Pigskin Football | Gameplay at about 60% speed |
+| Dolphin Blue | Gameplay's 3D parts at around 75% and 2D parts at full speed |
+| Knights of Valour - The Seven Spirits | The IGS logo's sound cuts out |
 | The Rumble Fish | The fighters move at about 60% speed |
-| The Rumble Fish 2 | The fighters move at about 60% speed; in the first demo fight the music still wavers slightly in one passage, where the sound chip falls behind now and then |
+| The Rumble Fish 2 | The fighters move at about 60% speed |
 
 Known in every game for now:
 
 * The sound lacks the AICA's DSP effects (reverb, echo).
-* Now and then a note keeps sounding at the end of a song until the next sound starts (seen in Fist of the North Star's
-  title song and in NeoGeo Battle Coliseum before its rankings). Fixed in the source, for the next release.
 * MiSTer's audio filter setting does nothing in this core: the filter is left out to make room on the FPGA. The core's
-  sound is 6 dB below Flycast's level (MAME's level), so the games' loudest scenes do not clip.
+  sound is 18 dB below Flycast's level, so the games' loudest scenes (the fighting games' hits) do not clip.
 * Animal Basket, Block Pong-Pong and WaiWai Drive are made for an upright monitor: the core does not rotate the picture.
 * Starting a game takes a while: Main_MiSTer unpacks up to 320 MB of ROM, then the BIOS shows its own screens.
 
@@ -147,9 +146,10 @@ the game's two). The Atomiswave draws 640 x 480 progressive frames for its own 3
 
 Quartus Prime Lite 17.0.2 (MiSTer's toolchain): open `Atomiswave.qpf` or `quartus_sh --flow compile Atomiswave`. The
 release is the DV1 build (`MISTER_DEBUG_NOHDMI`, set in `Atomiswave.qsf`). The core fills 93% of the FPGA's logic, so the
-fitter's seed matters: the release's seed is the one in the qsf, and a new placement is first tried at 115.7 MHz on a
-MiSTer (`tools/board/`) before it is released. The MRAs are written by `python tools/aw_rom/mkmra.py mra` from the set
-tables of `tools/aw_rom/mkgame.py` (taken from MAME 0.289's `src/mame/sega/dc_atomiswave.cpp`).
+fitter's seed matters: the release's seed is the one in the qsf (`Atomiswave.sdc` tells the fitter the clocks are a
+little tighter than they are), and a new placement is first tried at 115.7 MHz on a MiSTer (`tools/board/`) before it is
+released. The MRAs are written by `python tools/aw_rom/mkmra.py mra` from the set tables of `tools/aw_rom/mkgame.py`
+(taken from MAME 0.289's `src/mame/sega/dc_atomiswave.cpp`).
 
 ## Simulation (Verilator 5 in WSL)
 
