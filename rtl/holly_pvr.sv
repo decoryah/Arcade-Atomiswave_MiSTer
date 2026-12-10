@@ -43,6 +43,7 @@ module holly_pvr
 	input  logic        p240,
 	input  logic        swap,
 	input  logic        filt,
+	input  logic        flip,           // added: the picture turned 180 degrees (aw2d_scanout.sv)
 	input  logic        spg_fast,       // simulation only: the sync generator's lines two pixels long (the BIOS's waits pass)
 
 	// registers
@@ -228,7 +229,7 @@ module holly_pvr
 	logic        built_p240;
 	logic [24:0] sc_addr;
 	aw2d_scanout u_scan (
-		.clk, .rst(rst_video), .fb_base(25'd0), .p240(built_p240), .swap, .filt, .dpar, .vbl_start, .fld, .late(sc_late),
+		.clk, .rst(rst_video), .fb_base(25'd0), .p240(built_p240), .swap, .filt, .flip, .dpar, .vbl_start, .fld, .late(sc_late),
 		.flt(sc_flt), .ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb(sc_rgb),
 		.mem_rd(m_rd[0]), .mem_addr(sc_addr), .mem_burst(m_burst[0]), .mem_busy(m_busy[0]), .mem_rvalid(m_rvalid[0]),
 		.mem_rdata(m_rdata)

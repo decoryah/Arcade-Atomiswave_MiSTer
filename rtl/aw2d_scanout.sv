@@ -23,6 +23,8 @@ module aw2d_scanout #(
 	input  logic        swap,           // 480i: show the fields' rows the other way round
 	input  logic        filt,           // 480i: the flicker filter; taken at a frame's start
 	input  logic        dpar,           // 240p: the row parity to show; taken at a frame's start
+	input  logic        flip,           // added (not on the original hardware): the picture turned 180 degrees, rows and
+	                                    // pixels read in reverse; taken at a field's start. Sync and timing do not change
 	output logic        vbl_start,      // one clock, at a field's first vblank line
 	output logic        fld,            // the field shown now (480i), 0 in 240p
 	output logic        flt,            // the field shown now is filtered
@@ -56,6 +58,8 @@ module aw2d_scanout #(
 	logic        rpar, rflt;            // fetched on the last one); the row parity of the lines being fetched, and
 	                                    // whether their rows below and above are fetched too
 	logic [24:0] base;
+	logic        flp;                   // flip, as taken for the field being fetched and shown
+	logic [8:0]  frow;                  // the row pair fetched: fetch_line, or 239 - fetch_line flipped
 	assign tick = (cdiv == 3'(CDIV - 1));
 	wire  [9:0]  vtot = !il ? 10'd262 : fld ? 10'd262 : 10'd263;
 
@@ -74,7 +78,7 @@ module aw2d_scanout #(
 	logic [9:0]  fetch_line, nf, ndone;
 	typedef enum logic [1:0] { F_IDLE, F_REQ, F_DATA } fst_t;
 	fst_t fst;
-	wire  [9:0]  rcur = {fetch_line[8:0], rpar};
+	wire  [9:0]  rcur = {frow, rpar};  // flipped: 480i 479 - row (the parity is inverted below), 240p the same parity
 	wire  [9:0]  row = (fpart == 2'd1) ? ((rcur == 10'd479) ? rcur : rcur + 10'd1) :
 	                   (fpart == 2'd2) ? ((rcur == 10'd0) ? rcur : rcur - 10'd1) : rcur;
 	wire  [9:0]  poff = (fpart == 2'd1) ? 10'd320 : (fpart == 2'd2) ? 10'd640 : 10'd0;
@@ -108,19 +112,20 @@ module aw2d_scanout #(
 				if (vc == vtot - 10'd2)
 				begin
 					base <= fb_base;
+					flp <= flip;
 					nf <= 10'd0;
 					ndone <= 10'd0;
 					// the next field: 480i alternates; the mode and the 240p parity are taken for a new frame
 					if (!il || fld)
 					begin
 						n_il <= !p240; n_fld <= 1'b0; n_par <= dpar;
-						rpar <= p240 ? dpar : swap;
+						rpar <= p240 ? dpar : swap ^ flip;
 						n_flt <= !p240 && filt; rflt <= !p240 && filt;
 					end
 					else
 					begin
 						n_il <= il; n_fld <= 1'b1; n_par <= par;
-						rpar <= !swap;
+						rpar <= !swap ^ flip;
 						n_flt <= flt; rflt <= flt;
 					end
 				end
@@ -137,6 +142,7 @@ module aw2d_scanout #(
 				if (nf < 10'(VACT) && ((vc >= 10'(VACT)) ? (vc == vtot - 10'd1 && nf < 10'd3) : (nf <= vc + 10'd3)))
 				begin
 					fetch_line <= nf;
+					frow <= flp ? 9'd239 - nf[8:0] : nf[8:0];
 					nf <= nf + 10'd1;
 					widx <= 9'd0;
 					fpart <= 2'd0;
@@ -179,6 +185,7 @@ module aw2d_scanout #(
 			n_il <= 1'b1; n_fld <= 1'b0; n_par <= 1'b0; rpar <= 1'b0;
 			flt <= 1'b0; n_flt <= 1'b0; rflt <= 1'b0;
 			fst <= F_IDLE;
+			flp <= 1'b0;
 			nf <= 10'(VACT);
 			ndone <= 10'(VACT);
 		end
@@ -205,12 +212,15 @@ module aw2d_scanout #(
 	// The line buffer is read every clock: the pixel's own row (the read the unfiltered output uses, two clocks before
 	// the tick) and, in the first three clocks after a tick, its row, the row below and the row above for the filter.
 	logic [63:0] cur_q, bel_q, abv_q;
+	// flipped: pixel 639 - x, the beat 319 - x / 2 and the other half of it
+	wire  [8:0]  hx = flp ? 9'd319 - hc[9:1] : hc[9:1];
+	wire         hp = hc[0] ^ flp;
 	always_ff @(posedge clk)
 	begin
 		case (cdiv)
-			3'd1:    raddr <= {vc[1:0], 10'd320 + {1'b0, hc[9:1]}};
-			3'd2:    raddr <= {vc[1:0], 10'd640 + {1'b0, hc[9:1]}};
-			default: raddr <= {vc[1:0], 1'b0, hc[9:1]};
+			3'd1:    raddr <= {vc[1:0], 10'd320 + {1'b0, hx}};
+			3'd2:    raddr <= {vc[1:0], 10'd640 + {1'b0, hx}};
+			default: raddr <= {vc[1:0], 1'b0, hx};
 		endcase
 		if (cdiv == 3'd2) cur_q <= rq;
 		if (cdiv == 3'd3) bel_q <= rq;
@@ -220,10 +230,10 @@ module aw2d_scanout #(
 		begin
 			logic [31:0] p;
 			logic        vs;
-			p = hc[0] ? rq[63:32] : rq[31:0];
+			p = hp ? rq[63:32] : rq[31:0];
 			if (flt)
-				p[23:0] = blend(hc[0] ? abv_q[55:32] : abv_q[23:0], hc[0] ? cur_q[55:32] : cur_q[23:0],
-				                hc[0] ? bel_q[55:32] : bel_q[23:0]);
+				p[23:0] = blend(hp ? abv_q[55:32] : abv_q[23:0], hp ? cur_q[55:32] : cur_q[23:0],
+				                hp ? bel_q[55:32] : bel_q[23:0]);
 			hblank <= hc >= 10'(HACT);
 			vblank <= vc >= 10'(VACT);
 			hsync <= (hc >= 10'(HS0)) && (hc < 10'(HS1));
