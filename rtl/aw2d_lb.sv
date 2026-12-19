@@ -655,7 +655,7 @@ module aw2d_lb (
     wire [63:0]  beat0 = {2'd0, ucl_r, list_tr, vcl_r, pz_r, zg_r, t_mip && tcw_r[30], fillv, bilv, bil, tcw_r[26:21], tsp_r[17], tsp_r[18], tsp_r[15], tsp_r[16],
                           t_mip ? tsp_r[5:3] : tsp_r[2:0], tsp_r[5:3],
                           t_pal || t_mip || !tcw_r[26], tcw_r[30], t_fmt,
-                          14'd0, tsp_r[7:6], isp_r[31:29], isp_r[26],
+                          13'd0, tsp_r[23:22] == 2'd0, tsp_r[7:6], isp_r[31:29], isp_r[26],
                           list_tr ? tsp_r[28:26] : 3'd0, list_tr ? tsp_r[31:29] : 3'd1,
                           tsp_r[19], tsp_r[20], g_tex && g_ofs, grad_r, g_tex, !rect_r};
     wire [63:0]  beat1 = {zg_r ? zmx_r : depth_r, vspan_r, tex_addr};
