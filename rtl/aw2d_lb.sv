@@ -337,34 +337,49 @@ module aw2d_lb (
     reg  [31:0]  zmx_r;                  // a depth plane's nearest corner (beat 1 holds it: the tile core's early depth check)
     reg  [23:0]  ofs_r;
     reg signed [24:0] dx1, dy1, dx2, dy2, ex, ey;
-    reg signed [23:0] xl, xh, yl, yh;
-    reg signed [23:0] xl01, xh01, yl01, yh01;   // E_START: vertices 0 and 1; E_MM: with vertex 2 (timing)
+    // the corners' least and greatest x and y kept as the pixel columns and rows they round to (2026-12-19, room: were
+    // positions): (x + 127) / 256 is x[23:8] plus x[7:0] >= 129, and 240p's (y - 1) / 256 is y[23:8] plus y[7:0] != 0,
+    // less 1. {x[23:8], that bit} orders as x does, so its least and greatest are those of x
+    reg signed [16:0] xl, xh, yl, yh;
+    reg signed [16:0] xl01, xh01, yl01, yh01;   // E_START: vertices 0 and 1; E_MM: with vertex 2 (timing)
+    function automatic signed [16:0] kx(input [23:0] x);
+        kx = {x[23:8], x[7:0] >= 8'd129};
+    endfunction
+    function automatic signed [16:0] ky(input [23:0] y, input p);
+        ky = {y[23:8], p ? y[7:0] != 8'd0 : y[7:0] >= 8'd129};
+    endfunction
     // 240p: the texel rows the primitive maps, which the core keeps the vertical filter within: the corners' least and
     // greatest v (E_START, E_MM), the first row (floor) and the last (ceiling - 1) at E_BOX, the record's at E_DET2:
     // the first row (12 bits, beat 3 [63:52]) and how many follow (11 bits, beat 1 [31:21]), or neither (beat 0 [59])
-    reg signed [25:0] vl01, vh01, vl, vh;
+    // (the least v kept as v[25:12], its floor; the greatest as {v[25:12], v[11:0] != 0}, its ceiling's two parts: both
+    // order as v does, 2026-12-19, room: were 26 bits)
+    reg signed [13:0] vl01, vl;
+    reg signed [14:0] vh01, vh;
+    function automatic signed [14:0] kc(input [25:0] v);
+        kc = {v[25:12], v[11:0] != 12'd0};
+    endfunction
     reg signed [13:0] vlo14;
     reg signed [14:0] vhi15, vhm15;
     reg  [11:0]  vlo_r;
     reg  [10:0]  vspan_r;
     reg          vcl_r;
-    wire signed [26:0] vh27 = {vh[25], vh} + 27'sd4095;
     wire signed [15:0] vsp16 = {vhm15[14], vhm15} - {{2{vlo14[13]}}, vlo14};
     wire         vcl_ok = p240 && g_tex && vlo14 >= -14'sd2048 && vlo14 <= 14'sd2047 && vsp16 <= 16'sd2047;
     // and the texel columns, the same way: a sprite turned on its side runs u down the screen, so its first line,
     // sampled at its top edge, would take half a texel from the far side of its texture (a white dot on Block
     // Pong-Pong's logo, the owner, 2026-12-13). The first column and how many follow go in u's step-down word
     // ([48:37] and [36:26]; zero without), the flag in beat 0 [61]
-    reg signed [25:0] ul01, uh01, ul, uh;
+    reg signed [13:0] ul01, ul;
+    reg signed [14:0] uh01, uh;
     // E_START's least and greatest of corners 0 and 1 from one compare each (2026-12-17, room: there were a < and a >;
     // when the two are equal either is both)
-    wire         x01_lt = vx[0] < vx[1], y01_lt = vy[0] < vy[1], v01_lt = vv[0] < vv[1], u01_lt = vu[0] < vu[1];
+    wire         x01_lt = kx(vx[0]) < kx(vx[1]), y01_lt = ky(vy[0], p240) < ky(vy[1], p240);
+    wire         v01_lt = vv[0] < vv[1], u01_lt = vu[0] < vu[1];
     reg signed [13:0] ulo14;
     reg signed [14:0] uhi15, uhm15;
     reg  [11:0]  ulo_r;
     reg  [10:0]  uspan_r;
     reg          ucl_r;
-    wire signed [26:0] uh27 = {uh[25], uh} + 27'sd4095;
     wire signed [15:0] usp16 = {uhm15[14], uhm15} - {{2{ulo14[13]}}, ulo14};
     wire         ucl_ok = p240 && g_tex && ulo14 >= -14'sd2048 && ulo14 <= 14'sd2047 && usp16 <= 16'sd2047;
     reg   [7:0]  ze_r [0:2];
@@ -449,13 +464,11 @@ module aw2d_lb (
         end
     endfunction
     // the pixels whose centres are inside [lo, hi)
-    wire signed [24:0] xl25 = xl, xh25 = xh, yl25 = yl, yh25 = yh;
-    wire signed [16:0] bx_a = 17'((xl25 + 25'sd127) >>> 8);
-    wire signed [16:0] bx_b = 17'((xh25 + 25'sd127) >>> 8) - 17'sd1;
+    wire signed [16:0] bx_a = $signed({xl[16], xl[16:1]}) + $signed({16'd0, xl[0]});
+    wire signed [16:0] bx_b = $signed({xh[16], xh[16:1]}) + $signed({16'd0, xh[0]}) - 17'sd1;
     // lines are sampled half a line below their top (480i) or a whole line (240p)
-    wire signed [24:0] yr   = p240 ? -25'sd1 : 25'sd127;
-    wire signed [16:0] by_a = 17'((yl25 + yr) >>> 8);
-    wire signed [16:0] by_b = 17'((yh25 + yr) >>> 8) - 17'sd1;
+    wire signed [16:0] by_a = $signed({yl[16], yl[16:1]}) + $signed({16'd0, yl[0]}) - $signed({16'd0, p240});
+    wire signed [16:0] by_b = $signed({yh[16], yh[16:1]}) + $signed({16'd0, yh[0]}) - $signed({16'd0, p240}) - 17'sd1;
     wire signed [16:0] bx_0 = bx_a < 17'sd0 ? 17'sd0 : bx_a;
     wire signed [16:0] bx_1 = bx_b > 17'sd639 ? 17'sd639 : bx_b;
     wire signed [16:0] by_0 = by_a < 17'sd0 ? 17'sd0 : by_a;
@@ -1019,10 +1032,10 @@ module aw2d_lb (
             E_START: begin
                 dx1 <= vx[1] - vx[0]; dy1 <= vy[1] - vy[0];
                 dx2 <= vx[2] - vx[0]; dy2 <= vy[2] - vy[0];
-                xl01 <= x01_lt ? vx[0] : vx[1]; xh01 <= x01_lt ? vx[1] : vx[0];
-                yl01 <= y01_lt ? vy[0] : vy[1]; yh01 <= y01_lt ? vy[1] : vy[0];
-                vl01 <= v01_lt ? vv[0] : vv[1]; vh01 <= v01_lt ? vv[1] : vv[0];
-                ul01 <= u01_lt ? vu[0] : vu[1]; uh01 <= u01_lt ? vu[1] : vu[0];
+                xl01 <= x01_lt ? kx(vx[0]) : kx(vx[1]); xh01 <= x01_lt ? kx(vx[1]) : kx(vx[0]);
+                yl01 <= y01_lt ? ky(vy[0], p240) : ky(vy[1], p240); yh01 <= y01_lt ? ky(vy[1], p240) : ky(vy[0], p240);
+                vl01 <= v01_lt ? $signed(vv[0][25:12]) : $signed(vv[1][25:12]); vh01 <= v01_lt ? kc(vv[1]) : kc(vv[0]);
+                ul01 <= u01_lt ? $signed(vu[0][25:12]) : $signed(vu[1][25:12]); uh01 <= u01_lt ? kc(vu[1]) : kc(vu[0]);
                 // (after the corners were turned round: the depth and colours stay the first corner's as sent. Sorting a
                 // far triangle by its corner in range instead fixed Knights of Valour's summon glow at 5,410 vblanks but
                 // hid its beast at 5,320 and holed its swirl at 5,210: tried and taken out, 2026-12-04)
@@ -1054,18 +1067,18 @@ module aw2d_lb (
             E_FD2: begin if (c2_r) dx2 <= fd_d; st <= E_FD3; end
             E_FD3: begin if (c2_r) dy2 <= fd_d; st <= E_MM; end
             E_MM: begin
-                xl <= xl01 < vx[2] ? xl01 : vx[2]; xh <= xh01 > vx[2] ? xh01 : vx[2];
-                yl <= yl01 < vy[2] ? yl01 : vy[2]; yh <= yh01 > vy[2] ? yh01 : vy[2];
-                vl <= vl01 < vv[2] ? vl01 : vv[2]; vh <= vh01 > vv[2] ? vh01 : vv[2];
-                ul <= ul01 < vu[2] ? ul01 : vu[2]; uh <= uh01 > vu[2] ? uh01 : vu[2];
+                xl <= xl01 < kx(vx[2]) ? xl01 : kx(vx[2]); xh <= xh01 > kx(vx[2]) ? xh01 : kx(vx[2]);
+                yl <= yl01 < ky(vy[2], p240) ? yl01 : ky(vy[2], p240); yh <= yh01 > ky(vy[2], p240) ? yh01 : ky(vy[2], p240);
+                vl <= vl01 < $signed(vv[2][25:12]) ? vl01 : $signed(vv[2][25:12]); vh <= vh01 > kc(vv[2]) ? vh01 : kc(vv[2]);
+                ul <= ul01 < $signed(vu[2][25:12]) ? ul01 : $signed(vu[2][25:12]); uh <= uh01 > kc(vu[2]) ? uh01 : kc(vu[2]);
                 zf[0] <= zfx(vz[0], ze_r[0], zE_r); zf[1] <= zfx(vz[1], ze_r[1], zE_r); zf[2] <= zfx(vz[2], ze_r[2], zE_r);
                 st <= E_BOX;
             end
             E_BOX: begin
                 x0p <= bx_0[9:0]; x1p <= bx_1[9:0]; y0p <= by_0[8:0]; y1p <= by_1[8:0];
                 empty_r <= bx_0 > bx_1 || by_0 > by_1;
-                vlo14 <= vl[25:12]; vhi15 <= vh27[26:12] - 15'sd1;
-                ulo14 <= ul[25:12]; uhi15 <= uh27[26:12] - 15'sd1;
+                vlo14 <= vl; vhi15 <= $signed({vh[14], vh[14:1]}) + $signed({14'd0, vh[0]}) - 15'sd1;
+                ulo14 <= ul; uhi15 <= $signed({uh[14], uh[14:1]}) + $signed({14'd0, uh[0]}) - 15'sd1;
                 ma <= {{2{dx1[24]}}, dx1}; mb <= dy2;
                 st <= E_DET1;
             end
