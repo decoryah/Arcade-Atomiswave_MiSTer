@@ -100,7 +100,9 @@ SB_MDST clears there or at vblank-in, and the DMA's interrupt comes with the nex
 read the same place twice as a miss. The elastic vblank was off in these games until 2026-12-19, a precaution never
 measured; with it on (build `20261219a`'s debug twin, the board) the gun tests read what they read without it and on
 release `20261218`: Ranger Mission and Sports Shooting USA dot 562-563 and 840-841, line 200-201 and 366-367 for the two
-aims, Extreme Hunting's test the 15 kHz table's centre (620-621, 152) either way. Benches: `sim/holly/run_dma.sh` (the
+aims, Extreme Hunting's test the 15 kHz table's centre (620-621, 152) either way. But Extreme Hunting's gun does not work
+with it (the owner's test of build `20261219a`, 2026-12-19; the other four work), so its header has bit 4 and Auto
+leaves it off there; its gain was small (44 / 46% below). Benches: `sim/holly/run_dma.sh` (the
 guns' answers and the held DMA against Flycast's, 23,016 checks), `sim/sys/run_pvr.sh -gun` (120 aims in the three
 video modes, both tables).
 
@@ -166,8 +168,8 @@ through once, the game plays (the owner, 2026-12-16, on the MiSTercade).
   Status bit 14 (13 was the 125 MHz test clock, taken out). **Elastic vblank** (an OSD option, status bit 15, in the builds of
   2026-12-09 and 12-10; always on and no longer in the OSD from build `20261210n`: the owner tested build `20261210h` with it on in
   the slow games and many full-speed ones on 12-10 and found no harm, Dolphin Blue, Demolish Fist and both Rumble
-  Fishes much faster; back in the OSD since 2026-12-17 as **Auto / On / Off**, status bits 20:19, hidden in the gun games
-  until 2026-12-19, after a player compared games both ways: Auto is the header's choice below, On and Off force it): the games start a picture's drawing (STARTRENDER) in their vertical
+  Fishes much faster; back in the OSD since 2026-12-17 as **Auto / On / Off**, status bits 20:19 (the line after Flip screen since
+  2026-12-19), hidden in the gun games until 2026-12-19, after a player compared games both ways: Auto is the header's choice below, On and Off force it): the games start a picture's drawing (STARTRENDER) in their vertical
   blank interrupt, for the scene whose lists were complete by then, so a scene that takes the CPU 1.1 fields waits
   0.9 fields for the next interrupt and the game runs at half speed. With the option the vblank-in interrupt waits
   while a scene is being sent to the tile accelerator (a list open at its input, a word waiting, or either within the last
@@ -177,7 +179,8 @@ through once, the game plays (the owner, 2026-12-16, on the MiSTercade).
   88 / 93%, its scenes at 50% now 61 to 84%; Sports Shooting USA 67 / 85%; Extreme Hunting 44 / 46%; Extreme Hunting 2
   89 / 88%, its demo scenes at 50% either way with the CPU no longer busy throughout: it paces itself there; Sega Clay
   Challenge 92 / 92%; in play after the gun tests Ranger Mission 69 / 87%, Sports Shooting USA 50 / 92%). Not (since 2026-12-16, the header's bit 4:
-  `mkmra.py` NO_ELASTIC) for Metal Slug 6 and Dirty Pigskin Football: they draw a picture every two interrupts, and an interrupt
+  `mkmra.py` NO_ELASTIC; NeoGeo Battle Coliseum's intro stutters with it, the owner's test of 2026-12-18; Extreme
+  Hunting's gun does not work with it, the owner's test of build `20261219a`) for Metal Slug 6 and Dirty Pigskin Football: they draw a picture every two interrupts, and an interrupt
   held for the scene stretches both (board, attract, game frames a second without / with it: Metal Slug 6 40.5 / 21 to 27,
   as a player found on release 20261213; Dirty Pigskin 34.4 / 28.0; Victory Furlong, Fist of the North Star, Bass Fishing
   and Demolish Fist the same or a little faster with it). The DV1 / CRT build (the releases, `_DV1`) has no HDMI scaler, so it also leaves out what only the

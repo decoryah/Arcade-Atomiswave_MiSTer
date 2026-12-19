@@ -131,13 +131,14 @@ BUTTONS = {
 # (holly_pvr.sv), so the core keeps the vblank interrupt on time for them: they draw a picture every two interrupts,
 # and an interrupt held for the scene stretches both (board, attract, 2026-12-16: Metal Slug 6's frame counter 40.5 a
 # second without it, 21 to 27 with it; Dirty Pigskin 34.4 and 28.0; NeoGeo Battle Coliseum's intro stutters with it,
-# the owner's test of 2026-12-18, smooth with the OSD's Off). A clone has its parent's.
+# the owner's test of 2026-12-18, smooth with the OSD's Off; Extreme Hunting's gun does not work with it, the owner's
+# test of build 20261219a, the first with the elastic vblank allowed in the gun games). A clone has its parent's.
 GUNS = {'xtrmhunt', 'xtrmhnt2', 'rangrmsn', 'claychal', 'sprtshot'}
 GUNS_15K = {'xtrmhunt', 'xtrmhnt2'}
 GUNS_OWN = {'claychal'}
 PADDLES = {'blokpong'}
 WHEELS = {'ftspeed', 'maxspeed'}
-NO_ELASTIC = {'mslug6', 'dirtypig', 'ngbc'}
+NO_ELASTIC = {'mslug6', 'dirtypig', 'ngbc', 'xtrmhunt'}
 
 
 def flags(game):

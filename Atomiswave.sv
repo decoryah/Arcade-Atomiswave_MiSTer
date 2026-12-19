@@ -95,6 +95,7 @@ localparam CONF_STR = {
 	"D1O[3],480i fields,Normal,Swapped;",
 	"D1O[6],480i flicker filter,On,Off;",
 	"O[14],Flip screen,Off,On;",
+	"O[20:19],Elastic vblank,Auto,On,Off;",
 `ifndef MISTER_DEBUG_NOHDMI
 	"O[4],HDMI deinterlace,Weave,Bob;",
 `endif
@@ -113,7 +114,6 @@ localparam CONF_STR = {
 	"P1-,is raised (no voltage) so it;",
 	"P1-,should not harm the MiSTer.;",
 	"P1-,Use it at your own risk.;",
-	"O[20:19],Elastic vblank,Auto,On,Off;",
 	"-;",
 	"O[10],Autosave NVRAM,On,Off;",
 	"T[11],Save NVRAM;",
@@ -232,9 +232,11 @@ assign gun_game = loaded && hdr_flags[0];
 assign pdl_game = loaded && hdr_flags[2:1] == 2'd1;
 assign whl_game = loaded && hdr_flags[2:1] == 2'd2;
 assign no_elastic = loaded && hdr_flags[4];
-// the OSD's Elastic vblank (status 20:19, 2026-12-17, asked for by a player): Auto as the game's header says (off in Metal
-// Slug 6 and Dirty Pigskin Football), On, Off; in the gun games too since 2026-12-19 (off there before, as a precaution
-// never measured: Ranger Mission and Extreme Hunting 2 drew every second vblank with the CPU just over a field)
+// the OSD's Elastic vblank (status 20:19, 2026-12-17, asked for by a player; the line after Flip screen since
+// 2026-12-19, the owner's order): Auto as the game's header says (off in Metal Slug 6, Dirty Pigskin Football, NeoGeo
+// Battle Coliseum and Extreme Hunting), On, Off; in the gun games too since 2026-12-19 (off there before, as a
+// precaution never measured: Ranger Mission and Extreme Hunting 2 drew every second vblank with the CPU just over a
+// field; Extreme Hunting's gun does not work with it, the owner's test of build 20261219a: its header has bit 4)
 wire         elastic = (status[20:19] == 2'd0) ? ~no_elastic : (status[20:19] == 2'd1);
 
 // The backup SRAM to and from the SD card (as the owner's PGM2 and Atari GX2 cores): a game's load clears it first (the
