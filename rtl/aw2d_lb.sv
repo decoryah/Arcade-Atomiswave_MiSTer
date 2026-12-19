@@ -550,6 +550,10 @@ module aw2d_lb (
             zfx = (e == 8'd0 || sh >= 8'd24) ? 24'd0 : {1'b1, z[22:0]} >> sh[4:0];
         end
     endfunction
+    // one shifter for the three corners' depths (2026-12-19, room: there were three): zf[0] at E_MM, zf[1] at E_BOX, zf[2]
+    // at E_DET1. Their inputs are set at E_START; nothing reads zf[1] or zf[2] before P_SH
+    wire  [1:0]  zf_k = (st == E_MM) ? 2'd0 : (st == E_BOX) ? 2'd1 : 2'd2;
+    wire [23:0]  zf_n = zfx(vz[zf_k], ze_r[zf_k], zE_r);
     wire [31:0]  zc0 = vz[0][31] ? 32'd0 : vz[0], zc1 = vz[1][31] ? 32'd0 : vz[1], zc2 = vz[2][31] ? 32'd0 : vz[2];
     // the largest of three: the three compares side by side, then one choice (two compares in a row were the system
     // clock's worst path in build 20261209c)
@@ -1071,7 +1075,7 @@ module aw2d_lb (
                 yl <= yl01 < ky(vy[2], p240) ? yl01 : ky(vy[2], p240); yh <= yh01 > ky(vy[2], p240) ? yh01 : ky(vy[2], p240);
                 vl <= vl01 < $signed(vv[2][25:12]) ? vl01 : $signed(vv[2][25:12]); vh <= vh01 > kc(vv[2]) ? vh01 : kc(vv[2]);
                 ul <= ul01 < $signed(vu[2][25:12]) ? ul01 : $signed(vu[2][25:12]); uh <= uh01 > kc(vu[2]) ? uh01 : kc(vu[2]);
-                zf[0] <= zfx(vz[0], ze_r[0], zE_r); zf[1] <= zfx(vz[1], ze_r[1], zE_r); zf[2] <= zfx(vz[2], ze_r[2], zE_r);
+                zf[0] <= zf_n;
                 st <= E_BOX;
             end
             E_BOX: begin
@@ -1080,6 +1084,7 @@ module aw2d_lb (
                 vlo14 <= vl; vhi15 <= $signed({vh[14], vh[14:1]}) + $signed({14'd0, vh[0]}) - 15'sd1;
                 ulo14 <= ul; uhi15 <= $signed({uh[14], uh[14:1]}) + $signed({14'd0, uh[0]}) - 15'sd1;
                 ma <= {{2{dx1[24]}}, dx1}; mb <= dy2;
+                zf[1] <= zf_n;
                 st <= E_DET1;
             end
             E_DET1: begin
@@ -1087,6 +1092,7 @@ module aw2d_lb (
                 ey <= (p240 ? $signed({7'd0, {1'b0, y0p} + 10'd1, 8'h00}) : $signed({8'd0, y0p, 8'h80}))
                       - $signed({vy[0][23], vy[0]});
                 ma <= {{2{dx2[24]}}, dx2}; mb <= dy1;
+                zf[2] <= zf_n;
                 vhm15 <= (vhi15 < $signed({vlo14[13], vlo14})) ? $signed({vlo14[13], vlo14}) : vhi15;
                 uhm15 <= (uhi15 < $signed({ulo14[13], ulo14})) ? $signed({ulo14[13], ulo14}) : uhi15;
                 st <= E_DET2;
