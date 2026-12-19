@@ -1339,46 +1339,48 @@ module aw2d_lb_div (
 );
     reg          busy, sat, neg, zero;
     reg   [1:0]  ph;
-    reg  [51:0]  abs_n;
-    reg  [63:0]  num;
+    // (2026-12-19, room: the numerator |n| * 4096 + d / 2 made at go in one adder, straight into rem and lo, where the
+    // quotient's bits also gather: there were |n|, the sum and the quotient in registers of their own, and the
+    // saturation's compare; the clocks are the same, the result read only when done)
     reg  [49:0]  rem;
-    reg  [25:0]  lo, q;
+    reg  [25:0]  lo;
     reg   [3:0]  cnt;
     wire [51:0]  t  = {rem, lo[25:24]};
     wire [52:0]  t1 = {1'b0, t} - {3'd0, den};
     wire [52:0]  t2 = {1'b0, t} - {2'd0, den, 1'b0};
     wire [52:0]  t3 = {1'b0, t} - {1'b0, den3};
-    wire [24:0]  mag = sat ? 25'h1ffffff : q[24:0];
+    // |n| * 4096 + den[49:1]: |n| = (n ^ sign) + sign, the low 12 bits den[12:1] (no carry out of them)
+    wire [51:0]  nsum = (n[51:0] ^ {52{n[52]}}) + {15'd0, den[49:13]} + {51'd0, n[52]};
+    wire [24:0]  mag = sat ? 25'h1ffffff : lo[24:0];
     assign res = zero ? 26'sd0 : neg ? -$signed({1'b0, mag}) : $signed({1'b0, mag});
     assign sat_o = sat && !zero;
     always_ff @(posedge clk) begin
         done <= 1'b0;
         if (rst) begin busy <= 1'b0; ph <= 2'd0; end
         else if (go) begin
-            abs_n <= n[52] ? -n[51:0] : n[51:0];
+            // the remainder starts as the sum's bits 63..26 (the quotient's bit 25 is 0 unless it saturates: below d
+            // then), bits 25..0 below it in lo
+            rem   <= {12'd0, nsum[51:14]};
+            lo    <= {nsum[13:0], den[12:1]};
             neg   <= n[52] ^ neg_d;
             zero  <= n == 53'sd0;
             busy  <= 1'b0;
             ph    <= 2'd1;
         end else if (ph == 2'd1) begin
-            num <= {abs_n, 12'd0} + {15'd0, den[49:1]};
             ph  <= 2'd2;
         end else if (ph == 2'd2) begin
-            // the quotient's bit 25 is 0 unless it saturates: the first remainder (bits 63..26) is below d then
-            rem  <= {12'd0, num[63:26]};
-            lo   <= num[25:0];
-            sat  <= {11'd0, num[63:25]} >= den;
-            q    <= 26'd0;
+            // saturated: the sum's bits 63..25 at least d, that is t (its bits 63..24) at least 2d
+            sat  <= !t2[52];
             cnt  <= 4'd13;
             ph   <= 2'd0;
             busy <= !zero;
             done <= zero;
         end else if (busy) begin
-            if (!t3[52])      begin rem <= t3[49:0]; q <= {q[23:0], 2'd3}; end
-            else if (!t2[52]) begin rem <= t2[49:0]; q <= {q[23:0], 2'd2}; end
-            else if (!t1[52]) begin rem <= t1[49:0]; q <= {q[23:0], 2'd1}; end
-            else              begin rem <= t[49:0];  q <= {q[23:0], 2'd0}; end
-            lo  <= {lo[23:0], 2'd0};
+            // two quotient bits a clock into lo's bottom as its bits move up: after 13 steps lo is the quotient
+            if (!t3[52])      begin rem <= t3[49:0]; lo <= {lo[23:0], 2'd3}; end
+            else if (!t2[52]) begin rem <= t2[49:0]; lo <= {lo[23:0], 2'd2}; end
+            else if (!t1[52]) begin rem <= t1[49:0]; lo <= {lo[23:0], 2'd1}; end
+            else              begin rem <= t[49:0];  lo <= {lo[23:0], 2'd0}; end
             cnt <= cnt - 4'd1;
             if (cnt == 4'd1) begin busy <= 1'b0; done <= 1'b1; end
         end
