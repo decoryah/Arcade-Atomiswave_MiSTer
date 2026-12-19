@@ -442,21 +442,27 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 			end
 			S_DIV5: if (DIVU) begin
 				// q is the quotient, or one off: the remainder is then below zero or not below the divisor
+				// (not below the divisor: the sign of drr - dd, which cannot overflow while drr is not below zero;
+				// 2026-12-19, room: there was a compare beside it)
 				logic [27:0] qa;
-				logic signed [26:0] ra;
+				logic signed [26:0] ra, rs;
 				qa = q; ra = drr;
+				rs = drr - $signed({2'b00, dd});
 				if (drr[26]) begin qa = q - 28'd1; ra = drr + $signed({2'b00, dd}); end
-				else if (drr >= $signed({2'b00, dd})) begin qa = q + 28'd1; ra = drr - $signed({2'b00, dd}); end
+				else if (!rs[26]) begin qa = q + 28'd1; ra = rs; end
 				rm <= {1'b0, qa, 22'd0};
 				rst_k <= ra != 27'sd0;
 				st <= S_LZ;
 			end
 			S_SQRT: if (DIVU) begin
 				// restoring square root, a root bit a clock: 27 bits of sqrt(N)
+				// (rr >= tt from the borrow of rr - tt, 2026-12-19, room: there was a compare beside it)
 				logic [28:0] rr, tt;
+				logic [29:0] rd;
 				rr = {srem[26:0], sr[53:52]};
 				tt = {sq, 2'b01};
-				if (rr >= tt) begin srem <= rr - tt; sq <= {sq[25:0], 1'b1}; end
+				rd = {1'b0, rr} - {1'b0, tt};
+				if (!rd[29]) begin srem <= rd[28:0]; sq <= {sq[25:0], 1'b1}; end
 				else begin srem <= rr; sq <= {sq[25:0], 1'b0}; end
 				sr <= {sr[51:0], 2'b00};
 				it <= it + 6'd1;
