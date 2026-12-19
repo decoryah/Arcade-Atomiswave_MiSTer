@@ -182,6 +182,20 @@ module aica_arm (
             sh_in = rv; sh_amt = regshift ? samt : {3'd0, ir[11:7]}; sh_typ = ir[6:5]; sh_byreg = regshift;
         end
     end
+    // one rotator for every shift (2026-12-19, room: there were a shifter each way, a rotator and the carry's two
+    // 32-to-1 selects): LSL rotates the input bit-reversed, LSR and ASR clear or fill the top bits it brings round, and
+    // the carry is the rotated bit 31 in every case
+    function automatic [31:0] rev32(input [31:0] v);
+        for (int k = 0; k < 32; k++) rev32[k] = v[31 - k];
+    endfunction
+    logic [31:0] sh_x, sh_r, sh_m, sh_o, sh_rot;
+    always_comb begin
+        sh_x   = (sh_typ == 2'd0) ? rev32(sh_in) : sh_in;
+        sh_r   = (sh_x >> sh_amt[4:0]) | (sh_x << (6'd32 - {1'b0, sh_amt[4:0]}));
+        sh_m   = ~(32'hffffffff >> sh_amt[4:0]);                     // the top bits the rotation brought round
+        sh_o   = (sh_typ == 2'd3) ? sh_r : (sh_r & ~sh_m) | (sh_m & {32{sh_typ == 2'd2 && sh_x[31]}});
+        sh_rot = (sh_typ == 2'd0) ? rev32(sh_o) : sh_o;
+    end
     always_comb begin
         sh_out = sh_in;
         sh_c   = fc;
@@ -195,27 +209,20 @@ module aica_arm (
         end else if (sh_amt != 8'd0) begin
             case (sh_typ)
                 2'd0: begin
-                    if (sh_amt < 8'd32) begin sh_out = sh_in << sh_amt[4:0]; sh_c = sh_in[6'd32 - {1'b0, sh_amt[4:0]}]; end
+                    if (sh_amt < 8'd32) begin sh_out = sh_rot; sh_c = sh_r[31]; end
                     else if (sh_amt == 8'd32) begin sh_out = 32'd0; sh_c = sh_in[0]; end
                     else begin sh_out = 32'd0; sh_c = 1'b0; end
                 end
                 2'd1: begin
-                    if (sh_amt < 8'd32) begin sh_out = sh_in >> sh_amt[4:0]; sh_c = sh_in[sh_amt[4:0] - 5'd1]; end
+                    if (sh_amt < 8'd32) begin sh_out = sh_rot; sh_c = sh_r[31]; end
                     else if (sh_amt == 8'd32) begin sh_out = 32'd0; sh_c = sh_in[31]; end
                     else begin sh_out = 32'd0; sh_c = 1'b0; end
                 end
                 2'd2: begin
-                    if (sh_amt < 8'd32) begin
-                        sh_out = $unsigned($signed(sh_in) >>> sh_amt[4:0]); sh_c = sh_in[sh_amt[4:0] - 5'd1];
-                    end else begin sh_out = {32{sh_in[31]}}; sh_c = sh_in[31]; end
+                    if (sh_amt < 8'd32) begin sh_out = sh_rot; sh_c = sh_r[31]; end
+                    else begin sh_out = {32{sh_in[31]}}; sh_c = sh_in[31]; end
                 end
-                default: begin
-                    if (sh_amt[4:0] == 5'd0) begin sh_out = sh_in; sh_c = sh_in[31]; end
-                    else begin
-                        sh_out = (sh_in >> sh_amt[4:0]) | (sh_in << (6'd32 - {1'b0, sh_amt[4:0]}));
-                        sh_c = sh_in[sh_amt[4:0] - 5'd1];
-                    end
-                end
+                default: begin sh_out = sh_rot; sh_c = sh_r[31]; end     // a multiple of 32: the input, its bit 31
             endcase
         end
     end
