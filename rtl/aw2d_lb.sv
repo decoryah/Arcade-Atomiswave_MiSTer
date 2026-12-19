@@ -637,8 +637,18 @@ module aw2d_lb (
     // at 2^25 to 2^27 pixels)
     reg   [4:0]  e_sa;
     always_ff @(posedge clk) e_sa <= 5'd16 + {2'd0, es_r} - (e_cf ? fs_r : 5'd0);
+    // (the clamp from sum_r's bits, 2026-12-19, room: there were two 61-bit compares on the shifted sum): the shifted
+    // sum's bits 60:30 are sum_r's from 22 + e_sa up, then its sign; it is beyond +-2^30 (+-2^30 itself clamps to
+    // itself) unless they all equal the sign. e_so[i]: a bit of sum_r at 22 + i or above differs from the sign
     wire signed [60:0] e_sh = $signed({sum_r, 8'd0}) >>> e_sa;
-    wire  [31:0] e_ref = (e_sh > 61'sd1073741824) ? 32'h40000000 : (e_sh < -61'sd1073741824) ? 32'hC0000000 : e_sh[31:0];
+    wire         e_s  = sum_r[52];
+    wire [52:0]  e_d  = sum_r ^ {53{e_s}};
+    reg  [31:0]  e_so;
+    always_comb begin
+        e_so[31] = 1'b0;
+        for (int i = 30; i >= 0; i--) e_so[i] = e_so[i + 1] | e_d[22 + i];
+    end
+    wire  [31:0] e_ref = e_so[e_sa] ? {e_s, 1'b1, 30'd0} : e_sh[31:0];      // 0x40000000 or 0xC0000000
     wire signed [24:0] ex_f = e_cf ? ex >>> fs_r : ex, ey_f = e_cf ? ey >>> fs_r : ey;
     wire signed [25:0] e_x = $signed({ex_f[24], ex_f}) - eox;  // a pixel from a corner: within 25 bits
     wire signed [25:0] e_y = $signed({ey_f[24], ey_f}) - eoy;
