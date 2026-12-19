@@ -448,7 +448,9 @@ module aw2d_lb (
     wire signed [23:0] fd_f = fd_y ? (fd_i2 ? vfy[2] : vfy[1]) : (fd_i2 ? vfx[2] : vfx[1]);
     wire  [4:0]  fd_s = fd_y ? (fd_i2 ? vsy[2] : vsy[1]) : (fd_i2 ? vsx[2] : vsx[1]);
     wire signed [23:0] fd_0 = fd_y ? vy[0] : vx[0];
-    wire signed [23:0] fd_a = (fd_s != 5'd0) ? fd_f >>> (fs_r - fd_s) : fd_c >>> fs_r;
+    // (one shifter for the far coordinate and the near, 2026-12-19, room: there were two)
+    wire         fd_far = fd_s != 5'd0;
+    wire signed [23:0] fd_a = (fd_far ? fd_f : fd_c) >>> (fd_far ? fs_r - fd_s : fs_r);
     wire signed [23:0] fd_0s = fd_0 >>> fs_r;
     wire signed [24:0] fd_d = $signed({fd_a[23], fd_a}) - $signed({fd_0s[23], fd_0s});
 
