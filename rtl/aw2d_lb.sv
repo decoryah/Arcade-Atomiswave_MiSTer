@@ -229,12 +229,13 @@ module aw2d_lb (
                            input [23:0] fb);
         ceq = a == b && sa == sb && (sa == 5'd0 || fa == fb);
     endfunction
-    wire         x10 = ceq(vx[1], vx[0], vsx[1], vsx[0], vfx[1], vfx[0]), x20 = ceq(vx[2], vx[0], vsx[2], vsx[0], vfx[2], vfx[0]);
-    wire         x30 = ceq(vx[3], vx[0], vsx[3], vsx[0], vfx[3], vfx[0]), x21 = ceq(vx[2], vx[1], vsx[2], vsx[1], vfx[2], vfx[1]);
+    wire         x30 = ceq(vx[3], vx[0], vsx[3], vsx[0], vfx[3], vfx[0]);
     wire         x31 = ceq(vx[3], vx[1], vsx[3], vsx[1], vfx[3], vfx[1]), x32 = ceq(vx[3], vx[2], vsx[3], vsx[2], vfx[3], vfx[2]);
-    wire         y10 = ceq(vy[1], vy[0], vsy[1], vsy[0], vfy[1], vfy[0]), y20 = ceq(vy[2], vy[0], vsy[2], vsy[0], vfy[2], vfy[0]);
-    wire         y30 = ceq(vy[3], vy[0], vsy[3], vsy[0], vfy[3], vfy[0]), y21 = ceq(vy[2], vy[1], vsy[2], vsy[1], vfy[2], vfy[1]);
+    wire         y30 = ceq(vy[3], vy[0], vsy[3], vsy[0], vfy[3], vfy[0]);
     wire         y31 = ceq(vy[3], vy[1], vsy[3], vsy[1], vfy[3], vfy[1]), y32 = ceq(vy[3], vy[2], vsy[3], vsy[2], vfy[3], vfy[2]);
+    // corners 0..2 compared among themselves: flags that follow the corners as they move (M_SHIFT, rot_go), the only
+    // places corners 0..2 change (2026-12-19, room: 6 comparators instead of 12). Power-up 1: the corners are all 0
+    reg          x10 = 1'b1, x20 = 1'b1, x21 = 1'b1, y10 = 1'b1, y20 = 1'b1, y21 = 1'b1;
     // A strip's rectangle with a far corner is one only if it looks the same everywhere (no texture; one colour if
     // Gouraud shaded): saturated to the 24 bits, its corners cover the same pixels and its steps are all 0 (a fade's
     // full-screen quad: Dolphin Blue's title going white, corners at +-128,000 pixels). A sprite with a far corner is
@@ -1297,6 +1298,8 @@ module aw2d_lb (
             vbad[3] <= 1'b0;
             vzq[1] <= vzq[2]; vcq[1] <= vcq[2];
             vzq[2] <= zq3;    vcq[2] <= cq3;
+            x10 <= fan ? x20 : x21; x20 <= fan ? x30 : x31; x21 <= x32;
+            y10 <= fan ? y20 : y21; y20 <= fan ? y30 : y31; y21 <= y32;
         end
         // far corners: the corners turned round one place (corner 0 takes corner 1's, ...), until corner 0 is in
         // range; turned back after the triangle
@@ -1310,6 +1313,8 @@ module aw2d_lb (
             vx[2] <= vx[0]; vy[2] <= vy[0]; vz[2] <= vz[0]; vu[2] <= vu[0]; vv[2] <= vv[0];
             vc[2] <= vc[0]; vs[2] <= vs[0]; vbad[2] <= vbad[0];
             vfx[2] <= vfx[0]; vfy[2] <= vfy[0]; vsx[2] <= vsx[0]; vsy[2] <= vsy[0];
+            x10 <= x21; x20 <= x10; x21 <= x20;
+            y10 <= y21; y20 <= y10; y21 <= y20;
         end
         // a sprite's texture coordinates arrive after its corners
         if (st == M_UVROT) begin
@@ -1319,6 +1324,14 @@ module aw2d_lb (
         end
         end
     end
+    // synthesis translate_off
+    always_ff @(posedge clk)
+        if ({x10, x20, x21, y10, y20, y21} != {ceq(vx[1], vx[0], vsx[1], vsx[0], vfx[1], vfx[0]),
+             ceq(vx[2], vx[0], vsx[2], vsx[0], vfx[2], vfx[0]), ceq(vx[2], vx[1], vsx[2], vsx[1], vfx[2], vfx[1]),
+             ceq(vy[1], vy[0], vsy[1], vsy[0], vfy[1], vfy[0]), ceq(vy[2], vy[0], vsy[2], vsy[0], vfy[2], vfy[0]),
+             ceq(vy[2], vy[1], vsy[2], vsy[1], vfy[2], vfy[1])})
+            $fatal(1, "aw2d_lb: a corner equality flag differs from its comparison");
+    // synthesis translate_on
 endmodule
 
 // aw2d_lb_div: n * 4096 / d rounded to nearest (d > 0, the triangle's |det|), the sign of n times that of det (neg_d),
