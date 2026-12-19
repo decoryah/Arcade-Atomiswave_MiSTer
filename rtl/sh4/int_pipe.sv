@@ -5335,27 +5335,27 @@ logic        [63:0] product_long_z;
 logic        [31:0] product_word_u;
 logic signed [31:0] product_word_s;
 logic signed [63:0] product_word_extended;
-logic        [63:0] accumulator_z;
 logic                long_busy;
 logic                long_accumulate_z;
 logic                long_full_result_z;
 logic                long_saturate_z;
-logic        [63:0] pending_result;
-logic                pending;       //a finished result whose instruction has not retired yet
 logic                retired;       //the multiply in flight has retired: write MACH/MACL when it is done
 logic                commit_mul;    //this cycle retires a multiply (not CLRMAC or LDS)
 logic        [63:0] long_result;   //the 32x32 operation's result, its second cycle
 logic        [63:0] word_result;   //the 16x16 operation's result, its only cycle
 
 assign  commit_mul = i_COMMIT && !i_CLEAR && !i_LOAD_MACH && !i_LOAD_MACL;
-assign  o_BUSY     = long_busy || pending;
+//A multiply launches as its instruction retires in WB (it leaves MA as it is captured; the next clock it is in WB),
+//so no result ever waits for its instruction to retire, and nothing writes MACH/MACL under a long one: the
+//accumulation reads them (2026-12-19, room: a held result and its accumulator copy were 129 registers)
+assign  o_BUSY     = long_busy;
 //A retired 32x32 multiply without accumulation writes MACL (and MACH for DMULS/DMULU) from the registered
 //product this clock; a reader in ID takes it from there instead of waiting a clock (no adder on this path).
 assign  o_FWD      = long_busy && retired && !long_accumulate_z;
 assign  o_MACL_ID  = o_FWD ? product_long_z[31:0] : o_MACL;
 assign  o_MACH_ID  = o_FWD && long_full_result_z ? product_long_z[63:32] : o_MACH;
-assign  long_result = long_accumulate_z ? accumulated_result(accumulator_z, product_long_z, 1'b0, long_saturate_z) :
-                      long_full_result_z ? product_long_z : {accumulator_z[63:32], product_long_z[31:0]};
+assign  long_result = long_accumulate_z ? accumulated_result({o_MACH, o_MACL}, product_long_z, 1'b0, long_saturate_z) :
+                      long_full_result_z ? product_long_z : {o_MACH, product_long_z[31:0]};
 assign  word_result = i_ACCUMULATE ? accumulated_result({o_MACH, o_MACL}, product_word_extended, 1'b1, i_SATURATE) :
                                      {o_MACH, product_word_extended[31:0]};
 
@@ -5374,23 +5374,17 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         o_MACH            <= 32'd0;
         o_MACL            <= 32'd0;
         product_long_z     <= 64'sd0;
-        accumulator_z      <= 64'd0;
         long_busy          <= 1'b0;
         long_accumulate_z  <= 1'b0;
         long_full_result_z <= 1'b0;
         long_saturate_z    <= 1'b0;
-        pending_result     <= 64'd0;
-        pending            <= 1'b0;
         retired            <= 1'b0;
     end
     else begin if(i_CEN) begin
         o_DONE <= 1'b0;
         //A redirect drops a multiply whose instruction has not retired; a retired one
         //(it launched and retired in WB the same cycle) finishes and is written.
-        if(i_CANCEL && !retired) begin
-            pending  <= 1'b0;
-            long_busy<= 1'b0;
-        end
+        if(i_CANCEL && !retired) long_busy <= 1'b0;
         else begin
             if(i_COMMIT) begin
                 if(i_CLEAR) begin
@@ -5399,42 +5393,24 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 end
                 else if(i_LOAD_MACH) o_MACH <= i_LOAD_DATA;
                 else if(i_LOAD_MACL) o_MACL <= i_LOAD_DATA;
-                else if(pending && !i_START) begin
-                    o_MACH <= pending_result[63:32];
-                    o_MACL <= pending_result[31:0];
-                end
                 else retired <= 1'b1;   //still multiplying: written as it finishes
-                pending <= 1'b0;
             end
 
             //The registered long product becomes ready during the second cycle.
             if(long_busy) begin
-                if(retired || commit_mul) begin
-                    o_MACH  <= long_result[63:32];
-                    o_MACL  <= long_result[31:0];
-                    retired <= 1'b0;
-                end
-                else begin
-                    pending_result <= long_result;
-                    pending        <= 1'b1;
-                end
+                o_MACH    <= long_result[63:32];
+                o_MACL    <= long_result[31:0];
+                retired   <= 1'b0;
                 long_busy <= 1'b0;
                 o_DONE    <= 1'b1;
             end
 
             if(i_START) begin
-                accumulator_z <= {o_MACH, o_MACL};
-                if(i_WORD) begin
-                    if(commit_mul) begin    //launched and retired together: written now
-                        o_MACH  <= word_result[63:32];
-                        o_MACL  <= word_result[31:0];
-                        retired <= 1'b0;
-                    end
-                    else begin
-                        pending_result <= word_result;
-                        pending        <= 1'b1;
-                    end
-                    o_DONE <= 1'b1;
+                if(i_WORD) begin            //launched and retired together: written now
+                    o_MACH  <= word_result[63:32];
+                    o_MACL  <= word_result[31:0];
+                    retired <= 1'b0;
+                    o_DONE  <= 1'b1;
                 end
                 else begin
                     product_long_z    <= product_long_input;
@@ -5447,6 +5423,17 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         end
     end end
 end
+
+// synthesis translate_off
+//(the rule above: a multiply's instruction has retired when its result is written, and no CLRMAC/LDS commits beside one)
+always_ff @(posedge i_CLK) if(i_RST_n && i_CEN && !(i_CANCEL && !retired)) begin
+    if((long_busy && !(retired || commit_mul)) || (i_START && i_WORD && !commit_mul))
+        $fatal(1, "mac_dsp: a multiply's result before its instruction retires (long_busy=%b retired=%b commit=%b start=%b)",
+               long_busy, retired, commit_mul, i_START);
+    if(i_COMMIT && !commit_mul && (i_START || long_busy))
+        $fatal(1, "mac_dsp: CLRMAC/LDS commits with a multiply in flight");
+end
+// synthesis translate_on
 
 endmodule
 /* verilator lint_on DECLFILENAME */
