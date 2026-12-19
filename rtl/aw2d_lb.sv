@@ -589,18 +589,27 @@ module aw2d_lb (
     wire  [4:0]  al   = (c1_r ^ c2_r) ? fs_r : 5'd0;
     wire signed [25:0] dxs = (al_1 ? dx1w : dx2w) >>> al, dys = (al_1 ? dy1w : dy2w) >>> al;
     wire signed [25:0] dx1a = al_1 ? dxs : dx1w, dy1a = al_1 ? dys : dy1w, dx2a = al_1 ? dx2w : dxs, dy2a = al_1 ? dy2w : dys;
+    // eA and eB are A = -dy1, B = dx1 (edge 0), A = dy1 - dy2, B = dx2 - dx1 (edge 1), A = dy2, B = -dx2 (edge 2), all
+    // negated when sdet: each one subtraction of its two terms, swapped when negated (2026-12-19, room: there were
+    // the edges' negations and then sdet's)
     always_ff @(posedge clk) begin
-        logic signed [25:0] a, b;
+        logic signed [25:0] pa, qa, pb, qb;
         case (ek_ld)
-            2'd0:    begin a = -dy1w;       b = dx1w;        eox <= 26'sd0; eoy <= 26'sd0; end
+            2'd0:    begin
+                pa = sdet ? dy1w : 26'sd0; qa = sdet ? 26'sd0 : dy1w; pb = sdet ? 26'sd0 : dx1w; qb = sdet ? dx1w : 26'sd0;
+                eox <= 26'sd0; eoy <= 26'sd0;
+            end
             2'd1:    begin
-                a = dy1a - dy2a; b = dx2a - dx1a;
+                pa = sdet ? dy2a : dy1a; qa = sdet ? dy1a : dy2a; pb = sdet ? dx1a : dx2a; qb = sdet ? dx2a : dx1a;
                 eox <= (c1_r && !c2_r) ? dx2w : dx1w; eoy <= (c1_r && !c2_r) ? dy2w : dy1w;
             end
-            default: begin a = dy2w;        b = -dx2w;       eox <= 26'sd0; eoy <= 26'sd0; end
+            default: begin
+                pa = sdet ? 26'sd0 : dy2w; qa = sdet ? dy2w : 26'sd0; pb = sdet ? dx2w : 26'sd0; qb = sdet ? 26'sd0 : dx2w;
+                eox <= 26'sd0; eoy <= 26'sd0;
+            end
         endcase
-        eA <= sdet ? -a : a;
-        eB <= sdet ? -b : b;
+        eA <= pa - qa;
+        eB <= pb - qb;
     end
     wire         e_tl = eA > 26'sd0 || (eA == 26'sd0 && eB > 26'sd0);
     // one adder for acc and the product landing (2026-12-19, room: there were four): x's and y's numerators (A_M3,
