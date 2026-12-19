@@ -321,7 +321,13 @@ module aw2d_core #(
                        ((cur[6][31] && e3_6[31]) || (cur[7][31] && e3_7[31]) || (cur[8][31] && e3_8[31]));
     wire         skip8 = eg8 || ez8;
     wire         skip4 = !skip8 && (eg4 || ez4);
-    wire         line_end = last_x || (eg8 && wx7 == {1'b0, xe}) || (!eg8 && eg4 && wx3 == {1'b0, xe});
+    // A triangle's line ends where an edge is below zero and goes further down along the line: no pixel after it can
+    // be inside (bonna79's, 2026-12-19). Only a value from -2^30 to 0 counts: the 32 bits wrap in a big triangle, and
+    // a value just above -2^31 may come back up to a pixel inside (Dolphin Blue lost a block of them). From -2^30, a
+    // span of the tile's 32 pixels (a step below 2^25) stays above -2^31.
+    wire         x_out = c_tri && ((cur[6][31:30] == 2'b11 && ddx[6][25]) || (cur[7][31:30] == 2'b11 && ddx[7][25]) ||
+                                   (cur[8][31:30] == 2'b11 && ddx[8][25]));
+    wire         line_end = last_x || x_out || (eg8 && wx7 == {1'b0, xe}) || (!eg8 && eg4 && wx3 == {1'b0, xe});
     wire         w_valid = st == S_WALK && covered && !skip8 && !skip4;
     function automatic [7:0] sat8(input signed [31:0] v);
         begin
