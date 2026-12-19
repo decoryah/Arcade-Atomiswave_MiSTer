@@ -671,14 +671,22 @@ module aw2d_lb (
     reg   [3:0]  cov;                   // its pixels (0,0) (1,0) (0,1) (1,1), those in the box, covered so far
     reg          cv_go;
     reg  [31:0]  cv_e;
-    reg signed [21:0] cv_a, cv_b;
+    // (the steps read from eAs_r and eBs_r, which still hold the edge's at cv_go: the next edge's reach them two clocks
+    // after G_W0, 2026-12-19, room: they were copied)
     wire signed [32:0] cv_e33 = {cv_e[31], cv_e};
-    wire signed [32:0] cv_s1 = cv_e33 + cv_a;
-    wire signed [32:0] cv_s2 = cv_e33 + cv_b;
-    wire signed [32:0] cv_s3 = cv_s1 + cv_b;
+    wire signed [32:0] cv_s1 = cv_e33 + eAs_r;
+    wire signed [32:0] cv_s2 = cv_e33 + eBs_r;
+    wire signed [32:0] cv_s3 = cv_s1 + eBs_r;
+    // synthesis translate_off
+    reg signed [21:0] cv_a_c, cv_b_c;
+    always_ff @(posedge clk) begin
+        if (st == G_W0 && wr_ok) begin cv_a_c <= eAs_r; cv_b_c <= eBs_r; end
+        if (!rst && cv_go && (eAs_r != cv_a_c || eBs_r != cv_b_c)) $fatal(1, "aw2d_lb: an edge's steps moved before cv_go");
+    end
+    // synthesis translate_on
     always_ff @(posedge clk) begin
         cv_go <= st == G_W0 && wr_ok;
-        if (st == G_W0 && wr_ok) begin cv_e <= e_ref; cv_a <= eAs_r; cv_b <= eBs_r; end
+        if (st == G_W0 && wr_ok) cv_e <= e_ref;
         if (st == E_DET1) begin
             sub_r <= !rect_r && x1p - x0p <= 10'd1 && y1p - y0p <= 9'd1;
             cov   <= {x1p != x0p && y1p != y0p, y1p != y0p, x1p != x0p, 1'b1};
@@ -783,6 +791,9 @@ module aw2d_lb (
     wire signed [9:0] zk_e = $signed({5'd0, zp_r}) + $signed({2'd0, zexp_r}) - 10'sd27;
     wire [53:0]  zk_m = {zc_r, 23'd0} >> zp_r;
     wire signed [39:0] zstx = {{9{ddx_r[25]}}, ddx_r, 5'd0}, zsty = {{9{ddy_r[25]}}, ddy_r, 5'd0};
+    // the next tile's depth, along the row or down to the next (one adder, 2026-12-19, room: there were two)
+    wire         zb_x = tx != x1p[9:5];
+    wire signed [39:0] zb_s = (zb_x ? zt : zrow) + (zb_x ? zstx : zsty);
     always_comb begin
         cwe = 1'b0;
         cwd = 22'd0;
@@ -1291,10 +1302,10 @@ module aw2d_lb (
                 end
             end
             B_NEXT: begin
-                if (tx != x1p[9:5]) begin tx <= tx + 5'd1; zt <= zt + zstx; st <= B_RD; end
+                if (zb_x) begin tx <= tx + 5'd1; zt <= zb_s; st <= B_RD; end
                 else if (ty != y1p[8:5]) begin
                     tx <= x0p[9:5]; ty <= ty + 4'd1; trow <= trow + 9'd20; st <= B_RD;
-                    zrow <= zrow + zsty; zt <= zrow + zsty;
+                    zrow <= zb_s; zt <= zb_s;
                 end else begin
                     rec_ptr <= rec_a;
                     st <= E_DONE;
