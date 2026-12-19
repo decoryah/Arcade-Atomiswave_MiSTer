@@ -601,6 +601,13 @@ module aw2d_lb (
         eB <= sdet ? -b : b;
     end
     wire         e_tl = eA > 26'sd0 || (eA == 26'sd0 && eB > 26'sd0);
+    // one adder for acc and the product landing (2026-12-19, room: there were four): x's and y's numerators (A_M3,
+    // A_M5) and the area (E_DET3) take acc - mp_f, an attribute's value at the first pixel (A_R2) acc + mp_f + 128 (0.5
+    // of its 8 low bits, rounding) and an edge's (G_M3) acc + mp_f, less 1 off an edge that is not top or left. mp_sa is
+    // 0 for A_R2's and G_M3's products, so mp_f is mp there
+    wire         ad_sub = st == A_M3 || st == A_M5 || st == E_DET3;
+    wire signed [52:0] ad_k = ad_sub ? 53'sd1 : (st == A_R2) ? 53'sd128 : e_tl ? 53'sd0 : -53'sd1;
+    wire signed [52:0] ad_s = acc + (ad_sub ? ~{mp_f[51], mp_f} : {mp_f[51], mp_f}) + ad_k;
     // The core's edge values are 32 bits: an edge whose steps reach 2^19 (a corner beyond about 1024 pixels) is
     // scaled down by es bits until they do not; the value at the first pixel is clamped to +-2^30 (the steps change it by
     // less than 2^29.2 over the screen, so its sign there stays right). The edge moves a few thousandths of a pixel.
@@ -1109,7 +1116,7 @@ module aw2d_lb (
                 ucl_r <= ucl_ok; ulo_r <= ucl_ok ? ulo14[11:0] : 12'd0; uspan_r <= ucl_ok ? usp16[10:0] : 11'd0;
                 st <= E_DET3;
             end
-            E_DET3: begin ny <= acc - mp_f; st <= E_CHK; end
+            E_DET3: begin ny <= ad_s; st <= E_CHK; end
             E_CHK: begin
                 sdet  <= det[50];
                 den   <= det[50] ? -det[49:0] : det[49:0];
@@ -1156,10 +1163,10 @@ module aw2d_lb (
             A_M1: begin ma <= da2; mb <= dy1; st <= A_M2; end
             // (with far corners each product shifted down by the other delta's scale: mp_f)
             A_M2: begin acc <= mp_f; ma <= da2; mb <= dx1; st <= A_M3; end
-            A_M3: begin nxr <= acc - mp_f; ma <= da1; mb <= dx2; st <= A_M4; end
+            A_M3: begin nxr <= ad_s; ma <= da1; mb <= dx2; st <= A_M4; end
             A_M4: begin acc <= mp_f; st <= A_M5; end
             A_M5: begin
-                ny <= acc - mp_f;
+                ny <= ad_s;
                 if (!dv_inf) begin dv_go <= 1'b1; dv_inf <= 1'b1; dk <= ak; end
                 else begin pn_v <= 1'b1; pn_k <= ak; end
                 ak <= ak_n;
@@ -1189,7 +1196,7 @@ module aw2d_lb (
             end
             A_R0: begin ma <= {ddy_r[25], ddy_r}; mb <= ey; st <= A_R1; end
             A_R1: begin acc <= mp_f; st <= A_R2; end
-            A_R2: begin sum_r <= acc + mp + 53'sd128; st <= A_R3; end
+            A_R2: begin sum_r <= ad_s; st <= A_R3; end
             A_R3: begin
                 // colours: + 0.5 to round; u and v of a bilinear primitive: half a texel back; depth as it is
                 ref_r <= {{2{ar0[25]}}, ar0, 4'd0} + sum_r[39:8] +
@@ -1212,7 +1219,7 @@ module aw2d_lb (
             G_M2: begin acc <= mp_f; st <= G_M3; end
             // the value at the first pixel; the second word (the step down) goes out meanwhile
             G_M3: if (wr_ok) begin
-                sum_r <= acc + mp - (e_tl ? 53'sd0 : 53'sd1);
+                sum_r <= ad_s;
                 lw_valid <= 1'b1; lw_addr <= rec_a; lw_data <= {38'd0, {4{eBs_r[21]}}, eBs_r};
                 st <= G_W0;
             end
