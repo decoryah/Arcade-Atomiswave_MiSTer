@@ -309,7 +309,7 @@ module aica_arm (
             mode <= M_SVC; fi <= 1'b1; ff <= 1'b1; fn <= 1'b0; fz <= 1'b0; fc <= 1'b0; fv <= 1'b0;
         end else if (ce) begin
             q15  <= rn_next == 4'd15;
-            q_pc <= pc + (regshift ? 32'd12 : 32'd8);
+            q_pc <= pc + ((regshift || st == S_LDM1) ? 32'd12 : 32'd8);     // (an STM stores r15 as + 12)
             case (st)
                 S_FETCH: begin
                     if (fiq && !ff) begin                       // the interrupt, before this instruction
@@ -422,29 +422,28 @@ module aica_arm (
                     else pc <= pc + 32'd4;
                 end
                 // LDM/STM: the first address and the base's final value, then a register at a time
+                // (one add or subtract, 2026-12-19, room: there were four adders): IA from the base, DB from the base
+                // less 4 a register; IB and DA 4 on, added in the first S_LDM1 by S_LDM3's adder
                 S_LDM0: begin
-                    logic [31:0] n4;
+                    logic [31:0] n4, s4;
                     n4 = {25'd0, n_regs, 2'd0};
-                    case (ir[24:23])
-                        2'b01: maddr <= opa;                    // IA
-                        2'b11: maddr <= opa + 32'd4;            // IB
-                        2'b00: maddr <= opa - n4 + 32'd4;       // DA
-                        default: maddr <= opa - n4;             // DB
-                    endcase
-                    wbval     <= ir[23] ? opa + n4 : opa - n4;
+                    s4 = ir[23] ? opa + n4 : opa - n4;
+                    maddr     <= ir[23] ? opa : s4;
+                    wbval     <= s4;
                     list      <= ir[15:0];
                     ldm_first <= 1'b1;
                     ldm_mode  <= (ir[22] && !(ir[20] && ir[15])) ? M_USR : mode;
                     st <= S_LDM1;
                 end
                 S_LDM1: begin
+                    if (ldm_first && ir[24] == ir[23]) maddr <= maddr + 32'd4;     // IB, DA
                     if (list == 16'd0) st <= S_LDMEND;
                     else begin ldm_r <= lowest; st <= S_LDM2; end
                 end
                 S_LDM2: begin
                     mem_req <= 1'b1; mem_we <= !ir[20]; mem_byte <= 1'b0; mem_fetch <= 1'b0;
                     mem_addr <= maddr[23:0];
-                    mem_wdata <= (ldm_r == 4'd15) ? pc + 32'd12 : q;
+                    mem_wdata <= rv;                    // (r15: q_pc, + 12)
                     list[ldm_r] <= 1'b0;
                     st <= S_LDM3;
                 end
