@@ -386,7 +386,10 @@ module aw2d_lb (
     reg   [7:0]  zE_r;
     reg   [9:0]  x0p, x1p;
     reg   [8:0]  y0p, y1p;
-    reg signed [50:0] det;
+    // det, the triangle's doubled area, is ny's low bits from E_DET3 until E_CHK, which reads it: ny is the y divider's
+    // numerator, taken at go only, and no division is waiting or starting then (2026-12-19, room: det was a register and
+    // a subtractor of its own; A_M5's makes it)
+    wire signed [50:0] det;
     // Culling by orientation (the ISP word's cull mode 2 drops a triangle whose area, det, is negative, 3 one whose
     // area is positive; the other way round for an odd triangle of its strip, whose corners turn the other way; a
     // sprite's two as a strip's first): spar is the triangle's place in its strip, odd or even. The far corners'
@@ -487,7 +490,9 @@ module aw2d_lb (
     reg   [5:0]  mp_sa;
     always_ff @(posedge clk)
         mp_sa <= (st == P_M) ? ((pk < 3'd4) ? shu_r : shv_r) :
-                 (st == A_M1 || st == A_M4) ? (c1_r ? {1'b0, fs_r} : 6'd0) : (c2_r ? {1'b0, fs_r} : 6'd0);
+                 (st == A_M1 || st == A_M4) ? (c1_r ? {1'b0, fs_r} : 6'd0) :
+                 (st == A_M2 || st == A_M3) ? (c2_r ? {1'b0, fs_r} : 6'd0) : 6'd0;
+    // (0 after every other state, 2026-12-19, room: so every product lands through mp_x, and acc takes mp_x always)
     wire signed [51:0] mp_x = mp >>> mp_sa;
     wire signed [51:0] mp_s = mp_x;     // a product landing in P_M, scaled
     wire signed [51:0] mp_f = mp_x;
@@ -503,6 +508,7 @@ module aw2d_lb (
     // room: the numbers were copied into dvx_n / dvy_n and pnx / pny, 159 registers)
     reg          dv_go;
     reg signed [52:0] ny;
+    assign det = ny[50:0];
     reg  [51:0]  den3;
     always_ff @(posedge clk) den3 <= {2'd0, den} + {1'd0, den, 1'b0};
     wire         dvx_done, dvy_done;
@@ -1098,12 +1104,12 @@ module aw2d_lb (
                 st <= E_DET2;
             end
             E_DET2: begin
-                acc <= mp;
+                acc <= mp_f;
                 vcl_r <= vcl_ok; vlo_r <= vcl_ok ? vlo14[11:0] : 12'd0; vspan_r <= vcl_ok ? vsp16[10:0] : 11'd0;
                 ucl_r <= ucl_ok; ulo_r <= ucl_ok ? ulo14[11:0] : 12'd0; uspan_r <= ucl_ok ? usp16[10:0] : 11'd0;
                 st <= E_DET3;
             end
-            E_DET3: begin det <= acc[50:0] - mp[50:0]; st <= E_CHK; end
+            E_DET3: begin ny <= acc - mp_f; st <= E_CHK; end
             E_CHK: begin
                 sdet  <= det[50];
                 den   <= det[50] ? -det[49:0] : det[49:0];
@@ -1182,7 +1188,7 @@ module aw2d_lb (
                 st <= A_R0;
             end
             A_R0: begin ma <= {ddy_r[25], ddy_r}; mb <= ey; st <= A_R1; end
-            A_R1: begin acc <= mp; st <= A_R2; end
+            A_R1: begin acc <= mp_f; st <= A_R2; end
             A_R2: begin sum_r <= acc + mp + 53'sd128; st <= A_R3; end
             A_R3: begin
                 // colours: + 0.5 to round; u and v of a bilinear primitive: half a texel back; depth as it is
@@ -1203,7 +1209,7 @@ module aw2d_lb (
             // rounding down keeps the sign, and the steps are whole
             G_M0: begin ma <= {eA[25], eA}; mb <= e_x[24:0]; st <= G_M1; end
             G_M1: begin ma <= {eB[25], eB}; mb <= e_y[24:0]; st <= G_M2; end
-            G_M2: begin acc <= mp; st <= G_M3; end
+            G_M2: begin acc <= mp_f; st <= G_M3; end
             // the value at the first pixel; the second word (the step down) goes out meanwhile
             G_M3: if (wr_ok) begin
                 sum_r <= acc + mp - (e_tl ? 53'sd0 : 53'sd1);
@@ -1225,7 +1231,7 @@ module aw2d_lb (
             // the depth plane at the first tile's middle (ref_r, ddx_r and ddy_r are still the depth's: it is the
             // last attribute divided)
             B_Z0: begin ma <= {ddy_r[25], ddy_r}; mb <= 25'sd16 - $signed({20'd0, y0p[4:0]}); st <= B_Z1; end
-            B_Z1: begin acc <= mp; st <= B_Z2; end
+            B_Z1: begin acc <= mp_f; st <= B_Z2; end
             B_Z2: begin
                 zrow <= {{8{ref_r[31]}}, ref_r} + acc[39:0] + mp[39:0];
                 zt   <= {{8{ref_r[31]}}, ref_r} + acc[39:0] + mp[39:0];
@@ -1344,6 +1350,9 @@ module aw2d_lb (
         end
     end
     // synthesis translate_off
+    always_ff @(posedge clk)
+        if (!rst && (st == E_DET3 || st == E_CHK) && (pn_v || dv_go))
+            $fatal(1, "aw2d_lb: a division waiting or starting while ny holds the area");
     always_ff @(posedge clk)
         if ({x10, x20, x21, y10, y20, y21} != {ceq(vx[1], vx[0], vsx[1], vsx[0], vfx[1], vfx[0]),
              ceq(vx[2], vx[0], vsx[2], vsx[0], vfx[2], vfx[0]), ceq(vx[2], vx[1], vsx[2], vsx[1], vfx[2], vfx[1]),
