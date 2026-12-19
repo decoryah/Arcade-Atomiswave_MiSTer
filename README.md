@@ -253,7 +253,7 @@ Service.
   `config/nvram/<game>.nvm`; with Autosave on it is saved when the OSD is opened.
 * **Service menu**, **Reset**.
 * **Flip screen**: the picture turned 180 degrees (the upright games, by how the display is turned).
-* **Elastic vblank** (Auto, On or Off, kept per game; not in the gun games, where it is always off): on, the vertical
+* **Elastic vblank** (Auto, On or Off, kept per game): on, the vertical
   blank interrupt waits while the game is still sending its scene, so a game whose scene takes a little longer than a
   field draws more pictures a second. Auto has it on in every game but Metal Slug 6, Dirty Pigskin Football and NeoGeo
   Battle Coliseum, which run slower or stutter with it (their MRAs say so); On and Off try a game the other way.

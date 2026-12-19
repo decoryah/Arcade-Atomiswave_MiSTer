@@ -113,7 +113,7 @@ localparam CONF_STR = {
 	"P1-,is raised (no voltage) so it;",
 	"P1-,should not harm the MiSTer.;",
 	"P1-,Use it at your own risk.;",
-	"H4O[20:19],Elastic vblank,Auto,On,Off;",
+	"O[20:19],Elastic vblank,Auto,On,Off;",
 	"-;",
 	"O[10],Autosave NVRAM,On,Off;",
 	"T[11],Save NVRAM;",
@@ -183,9 +183,9 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 
 	.buttons(buttons),
 	.status(status),
-	.status_menumask({11'd0, gun_game, ~(gun_game | pdl_game), ~gun_game, status[2], direct_video}),
+	.status_menumask({12'd0, ~(gun_game | pdl_game), ~gun_game, status[2], direct_video}),
 	// 1: 240p chosen, the 480i lines greyed out; 2: not a gun game, the crosshair's line hidden; 3: neither a gun nor
-	// a paddle game, the aim's lines hidden; 4: a gun game, the elastic vblank's line hidden (always off there)
+	// a paddle game, the aim's lines hidden
 	.forced_scandoubler(forced_scandoubler),
 	.direct_video(direct_video),
 	.gamma_bus(gamma_bus),
@@ -233,8 +233,9 @@ assign pdl_game = loaded && hdr_flags[2:1] == 2'd1;
 assign whl_game = loaded && hdr_flags[2:1] == 2'd2;
 assign no_elastic = loaded && hdr_flags[4];
 // the OSD's Elastic vblank (status 20:19, 2026-12-17, asked for by a player): Auto as the game's header says (off in Metal
-// Slug 6 and Dirty Pigskin Football), On, Off; never in the gun games (their guns' timing follows the vblank)
-wire         elastic = ~gun_game & ((status[20:19] == 2'd0) ? ~no_elastic : (status[20:19] == 2'd1));
+// Slug 6 and Dirty Pigskin Football), On, Off; in the gun games too since 2026-12-19 (off there before, as a precaution
+// never measured: Ranger Mission and Extreme Hunting 2 drew every second vblank with the CPU just over a field)
+wire         elastic = (status[20:19] == 2'd0) ? ~no_elastic : (status[20:19] == 2'd1);
 
 // The backup SRAM to and from the SD card (as the owner's PGM2 and Atari GX2 cores): a game's load clears it first (the
 // last game's must not stay), Main_MiSTer then sends the saved file if there is one (index 4); the core asks it to
