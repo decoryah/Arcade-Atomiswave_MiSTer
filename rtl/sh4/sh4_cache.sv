@@ -99,7 +99,8 @@ module sh4_cache #(
     output  wire            o_LMMIO_EXC_WE
 );
 
-(* direct_enable *) wire cen = i_CEN;
+wire cen = i_CEN;   // (no direct_enable: i_CEN is 1 in the core and every bench, and as a kept enable net it made every
+                    // conditional load a feedback LUT, 2026-12-19, room)
 
 //The monitor outputs (HS3's bus monitor; unused by the SH-4 port) carry pulses for a debug build's counters
 assign  o_MON_VLD  = 1'b0;
