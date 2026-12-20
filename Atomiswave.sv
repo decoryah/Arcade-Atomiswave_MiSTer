@@ -169,6 +169,7 @@ wire   [7:0] hdr_flags;         // the game's header (tools/aw_rom/mkmra.py): bi
 wire         gun_game;          // a light-gun game is loaded: its OSD lines, its inputs (below)
 wire         pdl_game, whl_game; // a paddle game, a driving game: their controllers' analogue axes (below)
 wire         trk_game;          // a trackball game (Sega Bass Fishing Challenge): its mice's motion (aw_track.sv)
+wire         tch_game;          // a touch-panel game (Victory Furlong): player 1's aim is the touch (aw_touch.sv)
 wire         no_elastic;        // a game that runs slower with the elastic vblank (the header's bit 4, mkmra.py)
 
 wire         ioctl_upload;
@@ -186,7 +187,7 @@ hps_io #(.CONF_STR(CONF_STR), .CONF_STR_BRAM(1)) hps_io
 
 	.buttons(buttons),
 	.status(status),
-	.status_menumask({11'd0, ~(gun_game | pdl_game | trk_game), ~(gun_game | pdl_game), ~gun_game, status[2], direct_video}),
+	.status_menumask({11'd0, ~(gun_game | pdl_game | trk_game | tch_game), ~(gun_game | pdl_game | tch_game), ~gun_game, status[2], direct_video}),
 	// 1: 240p chosen, the 480i lines greyed out; 2: not a gun game, the crosshair's line hidden; 3: neither a gun nor
 	// a paddle game, the aim's lines hidden
 	.forced_scandoubler(forced_scandoubler),
@@ -235,6 +236,7 @@ assign gun_game = loaded && hdr_flags[0];
 assign pdl_game = loaded && hdr_flags[2:1] == 2'd1;
 assign whl_game = loaded && hdr_flags[2:1] == 2'd2;
 assign trk_game = loaded && hdr_flags[2:1] == 2'd3;
+assign tch_game = loaded && hdr_flags[6];
 assign no_elastic = loaded && hdr_flags[4];
 // the OSD's Elastic vblank (status 20:19, 2026-12-17, asked for by a player; the line after Flip screen since
 // 2026-12-19, the owner's order): Auto as the game's header says (off in Metal Slug 6, Dirty Pigskin Football, NeoGeo
@@ -315,7 +317,9 @@ endfunction
 wire  [1:0] trk_btn [0:1];
 assign trk_btn[0] = (trk_game && status[52:51] == 2'd0) ? ps2_mouse[1:0] : 2'b00;
 assign trk_btn[1] = (trk_game && status[52:51] == 2'd1) ? ps2_mouse[1:0] : 2'b00;
-assign pad[0] = (gun_game ? gunpad(awpad(joystick_0), gun_pump[0]) : whl_game ? whlpad(awpad(joystick_0)) : awpad(joystick_0))
+// A touch-panel game: button 1 is the touch (aw_touch.sv), and nothing on the controller
+assign pad[0] = (gun_game ? gunpad(awpad(joystick_0), gun_pump[0]) : whl_game ? whlpad(awpad(joystick_0))
+                : tch_game ? (awpad(joystick_0) & ~16'h0004) : awpad(joystick_0))
               | {13'd0, trk_btn[0][0], trk_btn[0][1], 1'b0} | ((svc_n != 25'd0) ? 16'h4000 : 16'h0000);
 assign pad[1] = (gun_game ? gunpad(awpad(joystick_1), gun_pump[1]) : whl_game ? whlpad(awpad(joystick_1)) : awpad(joystick_1))
               | {13'd0, trk_btn[1][0], trk_btn[1][1], 1'b0};
@@ -377,7 +381,7 @@ wire signed [15:0] audio_l, audio_r;
 aw_sys #(.PCLK_NUM(55), .PCLK_DEN(81), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
 (
 	.clk_cpu(clk_cpu), .clk(clk_sys), .rst_mem(~pll_locked), .rst(hold), .hdr_ok(hdr_ok), .pclk_num(cpu_pclk),
-	.pad(pad), .pad_present(4'b0011), .coin(coin), .gun_aim(gun_aim), .gun_trig(gun_trig), .pad_axis(pad_axis), .trk_take(trk_take), .hdr_flags(hdr_flags),
+	.pad(pad), .pad_present(4'b0011), .coin(coin), .gun_aim(gun_aim), .gun_trig(gun_trig), .pad_axis(pad_axis), .trk_take(trk_take), .tch_pos(pdl_pos[0]), .tch_on(gun_trig[0]), .hdr_flags(hdr_flags),
 	.p240(status[2]), .swap(status[3]), .filt(~status[6]), .flip(status[14]), .elastic(elastic), .ta_late(`AW_TA_LATE), .ddr_wovr(`AW_DDR_WOVR), .spg_fast(1'b0), .l2_dis(1'b0),
 	.ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
 	.audio_l, .audio_r,
@@ -400,15 +404,15 @@ assign AUDIO_R = audio_r;
 
 // (status bits 5 and 7 were the diagnostic overlay and the second-level cache's switch, taken out 2026-11-29 for the
 // room they took: the debug builds' register log, AW_DBGLOG, shows what the overlay did)
-// the guns' crosshairs (OSD) over the picture
+// the guns' crosshairs (OSD) over the picture; in the touch-panel game player 1's, always (the pointer)
 wire [23:0] gun_rgb;
 aw_guns u_guns
 (
-	.clk(clk_sys), .rst(hold | ~(gun_game | pdl_game)), .fast(pdl_game), .pos0(pdl_pos[0]), .pos1(pdl_pos[1]),
+	.clk(clk_sys), .rst(hold | ~(gun_game | pdl_game | tch_game)), .fast(pdl_game), .pos0(pdl_pos[0]), .pos1(pdl_pos[1]),
 	.joy0(joystick_0), .joy1(joystick_1), .ana0(joystick_l_analog_0), .ana1(joystick_l_analog_1), .mouse(ps2_mouse),
 	.mode0(status[48:47]), .mode1(status[50:49]), .ms_who(status[52:51]), .flip(status[14]),
 	.aim0(gun_aim[0]), .aim1(gun_aim[1]), .trig(gun_trig), .pump(gun_pump),
-	.show(gun_game ? status[46:45] : 2'b00), .ce(ce_pix), .hblank(hblank), .vblank(vblank), .rgb_in(rgb), .rgb_out(gun_rgb)
+	.show(gun_game ? status[46:45] : tch_game ? 2'b01 : 2'b00), .ce(ce_pix), .hblank(hblank), .vblank(vblank), .rgb_in(rgb), .rgb_out(gun_rgb)
 );
 wire [23:0] ovl_rgb = hold ? 24'd0 : gun_rgb;
 // a trackball game's two trackballs

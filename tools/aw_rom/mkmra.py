@@ -112,7 +112,7 @@ BUTTONS = {
     'xtrmhunt': (('Trigger', 'Pump'), ('A', 'B')), 'xtrmhnt2': (('Trigger', 'Pump'), ('A', 'B')),
     'rangrmsn': (('Trigger', 'Pump'), ('A', 'B')), 'claychal': (('Trigger', 'Pump'), ('A', 'B')),
     'sprtshot': (('Trigger', 'Pump'), ('A', 'B')), 'ftspeed': (('Boost', 'Gas', 'Brake'), ('Y', 'A', 'B')),
-    'blokpong': ((), ()), 'maxspeed': (('-', 'Gas', 'Brake'), ('A', 'B')), 'salmankt': ((), ()), 'vfurlong': ((), ()),
+    'blokpong': ((), ()), 'maxspeed': (('-', 'Gas', 'Brake'), ('A', 'B')), 'salmankt': ((), ()), 'vfurlong': (('Touch',), ('A',)),
     # no reliable description of their controls: the core's own names and places, so that Test and Service have no
     # default place here either (as in every other game's MRA)
     'anmlbskt': (('A', 'B', 'C', 'D', 'E'), ('A', 'B', 'X', 'Y', 'R')),
@@ -133,7 +133,9 @@ BUTTONS = {
 # and an interrupt held for the scene stretches both (board, attract, 2026-12-16: Metal Slug 6's frame counter 40.5 a
 # second without it, 21 to 27 with it; Dirty Pigskin 34.4 and 28.0; NeoGeo Battle Coliseum's intro stutters with it,
 # the owner's test of 2026-12-18, smooth with the OSD's Off; Extreme Hunting's gun does not work with it, the owner's
-# test of build 20261219a, the first with the elastic vblank allowed in the gun games). A clone has its parent's.
+# test of build 20261219a, the first with the elastic vblank allowed in the gun games); bit 6 Victory Furlong, whose
+# touch panel is a serial controller on the SH-4's SCIF (rtl/aw_touch.sv; the touch is player 1's aim and button 1).
+# A clone has its parent's.
 GUNS = {'xtrmhunt', 'xtrmhnt2', 'rangrmsn', 'claychal', 'sprtshot'}
 GUNS_15K = {'xtrmhunt', 'xtrmhnt2'}
 GUNS_OWN = {'claychal'}
@@ -141,13 +143,14 @@ PADDLES = {'blokpong'}
 WHEELS = {'ftspeed', 'maxspeed'}
 TRACKBALLS = {'basschal'}
 NO_ELASTIC = {'mslug6', 'dirtypig', 'ngbc', 'xtrmhunt'}
+TOUCH = {'vfurlong'}
 
 
 def flags(game):
     g = PARENT.get(game, game)
     f = (9 if g in GUNS_15K else 33 if g in GUNS_OWN else 1) if g in GUNS else 2 if g in PADDLES else 4 if g in WHEELS \
         else 6 if g in TRACKBALLS else 0
-    return f | (16 if g in NO_ELASTIC else 0)
+    return f | (16 if g in NO_ELASTIC else 0) | (64 if g in TOUCH else 0)
 
 
 def buttons(game):

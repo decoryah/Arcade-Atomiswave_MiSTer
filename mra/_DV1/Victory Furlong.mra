@@ -3,7 +3,7 @@
   <setname>vfurlong</setname>
   <rbf>AtomiswaveDV1</rbf>
   <mameversion>0289</mameversion>
-  <buttons names="-,-,-,-,-,Start,Coin,Test,Service" default="Start,Select,-,-" count="0"/>
+  <buttons names="Touch,-,-,-,-,Start,Coin,Test,Service" default="A,Start,Select,-,-" count="1"/>
   <!-- made by tools/aw_rom/mkmra.py: the BIOS and the cartridge into DDR3, then the header, which starts the
        machine; your own ROM sets in games/mame (vfurlong.zip and awbios.zip) -->
   <rom index="2" zip="awbios.zip|vfurlong.zip" md5="none" address="0x24020000">
@@ -34,6 +34,6 @@
   <!-- the backup SRAM (settings, scores) from and to config/nvram/<this file name>.nvm, before the header -->
   <nvram index="4" size="131072"/>
   <rom index="1" md5="none" address="0x24000000">
-    <part>41 57 47 31 DB 00 00 00 00 00 00 09 00 00 00 00 76 66 75 72 6C 6F 6E 67 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00</part>
+    <part>41 57 47 31 DB 00 00 00 00 00 00 09 40 00 00 00 76 66 75 72 6C 6F 6E 67 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00</part>
   </rom>
 </misterromdescription>

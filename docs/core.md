@@ -159,6 +159,31 @@ wheel, -128 for the pedals at rest. The owner's saves from before the wheel was 
 12-10 on the MMS2) held zeros there, so nothing moved, with any MRA; with the save moved aside and the screen gone
 through once, the game plays (the owner, 2026-12-16, on the MiSTercade).
 
+### Touch panel (2026-12-20; not yet tried on the board)
+
+Victory Furlong is played on a touch screen. Its panel is not on Maple (its device table at 0x8C396710 asks for
+controllers only) but a serial touch controller on the SH-4's SCIF: the game sets 9600 baud 8N1 (SCBRR2 0xA2), RIE,
+TE and RE (SCSCR2 0x70), SCIF's interrupt level 15 (IPRC bits 7:4), and its receive handler (0x8C311C60) takes one
+character a RXI into a 4 KB ring. Its driver (0x8C2FE0BC) reads ten-character packets: 'U' 'T', a status (0x01 the
+first touch, 0x02 still touching, 0x04 let go), X and Y (12 bits each, little endian; X left to right, Y bottom to top:
+the game puts the touch at x = X * 640 / 4096, y = 480 - Y * 480 / 4096), Z, and the sum (0xAA + the nine before) &
+0xFF. Neither Flycast nor MAME has the panel, so this follows the game's own code (work/exp/inputs/RESEARCH.md has the
+addresses). The game sends the panel a reset and set-up commands, which need no answer.
+
+- rtl/sh4/sh4_periph.sv: SCIF receives (i_SCIF_RX_*) into a 16-byte FIFO, as Flycast's serial.cpp: refused while
+  SCSCR2.RE is 0 or SCFCR2.RFRST 1 (which empties it) or when full; SCFRDR2 takes the oldest, SCFDR2 reads the count,
+  SCFSR2 reads RDF and DR while it holds any, and RXI (INTEVT 0x720, IPRC's level) is requested meanwhile with RIE.
+- rtl/aw_touch.sv: a packet a field while touching and one when let go, from player 1's aim (aw_guns.sv: the mouse,
+  the left stick or the d-pad, turned with the screen) and button 1 or the mouse's left button; made on the
+  machine's clock and held, a toggle crosses to the CPU's, which sends the ten characters one a clock.
+- The header's bit 6 (mkmra.py TOUCH) turns it on; its MRA names button 1 Touch, and button 1 is not the
+  controller's BTN0 then. Player 1's crosshair is always shown as the pointer; the stick and mouse lines show.
+
+Checked: sim/sh4/tb_cache.cpp step 13 on the whole CPU (characters waiting with RIE off, RFRST, ten RXI each taking
+one character in order, as the game's handler does); sim/inputs/tb_touch.cpp (3,000 random fields on two unrelated
+clocks: the status sequence, X, Y, the sum, whole bursts). Not checked: the game itself with it (its title's "touch
+the screen" and its I/O TEST's X and Y are the first things to try).
+
 ### Trackballs (2026-12-20; not yet tried on the board)
 
 Sega Bass Fishing Challenge asks for two Dreamcast mice on Maple buses 2 and 3 (its device table at 0x8C1AD828 is

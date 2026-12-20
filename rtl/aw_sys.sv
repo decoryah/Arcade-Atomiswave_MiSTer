@@ -41,11 +41,15 @@ module aw_sys
 	input  logic [31:0] pad_axis [0:1], // an analogue game's axes 2 to 5 (holly_maple.sv), players 1 and 2; a trackball
 	                                    // game's motion, {Y, X} (aw_track.sv)
 	output logic [1:0]  trk_take,       // a trackball game read the player's motion (aw_track.sv)
+	input  logic [15:0] tch_pos,        // a touch game's touch (aw_touch.sv): player 1's position, { vy, vx } of 256
+	input  logic        tch_on,         //   across the picture (aw_guns.sv), and whether it touches
 	output logic [7:0]  hdr_flags,      // the header's fourth word: bit 0 a light-gun game (guns on Maple buses 2 and 3),
 	                                    // bits 2:1 an analogue game (1 paddles, 2 a wheel: controllers on buses 2 and 3;
 	                                    // 3 trackballs: mice on buses 2 and 3),
 	                                    // bit 3 a gun game whose library takes its 15 kHz gun table (holly_pvr.sv),
-	                                    // bit 4 a game that runs slower with the elastic vblank (Atomiswave.sv: off)
+	                                    // bit 4 a game that runs slower with the elastic vblank (Atomiswave.sv: off),
+	                                    // bit 5 Sega Clay Challenge's gun tables (holly_pvr.sv), bit 6 a touch-panel
+	                                    // game (Victory Furlong: its panel on the CPU's serial port, aw_touch.sv)
 	input  logic [3:0]  coin,
 
 	input  logic        p240,
@@ -153,13 +157,17 @@ module aw_sys
 	logic [15:0] pdtra_cpu, pdtra_in_cpu;
 	logic        ret_valid;
 	logic [31:0] ret_pc;
+	logic        scif_rx_v;             // the touch panel's characters, on the CPU's clock (aw_touch.sv)
+	logic [7:0]  scif_rx_d;
+	aw_touch u_touch (.clk, .rst(rst_core || !hdr_flags[6]), .pos(tch_pos), .touch(tch_on), .flip, .vblank,
+		.clk_cpu, .rx_valid(scif_rx_v), .rx_data(scif_rx_d));
 	sh4_cpu #(.RESET_PC(32'hA000_0000), .BIG_ENDIAN(1'b0)) u_cpu (
 		.i_RST_n(rst_cpu_n), .i_CLK(clk_cpu), .i_CEN(1'b1), .I_BUS(CC),
 		.i_PCLK_TICK(pclk_tick), .i_IRL(irl_cpu),
 		.o_DMAC_SAR2(sar2_cpu), .o_DMAC_DMATCR2(dmatcr2_cpu), .o_DMAC_CHCR2(chcr2_cpu), .o_DMAC_DMAOR(dmaor_cpu),
 		.i_CH2_DONE(ch2_done_cpu), .i_CH2_LEN(ch2_len_cpu),
 		.i_PDTRA_IN(pdtra_in_cpu), .o_PDTRA(pdtra_cpu), .o_PCTRA(),
-		.o_SCIF_TX_VALID(), .o_SCIF_TX_DATA(),
+		.o_SCIF_TX_VALID(), .o_SCIF_TX_DATA(), .i_SCIF_RX_VALID(scif_rx_v), .i_SCIF_RX_DATA(scif_rx_d),
 		.dbg_o_RETIRE_VALID(ret_valid), .dbg_o_RETIRE_PC(ret_pc), .dbg_o_EXC_VALID(exc_v), .dbg_o_EXC_CAUSE(), .dbg_o_EXC_PC(exc_pc),
 		.dbg_o_EXPEVT(exc_ev), .dbg_o_EXC_ACCESS_ADDR(exc_aa), .dbg_o_FILL(fill_ev)
 	);
