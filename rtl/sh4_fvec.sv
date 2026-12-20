@@ -266,7 +266,7 @@ module sh4_fvec (
 		// were four negations)
 		s7_S <= ({3'd0, s6_x[0]} ^ {31{s6_sgq[0]}}) + ({3'd0, s6_x[1]} ^ {31{s6_sgq[1]}}) +
 		        ({3'd0, s6_x[2]} ^ {31{s6_sgq[2]}}) + ({3'd0, s6_x[3]} ^ {31{s6_sgq[3]}}) +
-		        31'({2'd0, s6_sgq[0]} + {2'd0, s6_sgq[1]} + {2'd0, s6_sgq[2]} + {2'd0, s6_sgq[3]});
+		        31'(3'({2'd0, s6_sgq[0]} + {2'd0, s6_sgq[1]} + {2'd0, s6_sgq[2]} + {2'd0, s6_sgq[3]}));
 		// S8
 		s8_M <= absS[29:0]; s8_top <= topS; s8_sign <= s7_S[30]; s8_zero <= s7_S == 31'sd0;
 		// S9: exponent = top + emax - 280 + 127
