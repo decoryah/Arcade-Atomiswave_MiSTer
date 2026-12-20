@@ -384,8 +384,11 @@ module aw2d_core #(
     reg signed [44:0] q4_rd;
     reg signed [50:0] q5_uu, q5_vvv, q6_uu, q6_vvv;
     reg signed [7:0]  q5_su, q5_sv, q6_su, q6_sv;
-    reg signed [58:0] q7_wu, q7_wv;
     reg  [23:0]  q8_u, q8_vv;
+    // q7 keeps the 25 bits psat needs; a value beyond them is kept as one beyond psat's clamp, which gives the same
+    // result (2026-12-19, room: the 59-bit values, the shifter's upper outputs and psat's 60-bit compares went; the shift
+    // p + 21 - sh lies in -42..52, never above 58)
+    reg signed [24:0] q7_wu, q7_wv;
     wire signed [25:0] q3_d  = 36'sh400000000 - $signed({1'b0, q3_t});
     wire signed [18:0] q4_r1 = $signed({1'b0, q4_r0}) + $signed(q4_rd >>> 34);
     function automatic signed [7:0] pshs(input [4:0] p, input [5:0] sh);    // the shift: p + 21 - sh
@@ -393,18 +396,23 @@ module aw2d_core #(
             pshs = $signed({3'd0, p}) + 8'sd21 - $signed({2'd0, sh});
         end
     endfunction
-    function automatic signed [58:0] pshw(input signed [50:0] x, input signed [7:0] s);
+    function automatic signed [24:0] pshw(input signed [50:0] x, input signed [7:0] s);
+        reg signed [58:0] w;
+        reg   [33:0] m;
         begin
-            if (s < -8'sd8) pshw = (x == 51'sd0) ? 59'sd0 : x[50] ? -59'sd8388608 : 59'sd8388607;
-            else if (s > 8'sd58) pshw = x[50] ? -59'sd1 : 59'sd0;
-            else pshw = $signed({x, 8'd0}) >>> (s + 8'sd8);
+            w = $signed({x, 8'd0}) >>> (s + 8'sd8);
+            // x / 2^s fits in 25 bits when no bit of x from s + 24 up to 49 differs from its sign
+            for (int i = 0; i < 34; i++) m[i] = x[16 + i] != x[50];
+            if (s < -8'sd8) pshw = (x == 51'sd0) ? 25'sd0 : x[50] ? -25'sd8388608 : 25'sd8388607;
+            else if ((m & (34'h3ffffffff << (s + 8'sd8))) != 34'd0) pshw = x[50] ? -25'sd16777215 : 25'sd16777215;
+            else pshw = w[24:0];
         end
     endfunction
-    function automatic [23:0] psat(input signed [58:0] w, input half);
-        reg signed [59:0] y;
+    function automatic [23:0] psat(input signed [24:0] w, input half);
+        reg signed [25:0] y;
         begin
-            y = $signed({w[58], w}) - (half ? 60'sd128 : 60'sd0);
-            psat = (y < -60'sd8388608) ? 24'h800000 : (y > 60'sd8388607) ? 24'h7fffff : y[23:0];
+            y = $signed({w[24], w}) - (half ? 26'sd128 : 26'sd0);
+            psat = (y < -26'sd8388608) ? 24'h800000 : (y > 26'sd8388607) ? 24'h7fffff : y[23:0];
         end
     endfunction
     always_ff @(posedge clk) begin
@@ -418,7 +426,9 @@ module aw2d_core #(
             q4_v <= q3_v; q4_sb <= q3_sb; q4_u <= q3_u; q4_vv <= q3_vv; q4_p <= q3_p;
             q4_rd <= $signed({1'b0, q3_r0}) * q3_d; q4_r0 <= q3_r0; q4_shu <= q3_shu; q4_shv <= q3_shv;
             q5_v <= q4_v; q5_sb <= q4_sb; q5_p <= q4_p;
-            q5_uu <= q4_u * q4_r1; q5_vvv <= q4_vv * q4_r1;
+            // r1, the reciprocal, lies in 65,536..131,071 (every normalised depth, and 131,008 for 0): 17 bits unsigned
+            // (2026-12-19, room: was 19 bits signed)
+            q5_uu <= q4_u * $signed({1'b0, q4_r1[16:0]}); q5_vvv <= q4_vv * $signed({1'b0, q4_r1[16:0]});
             q5_su <= pshs(q4_p, q4_shu); q5_sv <= pshs(q4_p, q4_shv);
             q6_v <= q5_v; q6_sb <= q5_sb; q6_uu <= q5_uu; q6_vvv <= q5_vvv; q6_su <= q5_su; q6_sv <= q5_sv;
             q7_v <= q6_v; q7_sb <= q6_sb; q7_wu <= pshw(q6_uu, q6_su); q7_wv <= pshw(q6_vvv, q6_sv);
