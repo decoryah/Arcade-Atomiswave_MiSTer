@@ -3422,10 +3422,12 @@ wire    [31:0]  bp_tgt    = {arm_v ? arm_tgt : bq_tgt, 1'b0};
 //instead of waiting a clock, so the front end can deliver two instructions a clock (a waiting response holds in
 //the cache while the slot is full, see i_rsp_ready). ahead_ok is from registers only: the outstanding fetch is
 //even, sequential (not dropped, not an early target), with no prediction attached (bq_first/bq_second, arm_v).
+//(It needs the fetch bus of its own, as BPRED: a response held in sh4_cache while the slot is full. With HS3's one
+//bus and HS3's cache (SH4 0, HS3's bench) it is off, 2026-12-20: there it broke the bench's cache and interrupt tests.)
 `ifdef AW_NO_FETCH_AHEAD
 localparam bit  FETCH_AHEAD    = 1'b0;   //(bench A/B builds)
 `else
-localparam bit  FETCH_AHEAD    = 1'b1;
+localparam bit  FETCH_AHEAD    = BPRED;
 `endif
 wire            ahead_ok       = FETCH_AHEAD && fetch_pending && !fetch_drop && !tgt_pend && !fetch_pending_pc[1] &&
                                  !bq_first && !bq_second && !arm_v;
@@ -3474,7 +3476,7 @@ wire            bp_fire   = i_req_fire && !br_spec && bp_sel && !bp_bogus;
 `ifdef AW_NO_FOLD
 localparam bit  FOLD = 1'b0;   //(bench A/B builds)
 `else
-localparam bit  FOLD = 1'b1;
+localparam bit  FOLD = BPRED;  //(the fetch bus of its own, as FETCH_AHEAD)
 `endif
 //The trace bench (sim/sh4/tb_trace.cpp) names the instruction a trace's interrupt follows: not folded there, so the
 //interrupt can come between it and the next as in the trace (in the machine a fold takes it after both, as the chip's
