@@ -154,10 +154,9 @@ module aica_voices (
     logic [15:0] g_lsa, g_lea;
     logic        g_lpctl, g_lpslnk, g_kyonb, g_voff, g_fegon;
     logic [17:0] g_rate;
-    logic [31:0] g_att, g_d1, g_d2, g_rr;
+    logic [31:0] g_aegr, g_fegr1;           // the envelopes' rates for their states (aegs, fegs)
     logic [9:0]  g_decay2, g_attl, g_attr, g_attd;
     logic signed [12:0] g_q;
-    logic [31:0] g_fegr [0:3];
     logic [12:0] g_flv [0:4];
     logic [3:0]  g_isel;
     logic        lfo_step;
@@ -174,14 +173,10 @@ module aica_voices (
     logic r_kyonb;
     logic r_voff;
     logic [17:0] r_rate;
-    logic [31:0] r_att;
-    logic [31:0] r_d1;
-    logic [31:0] r_d2;
-    logic [31:0] r_rr;
+    logic [31:0] r_aegr, r_fegr1;
     logic [9:0] r_decay2;
     logic r_fegon;
     logic signed [12:0] r_q;
-    logic [31:0] r_fegr [0:3];
     logic [12:0] r_flv [0:4];
     logic [9:0] r_attl;
     logic [9:0] r_attr;
@@ -190,9 +185,10 @@ module aica_voices (
     aica_vregs u_regs (
         .r(rl), .lfo_cnt(lcnt), .lfo_st(lst), .lfo_reload(lfo_now_rel), .lfo_step(lfo_step),
         .n_lfo_cnt(r_lcnt), .n_lfo_st(r_lst), .alfo(r_alfo), .plfo(r_plfo), .fmt(r_fmt), .sa(r_sa), .lsa(r_lsa), .lea(r_lea),
-        .lpctl(r_lpctl), .lpslnk(r_lpslnk), .kyonb(r_kyonb), .voff(r_voff), .rate(r_rate), .att_rate(r_att), .d1_rate(r_d1),
-        .d2_rate(r_d2), .rr_rate(r_rr), .decay2(r_decay2), .feg_on(r_fegon), .q(r_q), .feg_rate(r_fegr), .flv(r_flv),
-        .att_l(r_attl), .att_r(r_attr), .att_d(r_attd), .isel(r_isel)
+        .lpctl(r_lpctl), .lpslnk(r_lpslnk), .kyonb(r_kyonb), .voff(r_voff), .rate(r_rate), .att_rate(), .d1_rate(),
+        .d2_rate(), .rr_rate(), .decay2(r_decay2), .feg_on(r_fegon), .q(r_q), .feg_rate(), .flv(r_flv),
+        .att_l(r_attl), .att_r(r_attr), .att_d(r_attd), .isel(r_isel),
+        .aeg_st(aegs), .feg_st(fegs), .aeg_r(r_aegr), .feg_r(r_fegr1)
     );
     // registered: from a voice's registers and LFO state to the step and arithmetic was 6 ns too long at 81 MHz;
     // the sequencer waits a clock after each change of the decoder's inputs (Q_REGS, Q_LFOW, Q_LSTEP2)
@@ -210,14 +206,11 @@ module aica_voices (
         g_kyonb <= r_kyonb;
         g_voff <= r_voff;
         g_rate <= r_rate;
-        g_att <= r_att;
-        g_d1 <= r_d1;
-        g_d2 <= r_d2;
-        g_rr <= r_rr;
+        g_aegr <= r_aegr;
+        g_fegr1 <= r_fegr1;
         g_decay2 <= r_decay2;
         g_fegon <= r_fegon;
         g_q <= r_q;
-        g_fegr <= r_fegr;
         g_flv <= r_flv;
         g_attl <= r_attl;
         g_attr <= r_attr;
@@ -236,7 +229,8 @@ module aica_voices (
     logic signed [19:0] d_p1, d_p2;
     logic [1:0]  d_aegs, d_fegs;
     logic [28:0] d_fegv;
-    wire  [31:0] aeg_rate = (aegs == 2'd0) ? g_att : (aegs == 2'd1) ? g_d1 : (aegs == 2'd2) ? g_d2 : g_rr;
+    // (a clock after aegs and fegs, like every decoded value: they settle before Q_DP, see the check below)
+    wire  [31:0] aeg_rate = g_aegr;
     // The filter envelope's target: FLV1 .. FLV4 in attack, decay 1, decay 2 and release, as voice.h's fegStep has it.
     // The index was a 2-bit sum, so in release (3 + 1) it wrapped to FLV0 and FLV4 went unused (2026-12-17, the owner
     // approved the fix)
@@ -245,7 +239,7 @@ module aica_voices (
         .clk(clk), .rst(rst), .start(d_start), .s0(s0), .s1(s1), .fp(frac), .feg_on(g_fegon), .feg_val(fegv), .q(g_q),
         .prev1(p1), .prev2(p2), .fsave(fs), .voff(g_voff), .alfo(g_alfo), .aeg_val(aegv), .att_l(g_attl), .att_r(g_attr),
         .att_d(g_attd), .aeg_state(aegs), .aeg_rate(aeg_rate), .decay2(g_decay2), .lpslnk(g_lpslnk), .feg_state(fegs),
-        .feg_rate(g_fegr[fegs]), .feg_tgt(feg_tgt),
+        .feg_rate(g_fegr1), .feg_tgt(feg_tgt),
         .done(d_done), .o_l(d_ol), .o_r(d_or), .o_d(d_od), .n_prev1(d_p1), .n_prev2(d_p2), .n_fsave(d_fs),
         .n_aeg_val(d_aegv), .n_aeg_state(d_aegs), .n_release(d_rel), .n_disable(d_dis), .n_feg_val(d_fegv),
         .n_feg_state(d_fegs)
@@ -446,5 +440,18 @@ module aica_voices (
         end
     end
     assign lfo_step = qs == Q_LSTEP;
+    // synthesis translate_off
+    // (the envelopes' rates are decoded a clock after aegs and fegs: neither may change in the clock before the voice's
+    // arithmetic starts, nor while it runs)
+    logic [1:0] aegs_q, fegs_q;
+    logic       dp_run = 1'b0;
+    always_ff @(posedge clk) begin
+        aegs_q <= aegs; fegs_q <= fegs;
+        if (d_start) dp_run <= 1'b1; else if (d_done) dp_run <= 1'b0;
+        if (!rst && (d_start || dp_run) && (aegs != aegs_q || fegs != fegs_q))
+            $fatal(1, "aica_voices: an envelope's state changed under its rate (aegs %0d/%0d fegs %0d/%0d)", aegs_q, aegs,
+                   fegs_q, fegs);
+    end
+    // synthesis translate_on
 endmodule
 `default_nettype wire
