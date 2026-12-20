@@ -2476,6 +2476,14 @@ logic   [32:0]  div_wide_t0, div_wide_t1; //duplicated DIV1 sums; area for late 
 logic   [32:0]  addc_wide_t0, addc_wide_t1; //duplicated ADDC sums; area for late T mux
 logic   [32:0]  subc_wide_t0, subc_wide_t1; //duplicated SUBC sums; area for late T mux
 logic   [32:0]  negc_wide_t0, negc_wide_t1; //duplicated NEGC sums; area for late T mux
+//x + y + 1 on one carry chain (2026-12-20): written as x + y + 33'd1 it is two adders in a row, and the carry of the
+//second was the worst CPU path of 20261220d (a forwarded operand, the two chains of ADDC/SUBC, T). The 1 rides in
+//at an extra low bit: {x,1} + {y,1} = 2(x + y + 1).
+function automatic logic [32:0] add_c1(input logic [32:0] x, input logic [32:0] y);
+    logic [33:0] s;
+    s = {x, 1'b1} + {y, 1'b1};
+    add_c1 = s[33:1];
+endfunction
 logic   [1:0]   div_mq_we, div_mq_data;//SR.M/Q updates from divide instructions
 logic           div_add, div_event;    //DIV1 operation direction and carry/borrow event
 
@@ -2591,9 +2599,9 @@ always_comb begin
     div_result  = ex_a;
     div_add     = ex_q ^ ex_m;
     div_wide_t0 = div_add ? {1'b0, ex_a[30:0], 1'b0} + {1'b0, ex_b} :
-                            {1'b0, ex_a[30:0], 1'b0} + {1'b0, ~ex_b} + 33'd1;
+                            add_c1({1'b0, ex_a[30:0], 1'b0}, {1'b0, ~ex_b});
     div_wide_t1 = div_add ? {1'b0, ex_a[30:0], 1'b1} + {1'b0, ex_b} :
-                            {1'b0, ex_a[30:0], 1'b1} + {1'b0, ~ex_b} + 33'd1;
+                            add_c1({1'b0, ex_a[30:0], 1'b1}, {1'b0, ~ex_b});
     div_wide    = ex_t ? div_wide_t1 : div_wide_t0;
     div_event   = div_add ? div_wide[32] : !div_wide[32];
     div_mq_we   = 2'b00;
@@ -2640,10 +2648,10 @@ always_comb begin
     arith_t_value = 1'b0;
     alu_wide      = 33'd0;
     addc_wide_t0  = {1'b0, ex_a} + {1'b0, ex_b};
-    addc_wide_t1  = {1'b0, ex_a} + {1'b0, ex_b} + 33'd1;
-    subc_wide_t0  = {1'b0, ex_a} + {1'b0, ~ex_b} + 33'd1;
+    addc_wide_t1  = add_c1({1'b0, ex_a}, {1'b0, ex_b});
+    subc_wide_t0  = add_c1({1'b0, ex_a}, {1'b0, ~ex_b});
     subc_wide_t1  = {1'b0, ex_a} + {1'b0, ~ex_b};
-    negc_wide_t0  = {1'b0, 32'd0} + {1'b0, ~ex_a} + 33'd1;
+    negc_wide_t0  = add_c1({1'b0, 32'd0}, {1'b0, ~ex_a});
     negc_wide_t1  = {1'b0, 32'd0} + {1'b0, ~ex_a};
     case(idex.alu_op)
         ALU_ADD: arith_result = ex_a + ex_b;
