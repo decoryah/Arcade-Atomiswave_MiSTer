@@ -29,7 +29,7 @@ module aw_sys
 	input  logic        clk_cpu,
 	input  logic [7:0]  pclk_num,       // (PCLK_RT) changes only while rst holds the machine
 	input  logic        clk,
-	input  logic        rst_mem,        // the DDR3 arbiter (power-on only: the loader writes through it)
+	input  logic        rst_mem,        // the DDR3 arbiter and the scan-out (the MiSTer's own reset, not the machine's: the loader writes through it)
 	input  logic        rst,            // the whole machine, held while the game image loads; after it the image's header
 	                                    // is read (key, cartridge size) and then the machine starts
 	output logic        hdr_ok,         // the header read "AWG1"

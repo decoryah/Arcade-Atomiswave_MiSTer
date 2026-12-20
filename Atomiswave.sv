@@ -281,6 +281,20 @@ begin
 	hold_n <= hold_why ? 12'hFFF : (hold_n != 12'd0) ? hold_n - 12'd1 : 12'd0;
 	hold <= hold_why | (hold_n != 12'd0) | ccb_s[1];
 end
+// The DDR3 side (the arbiter, the scan-out, aw_nvram.sv) is held with the MiSTer's own reset, RESET, and 1,024 clocks
+// after it (2026-12-20, from another build of this core). Main_MiSTer keeps the FPGA's DDR3 ports in reset while it
+// loads a core and opens them after the configuration, with RESET up until then. Released by the PLL's lock alone, the
+// scan-out's first read could go out before the ports were open: lost, with the arbiter waiting for its data for ever
+// and every write behind it (no header read, a game that never starts; a second load runs). hold outlasts it (4,096).
+(* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] rst_sys_s = 2'b11;
+reg  [9:0] rst_mem_n = 10'h3FF;
+reg        rst_mem = 1'b1;
+always @(posedge clk_sys)
+begin
+	rst_sys_s <= {rst_sys_s[0], RESET};
+	rst_mem_n <= (rst_sys_s[1] | ~pll_locked) ? 10'h3FF : (rst_mem_n != 10'd0) ? rst_mem_n - 10'd1 : 10'd0;
+	rst_mem <= rst_sys_s[1] | ~pll_locked | (rst_mem_n != 10'd0);
+end
 
 ///////////////////////   INPUT   ///////////////////////
 
@@ -380,7 +394,7 @@ wire signed [15:0] audio_l, audio_r;
 `endif
 aw_sys #(.PCLK_NUM(55), .PCLK_DEN(81), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
 (
-	.clk_cpu(clk_cpu), .clk(clk_sys), .rst_mem(~pll_locked), .rst(hold), .hdr_ok(hdr_ok), .pclk_num(cpu_pclk),
+	.clk_cpu(clk_cpu), .clk(clk_sys), .rst_mem(rst_mem), .rst(hold), .hdr_ok(hdr_ok), .pclk_num(cpu_pclk),
 	.pad(pad), .pad_present(4'b0011), .coin(coin), .gun_aim(gun_aim), .gun_trig(gun_trig), .pad_axis(pad_axis), .trk_take(trk_take), .tch_pos(pdl_pos[0]), .tch_on(gun_trig[0]), .hdr_flags(hdr_flags),
 	.p240(status[2]), .swap(status[3]), .filt(~status[6]), .flip(status[14]), .elastic(elastic), .ta_late(`AW_TA_LATE), .ddr_wovr(`AW_DDR_WOVR), .spg_fast(1'b0), .l2_dis(1'b0),
 	.ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
