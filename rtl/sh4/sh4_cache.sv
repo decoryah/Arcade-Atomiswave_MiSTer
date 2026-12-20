@@ -531,10 +531,14 @@ wire            rsp_i_act = hit_rsp_i || rsp_valid_i;
 
 assign  PIPE_L_BUS.rsp_valid      = rsp_d_act;
 assign  PIPE_L_BUS.rsp_fetch      = 1'b0;
-assign  PIPE_L_BUS.rsp_rdata      = hit_rsp_d ? res_d_rdata : rsp_rdata;
+//Which word is the answer: the registered one while its valid bit is up, else the array's (2026-12-20). The two are
+//never up together (an access is accepted only with no registered answer waiting; checked below), so this is
+//hit_rsp_d's choice wherever there is an answer, without the tag compare in it: at 115.7 MHz the compare's late hit let
+//a bit of the last missed word into the load right after a store.
+assign  PIPE_L_BUS.rsp_rdata      = rsp_valid_d ? rsp_rdata : res_d_rdata;
 assign  PIPE_L_BUS.rsp_rdata_hit  = res_d_rdata;
 assign  PIPE_L_BUS.rsp_rdata_miss = rsp_rdata;
-assign  PIPE_L_BUS.rsp_hit_d      = hit_rsp_d;
+assign  PIPE_L_BUS.rsp_hit_d      = !rsp_valid_d;
 assign  PIPE_L_BUS.rsp_inst       = 16'd0;
 assign  PIPE_L_BUS.rsp_inst_sib   = 16'd0;
 assign  PIPE_L_BUS.rsp_pair       = 1'b0;
@@ -547,8 +551,8 @@ assign  PIPE_I_BUS.rsp_rdata      = 32'd0;
 assign  PIPE_I_BUS.rsp_rdata_hit  = 32'd0;
 assign  PIPE_I_BUS.rsp_rdata_miss = 32'd0;
 assign  PIPE_I_BUS.rsp_hit_d      = 1'b0;
-assign  PIPE_I_BUS.rsp_inst       = hit_rsp_i ? res_i_inst : rsp_inst;
-assign  PIPE_I_BUS.rsp_inst_sib   = hit_rsp_i ? res_i_sib : rsp_sib;
+assign  PIPE_I_BUS.rsp_inst       = rsp_valid_i ? rsp_inst : res_i_inst;
+assign  PIPE_I_BUS.rsp_inst_sib   = rsp_valid_i ? rsp_sib : res_i_sib;
 assign  PIPE_I_BUS.rsp_pair       = hit_rsp_i ? !ibram_addr[1] : (rsp_valid_i && rsp_pair_q);
 assign  PIPE_I_BUS.rsp_dfault     = 1'b0;
 assign  PIPE_I_BUS.rsp_ifault     = rsp_valid_i && rsp_fault_i;
@@ -1417,6 +1421,9 @@ always @(posedge i_CLK) if(i_RST_n && cen) begin
     if(cap_we + wbc_we + sq_save > 1)
         $fatal(1, "sh4_cache: two writers of the line buffer in one clock (cap %b, wbuf %b, sq save %b)", cap_we, wbc_we, sq_save);
     if(sq_we && sq_take) $fatal(1, "sh4_cache: a store queue write at a PREF's copy");
+    //the answers' choice above: a registered one and the array's never in the same clock
+    if(hit_rsp_d && rsp_valid_d) $fatal(1, "sh4_cache: a data answer registered and one resolving in the same clock");
+    if(hit_rsp_i && rsp_valid_i) $fatal(1, "sh4_cache: a fetch's answer registered and one resolving in the same clock");
     if(cap_act && state != S_DFILL_REQ && state != S_DFILL_WAIT && state != S_ALLOC_WR && !(state == S_IDLE && cap_n[2]))
         $display("sh4_cache: a write-back's copy outlived its fill (state %0d)", state);
     if(res_wr_lm && bram_is_utlba && bram_addr[7])
