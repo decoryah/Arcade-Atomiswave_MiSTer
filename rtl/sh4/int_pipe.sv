@@ -3476,9 +3476,19 @@ localparam bit  FOLD = 1'b0;   //(bench A/B builds)
 `else
 localparam bit  FOLD = 1'b1;
 `endif
+//The trace bench (sim/sh4/tb_trace.cpp) names the instruction a trace's interrupt follows: not folded there, so the
+//interrupt can come between it and the next as in the trace (in the machine a fold takes it after both, as the chip's
+//pairs do). Verilator only; no PC is odd, so 1 names none.
+`ifdef VERILATOR
+logic   [31:0]  dbg_nofold_pc /*verilator public_flat_rw*/;
+initial dbg_nofold_pc = 32'd1;
+wire            dbg_nofold = (tgt_pend ? fetch_pc : fetch_pending_pc) == dbg_nofold_pc;
+`else
+wire            dbg_nofold = 1'b0;
+`endif
 //The response folds its sibling (see "DUAL ISSUE, FOLD"): no prediction attached to either half, not a slot.
 wire            fold_rsp     = FOLD && L_IBUS.rsp_pair && !i_rsp_fault && !bq_first && (!bq_second || fold_dbr(i_rsp_inst)) &&
-                               !fold_last_dbr &&
+                               !fold_last_dbr && !dbg_nofold &&
                                fold_pair(i_rsp_inst, i_rsp_sib, pd_fetch);
 wire            pair_take    = ifid_ld && L_IBUS.rsp_pair && !bp_p1_ok;    //the sibling is taken (slot or fold)
 wire            pair_capture = pair_take && !fold_rsp;                     //... into the pair slot
