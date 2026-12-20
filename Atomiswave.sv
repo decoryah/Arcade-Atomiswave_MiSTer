@@ -175,7 +175,9 @@ wire   [7:0] nv_rdata;
 wire         nv_stall;
 reg          nv_req = 1'b0;
 localparam [7:0] NV_INDEX = 8'd4;     // the backup SRAM: the MRA's <nvram index="4" size="131072"/>
-hps_io #(.CONF_STR(CONF_STR)) hps_io
+// (the menu text from a block RAM, the framework's own option: its byte a clock after the count, which the HPS's
+// strobes are far apart for; 2026-12-19, room: was a mux over the whole string)
+hps_io #(.CONF_STR(CONF_STR), .CONF_STR_BRAM(1)) hps_io
 (
 	.clk_sys(clk_sys),
 	.HPS_BUS(HPS_BUS),
