@@ -55,8 +55,9 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | Victory Furlong | `vfurlong` | Works, slow gameplay, no touch panel support |
 | WaiWai Drive | `waidrive` | Works |
 
-**Preliminary** (in `_preliminary/`): Sega Bass Fishing Challenge (both versions). It boots and runs its attract loop
-but is not ready for play: its fishing reel is not in the core.
+**Preliminary** (in `_preliminary/`): Sega Bass Fishing Challenge (both versions). It boots and runs its attract loop.
+Its two trackballs (the cabinet's "reel"; the game reads them as Dreamcast mice) are in the core since 20261220, moved
+by the mouse or the left stick, but the game has not been played with them on the board yet.
 
 Release 20261213 brought the controllers of the gun, paddle and driving games, for a normal pad, a mouse or a light gun
 that acts as a stick: two guns for the five gun games, a wheel and pedals for the two driving games, paddles for Block
@@ -222,6 +223,9 @@ The gun, paddle and driving games' controllers (new in 20261213):
   crosshair if asked. Sports Shooting USA needs no calibration: both players aim right with its MRA (in its test menu the
   calibration works for player 1, but player 2's cursor runs off the bottom of the screen).
 * **Paddles** (Block Pong-Pong): the left stick's position, the d-pad or the mouse.
+* **Trackballs** (Sega Bass Fishing Challenge, since 20261220): the mouse (for the player the **Mouse aims** line gives
+  it; its left and right buttons are Rotate Left and Right) or the left stick (the further it is pushed, the faster the
+  ball rolls). The d-pad stays the game's move to the left or right point.
 * **Wheel and pedals** (Faster Than Speed, Maximum Speed): the left stick or the d-pad steers; buttons are the
   accelerator and the brake. On its first start (no saved memory yet) the game opens its controller setting screen,
   which records how far the wheel and the pedals go: hold the stick or the d-pad all the way left, then all the way

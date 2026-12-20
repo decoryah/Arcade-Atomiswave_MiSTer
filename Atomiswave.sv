@@ -122,8 +122,8 @@ localparam CONF_STR = {
 	"H2O[46:45],Crosshair,Off,P1,P2,P1+P2;",
 	"H3O[48:47],P1 stick,Auto,Aim,D-pad;",
 	"H3O[50:49],P2 stick,Auto,Aim,D-pad;",
-	"H3O[52:51],Mouse aims,P1,P2,Off;",
-	"H3-;",
+	"H4O[52:51],Mouse aims,P1,P2,Off;",
+	"H4-;",
 `ifndef MISTER_DEBUG_NOHDMI
 	"O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
 	"O[34:32],Scale,Normal,V-Integer,HV-Integer,Narrower HV-Integer,HV-Integer+;",
@@ -168,6 +168,7 @@ wire  [24:0] ps2_mouse;
 wire   [7:0] hdr_flags;         // the game's header (tools/aw_rom/mkmra.py): bit 0 a light-gun game
 wire         gun_game;          // a light-gun game is loaded: its OSD lines, its inputs (below)
 wire         pdl_game, whl_game; // a paddle game, a driving game: their controllers' analogue axes (below)
+wire         trk_game;          // a trackball game (Sega Bass Fishing Challenge): its mice's motion (aw_track.sv)
 wire         no_elastic;        // a game that runs slower with the elastic vblank (the header's bit 4, mkmra.py)
 
 wire         ioctl_upload;
@@ -185,7 +186,7 @@ hps_io #(.CONF_STR(CONF_STR), .CONF_STR_BRAM(1)) hps_io
 
 	.buttons(buttons),
 	.status(status),
-	.status_menumask({12'd0, ~(gun_game | pdl_game), ~gun_game, status[2], direct_video}),
+	.status_menumask({11'd0, ~(gun_game | pdl_game | trk_game), ~(gun_game | pdl_game), ~gun_game, status[2], direct_video}),
 	// 1: 240p chosen, the 480i lines greyed out; 2: not a gun game, the crosshair's line hidden; 3: neither a gun nor
 	// a paddle game, the aim's lines hidden
 	.forced_scandoubler(forced_scandoubler),
@@ -233,6 +234,7 @@ end
 assign gun_game = loaded && hdr_flags[0];
 assign pdl_game = loaded && hdr_flags[2:1] == 2'd1;
 assign whl_game = loaded && hdr_flags[2:1] == 2'd2;
+assign trk_game = loaded && hdr_flags[2:1] == 2'd3;
 assign no_elastic = loaded && hdr_flags[4];
 // the OSD's Elastic vblank (status 20:19, 2026-12-17, asked for by a player; the line after Flip screen since
 // 2026-12-19, the owner's order): Auto as the game's header says (off in Metal Slug 6, Dirty Pigskin Football, NeoGeo
@@ -308,9 +310,15 @@ endfunction
 function automatic [15:0] whlpad(input [15:0] p);
 	whlpad = {p[15:2], 2'b00};
 endfunction
+// A trackball game: the mouse's left and right buttons are buttons 1 and 2 of the player it moves (Rotate Left / Right
+// in Sega Bass Fishing Challenge), so a mouse alone plays
+wire  [1:0] trk_btn [0:1];
+assign trk_btn[0] = (trk_game && status[52:51] == 2'd0) ? ps2_mouse[1:0] : 2'b00;
+assign trk_btn[1] = (trk_game && status[52:51] == 2'd1) ? ps2_mouse[1:0] : 2'b00;
 assign pad[0] = (gun_game ? gunpad(awpad(joystick_0), gun_pump[0]) : whl_game ? whlpad(awpad(joystick_0)) : awpad(joystick_0))
-              | ((svc_n != 25'd0) ? 16'h4000 : 16'h0000);
-assign pad[1] = gun_game ? gunpad(awpad(joystick_1), gun_pump[1]) : whl_game ? whlpad(awpad(joystick_1)) : awpad(joystick_1);
+              | {13'd0, trk_btn[0][0], trk_btn[0][1], 1'b0} | ((svc_n != 25'd0) ? 16'h4000 : 16'h0000);
+assign pad[1] = (gun_game ? gunpad(awpad(joystick_1), gun_pump[1]) : whl_game ? whlpad(awpad(joystick_1)) : awpad(joystick_1))
+              | {13'd0, trk_btn[1][0], trk_btn[1][1], 1'b0};
 assign pad[2] = awpad(joystick_2);
 assign pad[3] = awpad(joystick_3);
 wire  [3:0] coin = {joystick_3[10], joystick_2[10], joystick_1[10], joystick_0[10]};
@@ -319,6 +327,7 @@ wire  [3:0] coin = {joystick_3[10], joystick_2[10], joystick_1[10], joystick_0[1
 //     (its position), the d-pad (four steps a field) or the mouse
 //   the driving games: the wheel, the accelerator, the brake, 0x80. The wheel is the stick's X, or all the way while
 //     the d-pad is held; the pedals are buttons 2 and 3, all the way down
+//   Sega Bass Fishing Challenge: its trackballs' motion, {Y, X} (aw_track.sv: the mouse and the left stick)
 wire [15:0] pdl_pos [0:1];
 function automatic [7:0] ainv(input [7:0] v);
 	ainv = (v == 8'd0) ? 8'hFF : 8'd0 - v;
@@ -332,9 +341,11 @@ function automatic [31:0] whl_axis(input [31:0] j, input [15:0] a);
 	end
 endfunction
 wire [31:0] pad_axis [0:1];
-assign pad_axis[0] = whl_game ? whl_axis(joystick_0, joystick_l_analog_0)
+wire [31:0] trk_xy [0:1];
+wire  [1:0] trk_take;
+assign pad_axis[0] = trk_game ? trk_xy[0] : whl_game ? whl_axis(joystick_0, joystick_l_analog_0)
                               : {pdl_pos[0][15:8], pdl_pos[0][7:0], pdl_pos[0][15:8], ainv(pdl_pos[0][7:0])};
-assign pad_axis[1] = whl_game ? whl_axis(joystick_1, joystick_l_analog_1)
+assign pad_axis[1] = trk_game ? trk_xy[1] : whl_game ? whl_axis(joystick_1, joystick_l_analog_1)
                               : {pdl_pos[1][15:8], pdl_pos[1][7:0], pdl_pos[1][15:8], ainv(pdl_pos[1][7:0])};
 
 ///////////////////////   THE MACHINE   ///////////////////////
@@ -366,7 +377,7 @@ wire signed [15:0] audio_l, audio_r;
 aw_sys #(.PCLK_NUM(55), .PCLK_DEN(81), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
 (
 	.clk_cpu(clk_cpu), .clk(clk_sys), .rst_mem(~pll_locked), .rst(hold), .hdr_ok(hdr_ok), .pclk_num(cpu_pclk),
-	.pad(pad), .pad_present(4'b0011), .coin(coin), .gun_aim(gun_aim), .gun_trig(gun_trig), .pad_axis(pad_axis), .hdr_flags(hdr_flags),
+	.pad(pad), .pad_present(4'b0011), .coin(coin), .gun_aim(gun_aim), .gun_trig(gun_trig), .pad_axis(pad_axis), .trk_take(trk_take), .hdr_flags(hdr_flags),
 	.p240(status[2]), .swap(status[3]), .filt(~status[6]), .flip(status[14]), .elastic(elastic), .ta_late(`AW_TA_LATE), .ddr_wovr(`AW_DDR_WOVR), .spg_fast(1'b0), .l2_dis(1'b0),
 	.ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
 	.audio_l, .audio_r,
@@ -400,6 +411,12 @@ aw_guns u_guns
 	.show(gun_game ? status[46:45] : 2'b00), .ce(ce_pix), .hblank(hblank), .vblank(vblank), .rgb_in(rgb), .rgb_out(gun_rgb)
 );
 wire [23:0] ovl_rgb = hold ? 24'd0 : gun_rgb;
+// a trackball game's two trackballs
+aw_track u_track
+(
+	.clk(clk_sys), .rst(hold | ~trk_game), .ana0(joystick_l_analog_0), .ana1(joystick_l_analog_1), .mouse(ps2_mouse),
+	.ms_who(status[52:51]), .vblank(vblank), .take(trk_take), .xy0(trk_xy[0]), .xy1(trk_xy[1])
+);
 
 wire        vga_de_mix;
 assign CLK_VIDEO = clk_sys;

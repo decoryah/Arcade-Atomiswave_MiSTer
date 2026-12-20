@@ -38,9 +38,12 @@ module aw_sys
 	input  logic [3:0]  pad_present,
 	input  logic [18:0] gun_aim [0:1],  // the light guns (aw_guns.sv): { y of 480, x of 640 }
 	input  logic [1:0]  gun_trig,
-	input  logic [31:0] pad_axis [0:1], // an analogue game's axes 2 to 5 (holly_maple.sv), players 1 and 2
+	input  logic [31:0] pad_axis [0:1], // an analogue game's axes 2 to 5 (holly_maple.sv), players 1 and 2; a trackball
+	                                    // game's motion, {Y, X} (aw_track.sv)
+	output logic [1:0]  trk_take,       // a trackball game read the player's motion (aw_track.sv)
 	output logic [7:0]  hdr_flags,      // the header's fourth word: bit 0 a light-gun game (guns on Maple buses 2 and 3),
-	                                    // bits 2:1 an analogue game (1 paddles, 2 a wheel: controllers on buses 2 and 3),
+	                                    // bits 2:1 an analogue game (1 paddles, 2 a wheel: controllers on buses 2 and 3;
+	                                    // 3 trackballs: mice on buses 2 and 3),
 	                                    // bit 3 a gun game whose library takes its 15 kHz gun table (holly_pvr.sv),
 	                                    // bit 4 a game that runs slower with the elastic vblank (Atomiswave.sv: off)
 	input  logic [3:0]  coin,
@@ -494,6 +497,10 @@ module aw_sys
 	// an analogue game's axes come from controllers of their own on buses 2 and 3, player 1's and player 2's (the same)
 	wire        ana = hdr_flags[2:1] != 2'd0;
 	wire [3:0]  ana_bus = ana ? 4'b1100 : 4'b0000;
+	// a trackball game's (Sega Bass Fishing Challenge) are mice there, with the motion in pad_axis
+	wire [3:0]  mou_bus = (hdr_flags[2:1] == 2'd3) ? 4'b1100 : 4'b0000;
+	logic [3:0] mou_take;
+	assign trk_take = mou_take[3:2];
 	logic [15:0] mpad [0:3];
 	logic [31:0] maxis [0:3];
 	always_comb
@@ -505,7 +512,7 @@ module aw_sys
 	end
 	holly_maple u_maple (
 		.clk, .rst(rst_core), .start(md_start), .mdstar, .mmsel, .present(pad_present | gun_bus | ana_bus), .pad(mpad), .done(md_done),
-		.axis(maxis), .gun(gun_bus), .gun_trig({gun_trig, 2'b00}), .occ_set(lg_set), .occ_bus(lg_bus), .occ_end(lg_vbo),
+		.axis(maxis), .gun(gun_bus), .gun_trig({gun_trig, 2'b00}), .mouse(mou_bus), .mou_take, .occ_set(lg_set), .occ_bus(lg_bus), .occ_end(lg_vbo),
 		.m_rd(m_rd[10]), .m_we(m_we[10]), .m_addr(m_addr[10]), .m_burst(m_burst[10]), .m_wdata(m_wdata[10]),
 		.m_be(m_be[10]), .m_busy(m_busy[10]), .m_rvalid(m_rvalid[10]), .m_rdata(r_maple)
 	);

@@ -124,7 +124,8 @@ BUTTONS = {
 # The header's fourth word, the game's controls for the core (Atomiswave.sv's hdr_flags): bit 0 the light-gun games
 # (guns on Maple buses 2 and 3, flycast's createAtomiswaveDevices; rtl/aw_guns.sv); bits 2:1 the games that read
 # analogue axes from controllers on buses 2 and 3: 1 paddles (Block Pong-Pong), 2 a wheel and pedals (the driving
-# games; the pedals are buttons 2 and 3); bit 3 the gun games whose gun library takes its 15 kHz table in every video
+# games; the pedals are buttons 2 and 3), 3 two trackballs, Dreamcast mice on buses 2 and 3 (Sega Bass Fishing
+# Challenge: its device table asks for them, and Flycast gives it two maple_mouse devices; rtl/aw_track.sv); bit 3 the gun games whose gun library takes its 15 kHz table in every video
 # mode (rtl/holly_pvr.sv: the place the gun reports); bit 5 Sega Clay Challenge, which sets the gun tables to its own
 # calibration (holly_pvr.sv: its default for the 31 kHz mode; the owner saw its shots up and right of the aim with the
 # 15 kHz table, 2026-12-16); bit 4 the games that run slower with the elastic vblank
@@ -138,12 +139,14 @@ GUNS_15K = {'xtrmhunt', 'xtrmhnt2'}
 GUNS_OWN = {'claychal'}
 PADDLES = {'blokpong'}
 WHEELS = {'ftspeed', 'maxspeed'}
+TRACKBALLS = {'basschal'}
 NO_ELASTIC = {'mslug6', 'dirtypig', 'ngbc', 'xtrmhunt'}
 
 
 def flags(game):
     g = PARENT.get(game, game)
-    f = (9 if g in GUNS_15K else 33 if g in GUNS_OWN else 1) if g in GUNS else 2 if g in PADDLES else 4 if g in WHEELS else 0
+    f = (9 if g in GUNS_15K else 33 if g in GUNS_OWN else 1) if g in GUNS else 2 if g in PADDLES else 4 if g in WHEELS \
+        else 6 if g in TRACKBALLS else 0
     return f | (16 if g in NO_ELASTIC else 0)
 
 

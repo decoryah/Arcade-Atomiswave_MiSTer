@@ -74,7 +74,7 @@ its "Load game" line for `.aw` images was taken out on 2026-11-29.
 | Test, Service | the board's test and service buttons (the OSD's Service menu line presses Test too; no default place in any game's MRA). The games' system menu (Sammy's "sx_SystemSetting") moves with Test and enters with Service ("SELECT WITH TEST SWITCH, PUSH SERVICE SWITCH TO ENTER"; the board, 2026-12-18: KOF XI's also moves with the stick and changes a value with a button, Samurai Shodown VI's takes neither, the owner's report that it could not be moved), so map both in the OSD's input mapping: the MRAs give them no default place (as the owner's other cores do); the Service menu line enters the menu without them |
 
 Players 1 and 2 are on Maple buses 0 and 1. Guilty Gear Isuka's players 3 and 4 and WaiWai Drive's trackballs are not
-connected in this build.
+connected in this build (Sega Bass Fishing Challenge's are, below).
 
 ### Light guns (2026-12-12; not yet tried on the board)
 
@@ -158,6 +158,22 @@ Start. Maximum Speed's record (offset 0x2210 of its `.nvm`) holds them as signed
 wheel, -128 for the pedals at rest. The owner's saves from before the wheel was in the core (12-04 on the MiSTercade,
 12-10 on the MMS2) held zeros there, so nothing moved, with any MRA; with the save moved aside and the screen gone
 through once, the game plays (the owner, 2026-12-16, on the MiSTercade).
+
+### Trackballs (2026-12-20; not yet tried on the board)
+
+Sega Bass Fishing Challenge asks for two Dreamcast mice on Maple buses 2 and 3 (its device table at 0x8C1AD828 is
+01 01 02 02, and it writes 0x20 then 0xA0 to 0x600284); its own texts call them trackballs ("PULSE X", "PULSE Y" in its
+I/O test). Flycast gives it two maple_mouse devices there. Until now those buses answered "no device". With the
+header's analogue mode 3 (bits 2:1, flags 6 in its MRAs) holly_maple.sv answers there as Flycast's mouse: its status
+(function 0x00020000, "Emulated Dreamcast Mouse", 28 words for device request and all-status) and a six-word get
+condition, no buttons and eight 0x200-centred axes, X and Y the motion since the game last read it (0x200 + -511..511),
+the rest 0x200. rtl/aw_track.sv holds that motion per player and empties it when the game reads it (about once a
+picture), so a slow frame loses nothing. It is moved by the mouse, for the player the **Mouse aims** line gives it (X
+right positive, Y down positive, as Flycast's GetMouseInput; its left and right buttons are buttons 1 and 2 of that
+player, Rotate Left and Right), and by the left stick, once a field past a dead zone of 8, its deflection / 8 (up to 16
+counts a field). The game takes the direction and the speed of the motion. Checked: sim/holly/tb_dma.cpp, with
+Flycast's maple_mouse as a third model (both SB_MMSEL byte orders, the motion read once per answered get condition).
+Not checked: the stick's speed and the Y direction in play (the game's I/O TEST shows both).
 
 ## The menu
 
