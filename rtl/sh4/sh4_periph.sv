@@ -90,7 +90,8 @@ logic   [15:0]  tcr  [0:2];
 logic   [15:0]  scfsr2;
 logic   [7:0]   scssr1;
 //the SCIF's receive FIFO, and the bits of IPRC, SCSCR2 and SCFCR2 (st words) it needs at once
-(* ramstyle = "MLAB, no_rw_check" *) logic [7:0] rxf [0:15];
+//(registers, not an MLAB, 2026-12-20: the timing check has no path from an MLAB's write side; see sh4_cache.sv's sq)
+(* ramstyle = "logic" *) logic [7:0] rxf [0:15];
 logic   [3:0]   rx_wp, rx_rp;
 logic   [4:0]   rx_n;
 logic   [3:0]   ipr_scif;       //IPRC bits 7:4

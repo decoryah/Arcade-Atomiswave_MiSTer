@@ -158,9 +158,12 @@ wire    [31:0]  ccr_rdata = {16'd0, ccr_iix, 6'd0, ccr_ice, ccr_oix, 1'b0, ccr_o
 //The queues are two RAM copies (MLABs), both written by every store: sq read at the access's address (loads, the
 //store's merge), sqb at the drain's word. A PREF copies nothing: the line buffer's drain reads the queue from sqb, and a
 //word a store changes before the line is sent is first saved into the line buffer (sq_saved), so the line goes out as
-//the queue was at the PREF (2026-12-19, room: were 512 registers, and the PREF copied the 8 words in one clock)
-(* ramstyle = "MLAB, no_rw_check" *) logic [31:0] sq  [0:15] /*verilator public_flat_rd*/;  //{queue, longword}
-(* ramstyle = "MLAB, no_rw_check" *) logic [31:0] sqb [0:15];
+//the queue was at the PREF (2026-12-19, room: were 512 registers, and the PREF copied the 8 words in one clock).
+//Registers again, not MLABs (2026-12-20): the timing check has no path from an MLAB's write side, so a word read in the
+//clock after its write (a store's merge or a load right after a store to the same longword; sq_save's copy into the
+//line buffer) was never checked, and builds with them froze at 115.7 MHz where the same logic ran at 73.6.
+(* ramstyle = "logic" *) logic [31:0] sq  [0:15] /*verilator public_flat_rd*/;  //{queue, longword}
+(* ramstyle = "logic" *) logic [31:0] sqb [0:15];
 logic           dr_sq;              //the line buffer's line is store queue dr_qn's: words not in sq_saved are in sqb
 logic           dr_qn;
 logic   [7:0]   sq_saved;
@@ -254,10 +257,10 @@ logic           redo_res;       //this resolve is a second one
 logic   [31:0]  fill_base;
 logic   [18:0]  victim_tag;     //tag of the line being written back
 
-//write-back buffer: one line, its even and odd longwords (a pair a clock from the fill's copy); RAMs (MLABs), written
-//by one of the copies at a time (2026-12-19, room: were 256 registers)
-(* ramstyle = "MLAB, no_rw_check" *) logic [31:0] wb_e [0:3];
-(* ramstyle = "MLAB, no_rw_check" *) logic [31:0] wb_o [0:3];
+//write-back buffer: one line, its even and odd longwords (a pair a clock from the fill's copy), written by one of the
+//copies at a time (2026-12-19, room: were 256 registers in one array)
+(* ramstyle = "logic" *) logic [31:0] wb_e [0:3];      //(registers: see sq above)
+(* ramstyle = "logic" *) logic [31:0] wb_o [0:3];
 logic   [31:5]  wb_pa;
 logic   [2:0]   wb_load_word;
 logic   [2:0]   wb_drain_word;
