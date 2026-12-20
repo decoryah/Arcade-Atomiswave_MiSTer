@@ -281,7 +281,9 @@ the game's two). The Atomiswave draws 640 x 480 progressive frames for its own 3
 Quartus Prime Lite 17.0.2 (MiSTer's toolchain): open `Atomiswave.qpf` or `quartus_sh --flow compile Atomiswave`. The
 release is the DV1 build (`MISTER_DEBUG_NOHDMI`, set in `Atomiswave.qsf`) with the sound RAM in the SDRAM module
 (`AW_SND_SDRAM`, set there too; without it the sound RAM is in DDR3, no module is needed and the core is about 1,000
-ALMs larger). The core fills 93 to 95% of the FPGA's logic (the release 20261218: 94%), so the
+ALMs larger). `AW_DSP` builds the AICA's effect DSP (reverb, echo: `rtl/aica_dsp.sv`, after skmp's caique), not in
+the release yet; it needs `AW_SND_SDRAM` (with the sound RAM in DDR3 its reads fall behind and it skips samples). The
+core fills 93 to 95% of the FPGA's logic (the release 20261218: 94%), so the
 fitter's seed matters: the release's seed is the one in the qsf (`Atomiswave.sdc` tells the fitter the clocks are a
 little tighter than they are), and a new placement is first tried at 115.7 MHz on a MiSTer (`tools/board/`) before it is
 released. The MRAs are written by `python tools/aw_rom/mkmra.py mra` from the set tables of `tools/aw_rom/mkgame.py`

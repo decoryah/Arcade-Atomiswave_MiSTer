@@ -28,7 +28,10 @@ module aica_voices (
     input  logic               dsp_on,         // Flycast's DSP setting: off, a voice with no direct output sends oD >> 4
     output logic               done,
     output logic signed [31:0] mixl, mixr,
-    output logic signed [31:0] mixs [0:15],
+    // the 16 DSP sends of the last pass done (20 bits, as the DSP takes them): ms_rd is send ms_ra, a clock later
+    // (aica_dsp.sv: an AW_DSP build; 0 without it)
+    input  logic [3:0]         ms_ra,
+    output wire  [19:0]        ms_rd,
     // the monitor registers for the voice MSLC selects (0x2810: EG, SGC, LP; 0x2814: CA); lp_clr: LP read, clear it
     input  logic [5:0]         mslc,
     input  logic               lp_clr,
@@ -280,6 +283,33 @@ module aica_voices (
     end
 
     // ------------------------------------------------------------------------------------------------ sequencer
+    // The DSP sends (MIXS): two banks of 16 in small memories (MLABs), not 16 accumulators of registers. A pass adds
+    // each voice's oD into its ISEL's send of bank sb (read the clock before, as g_isel is set long before the voice's
+    // result); the DSP reads bank rb, the last pass done's, while the next pass fills the other. A send not written in
+    // a pass reads as 0 (ms_wr: written this pass, per bank). (From the branch dsp-experiment, 48ddeca.)
+    logic        sb, rb, ms_we;
+    logic [4:0]  ms_wa;
+    logic [15:0] ms_wr [2];
+    logic [19:0] ms_wd, ms_q;
+`ifdef AW_DSP
+    logic [19:0] ms_m [32];             // the voices' copy (read-modify-write)
+    logic [19:0] ms_d [32];             // the DSP's copy
+    logic [15:0] rb_wr;
+    logic [19:0] ms_dq;
+    logic        ms_dv;
+    always_ff @(posedge clk) begin
+        if (ms_we) begin ms_m[ms_wa] <= ms_wd; ms_d[ms_wa] <= ms_wd; end
+        ms_q <= ms_m[{sb, g_isel}];
+        ms_dq <= ms_d[{rb, ms_ra}];         // a plain registered read, so that ms_d is a memory (with the select in the
+        ms_dv <= rb_wr[ms_ra];              // read, synthesis built it of 640 registers); the zero after the register
+        rb_wr <= ms_wr[rb];
+    end
+    assign ms_rd = ms_dv ? ms_dq : 20'd0;
+`else
+    assign ms_q = 20'd0;
+    assign ms_rd = 20'd0;
+`endif
+
     typedef enum logic [4:0] { Q_IDLE, Q_NEXT, Q_RD, Q_LOAD, Q_REGS, Q_KEY, Q_KON, Q_LFO, Q_LFOW, Q_DP, Q_DPW, Q_STEP,
                                Q_STEPW, Q_LSTEP, Q_LSTEP2, Q_STORE, Q_DONE } qst_t;
     qst_t        qs;
@@ -305,10 +335,11 @@ module aica_voices (
         if (wreg && wi == 5'd0 && wbe[1]) kb[wv] = wdata[14];
         kx = wreg && wi == 5'd0 && wbe[1] && wdata[15];                 // KYONEX: an event for every voice
         lw = wreg && wi == 5'd7;                                        // the LFO register of voice wv
-        d_start <= 1'b0; t_start <= 1'b0; done <= 1'b0; s_we <= 1'b0;
+        d_start <= 1'b0; t_start <= 1'b0; done <= 1'b0; s_we <= 1'b0; ms_we <= 1'b0;
         if (sample && qs != Q_IDLE && owed != 2'd3) owed <= owed + 2'd1;
         if (rst) owed <= 2'd0;
         if (rst) begin
+            sb <= 1'b0; rb <= 1'b0; ms_wr[0] <= 16'd0; ms_wr[1] <= 16'd0;
             qs <= Q_IDLE; kyonb <= 64'd0; lfo_rel <= {64{1'b1}}; lfo_res <= 64'd0; lfore <= 64'd0;
             for (int i = 0; i < 64; i++) pend[i] <= P_NONE;
             s_lpd <= 64'd0; env <= 64'd0; init <= 1'b1; ic <= 6'd0; lps_hit <= 1'b0;
@@ -336,7 +367,7 @@ module aica_voices (
                 Q_IDLE: if (sample || owed != 2'd0) begin
                     if (!sample) owed <= owed - 2'd1;
                     mxl <= 22'sd0; mxr <= 22'sd0;
-                    for (int i = 0; i < 16; i++) mixs[i] <= 32'sd0;
+                    sb <= !sb; ms_wr[!sb] <= 16'd0;      // the other bank, none of its sends written yet
                     v <= 6'd0; qs <= Q_NEXT;
                 end
                 Q_NEXT: begin           // a silent voice with nothing pending has nothing to do this sample
@@ -406,7 +437,8 @@ module aica_voices (
                     if ((d_got || d_done) && (t_got || t_done)) begin
                         logic signed [15:0] ol, orr;    // (2026-12-17, room: aica_vdp's 16-bit outputs; d_od >>> 4 too)
                         p1 <= d_p1; p2 <= d_p2; fs <= d_fs; aegv <= d_aegv; aegs <= d_aegs; fegv <= d_fegv; fegs <= d_fegs;
-                        mixs[g_isel] <= mixs[g_isel] + d_od;
+                        ms_we <= 1'b1; ms_wa <= {sb, g_isel}; ms_wd <= (ms_wr[sb][g_isel] ? ms_q : 20'd0) + 20'(d_od);
+                        ms_wr[sb][g_isel] <= 1'b1;
                         ol = 16'(d_ol); orr = 16'(d_or);
                         if (17'(ol) + 17'(orr) == 17'sd0 && !dsp_on) begin ol = 16'(d_od >>> 4); orr = 16'(d_od >>> 4); end
                         mxl <= mxl + 22'(ol); mxr <= mxr + 22'(orr);
@@ -435,7 +467,7 @@ module aica_voices (
                     if (v == 6'd63) qs <= Q_DONE;
                     else begin v <= v + 6'd1; qs <= Q_NEXT; end
                 end
-                default: begin done <= 1'b1; qs <= Q_IDLE; end
+                default: begin done <= 1'b1; rb <= sb; qs <= Q_IDLE; end
             endcase
         end
     end
