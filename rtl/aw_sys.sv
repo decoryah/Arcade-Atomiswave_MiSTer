@@ -58,6 +58,9 @@ module aw_sys
 	input  logic        flip,               // the picture turned 180 degrees (aw2d_scanout.sv)
 	input  logic        elastic,            // the elastic vblank (holly_pvr.sv)
 	input  logic        ta_late,            // holly_pvr.sv's debug switch; 0
+`ifdef AW_DBGG2
+	input  logic        g2_slow,            // a debug build's G2 bus time (holly_g2dma.sv, AW_DBGG2)
+`endif
 	input  logic [2:0]  ddr_wovr,           // DDR3 writes that do not wait for the reads in flight (aw2d_ddrarb.sv): bit 0 the
 	                                        // list builder's and the TA FIFO's, bit 1 the CPU bus's
 	input  logic        spg_fast,       // simulation only (holly_pvr.sv); 0 on the board
@@ -525,6 +528,9 @@ module aw_sys
 		.m_be(m_be[10]), .m_busy(m_busy[10]), .m_rvalid(m_rvalid[10]), .m_rdata(r_maple)
 	);
 	holly_g2dma u_g2 (
+`ifdef AW_DBGG2
+		.slow(g2_slow),
+`endif
 		.clk, .rst(rst_core), .start(ad_start), .adstag, .adstar, .adlen, .addir, .done(ad_done),
 		.m_rd(m_rd[11]), .m_we(m_we[11]), .m_addr(m_addr[11]), .m_burst(m_burst[11]), .m_wdata(m_wdata[11]),
 		.m_be(m_be[11]), .m_busy(m_busy[11]), .m_rvalid(m_rvalid[11]), .m_rdata(r_g2)

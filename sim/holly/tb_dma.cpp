@@ -220,7 +220,11 @@ int main(int argc, char **argv)
 			while (!t->ad_done && m < 200000) { tick(); m++; }
 			expect(t->ad_done, "G2 done", t->ad_done, 1);
 			// not before the G2 bus's time (52 clocks a 32 bytes), nor long after it when the copy is quicker
+#ifdef AW_DBGG2
+			const int busT = 240 * (int)(len / 32);   // the debug build's slow G2 bus (holly_g2dma.sv, AW_DBGG2)
+#else
 			const int busT = 52 * (int)(len / 32);
+#endif
 			expect(m + 1 >= busT && m + 1 <= busT + 4 + (int)len, "G2 done after the bus's time", m + 1, busT);
 			for (int w = 0; w < 64; w++) tick();
 			int bad = 0;

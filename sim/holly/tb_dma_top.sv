@@ -48,7 +48,11 @@ module tb_dma_top (
 		.axis('{axis0, axis1, axis2, axis3}), .gun, .gun_trig, .mouse, .mou_take, .occ_set, .occ_bus, .occ_end,
 		.m_rd(m_rd[0]), .m_we(m_we[0]), .m_addr(m_addr[0]), .m_burst(m_burst[0]), .m_wdata(m_wdata[0]), .m_be(m_be[0]),
 		.m_busy(m_busy[0]), .m_rvalid(m_rvalid[0]), .m_rdata);
-	holly_g2dma u_g2 (.clk, .rst, .start(ad_start), .adstag, .adstar, .adlen, .addir, .done(ad_done),
+	holly_g2dma u_g2 (
+`ifdef AW_DBGG2
+		.slow(1'b1),                     // run_dma.sh with DBGG2=1: the debug build's slow G2 bus
+`endif
+		.clk, .rst, .start(ad_start), .adstag, .adstar, .adlen, .addir, .done(ad_done),
 		.m_rd(m_rd[1]), .m_we(m_we[1]), .m_addr(m_addr[1]), .m_burst(m_burst[1]), .m_wdata(m_wdata[1]), .m_be(m_be[1]),
 		.m_busy(m_busy[1]), .m_rvalid(m_rvalid[1]), .m_rdata);
 	aw2d_ddrarb #(.N(2), .AW(26), .BASE(29'h400_0000)) u_arb (.clk, .rst, .wovr('0), .rdhi('0), .flush(2'b00), .quiet(),
