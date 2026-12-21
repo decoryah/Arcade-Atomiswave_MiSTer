@@ -432,7 +432,8 @@ wire [23:0] ovl_rgb = hold ? 24'd0 : gun_rgb;
 // a trackball game's two trackballs
 aw_track u_track
 (
-	.clk(clk_sys), .rst(hold | ~trk_game), .ana0(joystick_l_analog_0), .ana1(joystick_l_analog_1), .mouse(ps2_mouse),
+	.clk(clk_sys), .rst(hold | ~trk_game), .ana0(joystick_l_analog_0), .ana1(joystick_l_analog_1),
+	.dp0(joystick_0[3:0]), .dp1(joystick_1[3:0]), .mouse(ps2_mouse),
 	.ms_who(status[52:51]), .vblank(vblank), .take(trk_take), .xy0(trk_xy[0]), .xy1(trk_xy[1])
 );
 

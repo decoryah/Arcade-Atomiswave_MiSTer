@@ -8,12 +8,15 @@
 //   the mouse     for the player the OSD's "Mouse aims" gives it: X right positive, Y down positive (PS/2's Y is up
 //                 positive), as Flycast's GetMouseInput
 //   the left stick once a field, past a dead zone of 8: the deflection / 8 (up to 15 counts a field), Y down positive
+//   the d-pad or a digital stick (an arcade cabinet's) once a field while held: 4 counts a field at first, one more
+//                 every 4 fields held, up to 15 (full speed after 44 fields, about 0.75 s); added to the left stick's
 // The game takes the direction and the speed of the motion (both axes).
 `default_nettype none
 module aw_track (
     input  wire        clk,
     input  wire        rst,                 // both still
     input  wire [15:0] ana0, ana1,          // joystick_l_analog_0 / 1: { Y, X }, signed
+    input  wire  [3:0] dp0, dp1,            // joystick_0 / 1 [3:0]: { up, down, left, right }
     input  wire [24:0] mouse,               // hps_io's ps2_mouse: bit 24 toggles a packet, Y positive up
     input  wire  [1:0] ms_who,              // the mouse: 0 P1, 1 P2, 2 off
     input  wire        vblank,
@@ -21,10 +24,11 @@ module aw_track (
     output wire [31:0] xy0, xy1             // { Y, X }, each 0x200 + the motion (Flycast's mouse condition axes)
 );
     reg  [15:0] a [0:1];
+    reg   [3:0] dq [0:1];
     reg  [24:0] ms;
     reg         ms_t, vbl_l;
     always @(posedge clk) begin
-        a[0] <= ana0; a[1] <= ana1;
+        a[0] <= ana0; a[1] <= ana1; dq[0] <= dp0; dq[1] <= dp1;
         ms <= mouse; ms_t <= ms[24]; vbl_l <= vblank;
     end
     wire       ms_ev = ms[24] ^ ms_t;
@@ -48,6 +52,17 @@ module aw_track (
         end
     endfunction
 
+    // the d-pad's count a field: 4 + (fields held) / 4, at most 15; its sign by the direction (Y down positive)
+    reg   [5:0] hold [0:1];             // fields the d-pad has been held (to 44)
+    function signed [9:0] dpc(input pos, input neg, input [5:0] h);
+        reg [4:0] v;
+        begin
+            v = 5'd4 + {1'b0, h[5:2]};
+            if (v > 5'd15) v = 5'd15;
+            dpc = pos ? $signed({5'd0, v}) : neg ? -$signed({5'd0, v}) : 10'sd0;
+        end
+    endfunction
+
     reg signed [9:0] mx [0:1];
     reg signed [9:0] my [0:1];
     reg signed [9:0] dx, dy;
@@ -56,11 +71,12 @@ module aw_track (
     always @(posedge clk) begin
         for (p = 0; p < 2; p = p + 1) begin
             mg = ms_ev && ms_sel[p];
-            dx = mg ? $signed({ms[4], ms[4], ms[15:8]}) : frame ? stk(a[p][7:0]) : 10'sd0;
-            dy = mg ? -$signed({ms[5], ms[5], ms[23:16]}) : frame ? stk(a[p][15:8]) : 10'sd0;
+            dx = mg ? $signed({ms[4], ms[4], ms[15:8]}) : frame ? stk(a[p][7:0]) + dpc(dq[p][0], dq[p][1], hold[p]) : 10'sd0;
+            dy = mg ? -$signed({ms[5], ms[5], ms[23:16]}) : frame ? stk(a[p][15:8]) + dpc(dq[p][2], dq[p][3], hold[p]) : 10'sd0;
             if (rst) begin
-                mx[p] <= 10'sd0; my[p] <= 10'sd0;
+                mx[p] <= 10'sd0; my[p] <= 10'sd0; hold[p] <= 6'd0;
             end else begin
+                if (frame) hold[p] <= (dq[p] == 4'd0) ? 6'd0 : (hold[p] < 6'd44) ? hold[p] + 6'd1 : hold[p];
                 // read: what moved meanwhile (this clock's) is the next read's
                 mx[p] <= acc(take[p] ? 10'sd0 : mx[p], dx);
                 my[p] <= acc(take[p] ? 10'sd0 : my[p], dy);
