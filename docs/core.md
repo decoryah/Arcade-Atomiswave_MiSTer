@@ -184,6 +184,20 @@ one character in order, as the game's handler does); sim/inputs/tb_touch.cpp (3,
 clocks: the status sequence, X, Y, the sum, whole bursts). Not checked: the game itself with it (its title's "touch
 the screen" and its I/O TEST's X and Y are the first things to try).
 
+On the board (2026-12-21) the touch worked, but after a touch the game asked for an AW card ("insert AW card", then
+"an error has occurred") and pressing Test hung it, its music looping. At start it shows "ERROR1: the communication
+cartridge is not connected properly" (the AW-NET cartridge, which the core does not have) and goes on. Its network
+settings (20 bytes read at start by 0x8C23A4F4; the first a mask, bit 0 the AW card, bit 1 the network, the test
+menu's NETWORK PLAY) default to the mask 2. With the network on, the way to the test menu flushes the network
+library's transfers (0x8C316AA8), and one never times out: the library's clock (0x8C301120) reads the communication
+cartridge's driver (0x8C44C340), which was never opened, and returns 0 without it. The main loop then waits for a
+vertical blank count that stops. Found from main RAM dumped while hung (the stack, then the register log's PC samples
+of the 20261219 debug build). Its MRA patches three places (`mkmra.py` CART_PATCHES): the defaults' mask made 0
+(NETWORK PLAY OFF), the defaults taken at every start (so a save with the network or the card on gets them off too),
+and the clock's no-driver branch a count that runs 100 microseconds a read, so the library's timeouts pass even with
+the network off (the test menu still hung with only the first two). Checked on the MiSTercade: no card asked for,
+the play mode menu (its network play greyed out), and the Service menu opens the SYSTEM MENU.
+
 ### Trackballs (2026-12-20; not yet tried on the board)
 
 Sega Bass Fishing Challenge asks for two Dreamcast mice on Maple buses 2 and 3 (its device table at 0x8C1AD828 is

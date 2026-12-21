@@ -52,7 +52,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | The King of Fighters XI | `kofxi` | Works |
 | The Rumble Fish | `rumblef`, `rumblefp` (prototype) | Works |
 | The Rumble Fish 2 | `rumblef2`, `rumblf2p` (prototype) | Works |
-| Victory Furlong | `vfurlong` | Works, slow gameplay; its touch panel since 20261220, not yet tried on the board |
+| Victory Furlong | `vfurlong` | Works, slow gameplay; its touch panel since 20261220; since its .mra of 2026-12-21 it plays without an AW card and its test menu opens |
 | WaiWai Drive | `waidrive` | Works |
 
 **Preliminary** (in `_preliminary/`): Sega Bass Fishing Challenge (both versions). It boots and runs its attract loop.
@@ -171,7 +171,7 @@ the state names what is wrong:
 | Guilty Gear X ver. 1.5 | Small slowdowns in matches (its demo fight about 55 pictures a second at the 115.7 MHz CPU clock, 27 at its slowest; slower at the default 73.6 MHz) |
 | Knights of Valour - The Seven Spirits | The IGS logo's sound cuts out |
 | Ranger Mission | Gameplay below full speed (its 3D attract about 49 pictures a second, 30 at its slowest) |
-| Victory Furlong | Gameplay below full speed (its race about 41 pictures a second, 24 at its slowest); it is played on a touch screen (its title asks you to touch it): the touch panel is in the core since 20261220 (a pointer moved by the mouse, the stick or the d-pad; button 1 or the mouse's left button touches), not yet tried on the board |
+| Victory Furlong | Gameplay below full speed (its race about 41 pictures a second, 24 at its slowest); it is played on a touch screen (its title asks you to touch it): the touch panel is in the core since 20261220 (a pointer moved by the mouse, the stick or the d-pad; button 1 or the mouse's left button touches). Its .mra (2026-12-21) turns its network play off: it asked for an AW card before a game and its test menu hung without the network cartridge |
 
 Known in every game for now:
 

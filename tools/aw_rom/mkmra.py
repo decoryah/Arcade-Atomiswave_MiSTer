@@ -223,6 +223,22 @@ CART_PATCHES = {
             [w for v in SS_DEFAULT for w in (v & 0xFFFF, v >> 16)] +    # 0x8C028FB4: the default dot, line
             [0x0009] * 3),
     ],
+    # Victory Furlong's network settings (20 bytes; the first a mask, bit 0 the AW card, bit 1 the network: the test
+    # menu's NETWORK PLAY) asked for an AW card before a game, and its test menu hung (the owner, 2026-12-21): with
+    # the network bit its network library (0x8C316AA8) retries a transfer whose timeout never passes, as its clock
+    # (0x8C301120) reads 0 without the communication cartridge's driver (0x8C44C340, never opened: "ERROR1" at
+    # start). Its start (0x8C23A4F4) reads the settings and fills in the defaults (0x8C23A794) only when they are
+    # blank, the mask 2: the defaults' mask made 0 (NETWORK PLAY OFF) and taken at every start, so that a save
+    # with the network or the card on gets them off too. The test menu still hung with the network off (the
+    # library's transfers are flushed on the way there): the clock's no-driver branch made a count that runs 100
+    # microseconds a read (0x8C3C6A90, the driver's cached time, else unused), so the library's timeouts pass
+    'vfurlong': [
+        (_at(0x100, 0x8C23A58C), [0xE501]),            # mov #0,r5 -> mov #1,r5: the defaults whatever was read
+        (_at(0x100, 0x8C23A7C0), [0xE200]),            # mov #2,r2 -> mov #0,r2: the defaults' mask
+        (_at(0x100, 0x8C30112E), [
+            0xD211, 0x6022, 0x7064,                     # mov.l @(8C301174),r2 (8C3C6A90); mov.l @r2,r0; add #100,r0
+            0xA011, 0x2202]),                           # bra 8C30115A (r0 = it, the return); mov.l r0,@r2
+    ],
 }
 
 
