@@ -25,9 +25,10 @@ the .nvm just loaded was wiped: no settings or scores kept. The `bf` at 0x7B0 ma
 the same-cartridge path, as a MAME machine does from its second boot on (MiSTer keeps an .nvm per game, so a new
 game's SRAM is the core's clear, all zero, which is what the BIOS's clear leaves).
 
-Two games' cartridges carry patches the same way (CART_PATCHES, 2026-12-16), encrypted for their place with
-awcrypt.py: Extreme Hunting 2 past its network-board check (Flycast's patches), and Sports Shooting USA's gun tables
-when its own calibration has not been done.
+Some games' cartridges carry patches the same way (CART_PATCHES, 2026-12-16), encrypted for their place with
+awcrypt.py: Extreme Hunting 2 past its network-board check (Flycast's patches), Sports Shooting USA's gun tables
+when its own calibration has not been done, Victory Furlong's network play off, and Fist of the North Star's
+texture decompressors made faster (fotns_dec.py).
 
 mkmra.py --check <MAME ROM dir> <game> <image.aw>: loads the game's .mra as Main_MiSTer would (in Python) and compares
 every byte written with an image mkgame.py made.
@@ -42,6 +43,7 @@ import zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mkgame import GAMES, BIOS, PARENT  # noqa: E402
 from awcrypt import encrypt  # noqa: E402
+import fotns_dec  # noqa: E402
 
 NAMES = {
     'anmlbskt': 'Animal Basket', 'ggisuka': 'Guilty Gear Isuka', 'kofnw': 'The King of Fighters NeoWave',
@@ -239,6 +241,12 @@ CART_PATCHES = {
             0xD211, 0x6022, 0x7064,                     # mov.l @(8C301174),r2 (8C3C6A90); mov.l @r2,r0; add #100,r0
             0xA011, 0x2202]),                           # bra 8C30115A (r0 = it, the return); mov.l r0,@r2
     ],
+    # Fist of the North Star unpacks textures for its intro with two routines (0x8C010598 16-bit, 0x8C010B98 8-bit)
+    # that keep every variable in memory: 2.3 fields of CPU in one go every 11 fields or so at 115.7 MHz, so those
+    # pictures took three fields or more, the intro ran 4.7 s long and its title song ended early and started again
+    # (2026-12-22). Both rewritten in their own places, the same results bit for bit and 2.7 times faster in the
+    # core's clocks (fotns_dec.py)
+    'fotns': [(_at(0x100, at), words) for at, words in fotns_dec.patches()],
 }
 
 
