@@ -176,8 +176,8 @@ the state names what is wrong:
 Known in every game for now:
 
 * The renderer does not draw the PowerVR2's shadows (modifier volumes) yet. Faster Than Speed shows it most: its cars
-  have no shadows. Shadows are also used by Dolphin Blue, Extreme Hunting 1 and 2, Maximum Speed and Sports Shooting
-  USA. Its fog is drawn since build 20261220 (fog by the table, the kind the games use: Faster Than Speed's haze, Sega
+  have no shadows. Shadows are also used by Dolphin Blue, Extreme Hunting 1 and 2, Maximum Speed, Sega Bass Fishing
+  Challenge and Sports Shooting USA. Its fog is drawn since build 20261220 (fog by the table, the kind the games use: Faster Than Speed's haze, Sega
   Bass Fishing Challenge's lake, Knights of Valour's distant hills, Dolphin Blue and others).
 * The sound lacks the AICA's DSP effects (reverb, echo).
 * MiSTer's audio filter setting does nothing in this core: the filter is left out to make room on the FPGA. The core's
