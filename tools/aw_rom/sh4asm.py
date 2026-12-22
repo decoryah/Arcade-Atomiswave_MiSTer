@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """sh4asm.py: a small SH-4 assembler for cartridge code patches (2026-12-22). The integer instructions the patches use,
-and the single-precision FPU's (fr0-fr15, fpul; FPSCR.SZ = 0 moves), little endian, two passes. A source is lines of
-`label:`, an instruction, `.align 4`, `.org <address>` (nops up to it), `.word` or `.long <number|label>`; `;`
-starts a comment. Registers r0-r15; immediates in C syntax (#-1, #0x1F); PC-relative operands are labels:
-`mov.l @(lit,pc),r1`, `mova @(tab,pc),r0`, `bra loop`.
+and the single-precision FPU's (fr0-fr15, fv0-fv12 for fipr, fpul; FPSCR.SZ = 0 moves), little endian, two passes. A
+source is lines of `label:`, an instruction, `.align 4`, `.org <address>` (nops up to it), `.word` or `.long
+<number|label>`; `;` starts a comment. Registers r0-r15; immediates in C syntax (#-1, #0x1F); PC-relative operands are
+labels: `mov.l @(lit,pc),r1`, `mova @(tab,pc),r0`, `bra loop`.
 
     words = assemble(source, origin)   # a list of 16-bit words from address origin (even)
     words = assemble(source, origin, {'name': address})   # with labels outside the source
@@ -69,6 +69,9 @@ def _fpu(op, a):
     if op == 'flds' and a[1] == 'fpul': return 0xF01D | (_fr(a[0]) << 8)
     if op == 'fsts' and a[0] == 'fpul': return 0xF00D | (_fr(a[1]) << 8)
     if op == 'fmac': return 0xF00E | (_fr(a[2]) << 8) | (_fr(a[1]) << 4)
+    if op == 'fipr':                    # FIPR FVm,FVn: FR(n+3) = FVm . FVn
+        m, n = (re.fullmatch(r'fv(0|4|8|12)', x.strip()) for x in a)
+        return 0xF0ED | (int(n.group(1)) // 4 << 10) | (int(m.group(1)) // 4 << 8)
     if op == 'lds' and a[1] == 'fpul': return 0x405A | (_reg(a[0]) << 8)
     if op == 'sts' and a[0] == 'fpul': return 0x005A | (_reg(a[1]) << 8)
     if op == 'fmov' and re.fullmatch(FR, a[0]) and re.fullmatch(FR, a[1]): return 0xF00C | (_fr(a[1]) << 8) | (_fr(a[0]) << 4)
@@ -178,10 +181,15 @@ def assemble(src, origin, known=None):
     return assemble_labels(src, origin, known)[0]
 
 
-def assemble_labels(src, origin, known=None):
+def labels_of(src, origin):
+    """the source's labels placed from origin, without encoding (for sources that branch into each other)"""
+    return assemble_labels(src, origin, None, rounds=1)[1]
+
+
+def assemble_labels(src, origin, known=None, rounds=2):
     """(the words, the labels: known's and the source's)"""
     items = list(_lines(src))
-    for rnd in range(2):
+    for rnd in range(rounds):
         labels = dict(known or {}) if rnd == 0 else labels
         pc = origin; out = []
         for kind, s in items:
