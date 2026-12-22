@@ -171,15 +171,14 @@ the state names what is wrong:
 | Guilty Gear X ver. 1.5 | Small slowdowns in matches (its demo fight about 55 pictures a second at the 115.7 MHz CPU clock, 27 at its slowest; slower at the default 73.6 MHz) |
 | Knights of Valour - The Seven Spirits | The IGS logo's sound cuts out |
 | Ranger Mission | Gameplay below full speed (its 3D attract about 49 pictures a second, 30 at its slowest) |
-| Victory Furlong | Gameplay below full speed (its race about 41 pictures a second, 24 at its slowest); it is played on a touch screen (its title asks you to touch it): the touch panel is in the core since 20261220 (a pointer moved by the mouse, the stick or the d-pad; button 1 or the mouse's left button touches). Its .mra (2026-12-21) turns its network play off: it asked for an AW card before a game and its test menu hung without the network cartridge |
+| Victory Furlong | Gameplay below full speed (its race about 15 pictures a second where the arcade board makes 60, measured on the board on 2026-12-19); it is played on a touch screen (its title asks you to touch it): the touch panel is in the core since 20261220 (a pointer moved by the mouse, the stick or the d-pad; button 1 or the mouse's left button touches). Its .mra (2026-12-21) turns its network play off: it asked for an AW card before a game and its test menu hung without the network cartridge |
 
 Known in every game for now:
 
-* The renderer does not draw the PowerVR2's fog or its shadows (modifier volumes) yet. Faster Than Speed shows it most:
-  its distance lacks the haze and its cars have no shadows. Shadows are also used by Dolphin Blue, Extreme Hunting 1 and
-  2, Maximum Speed and Sports Shooting USA; fog by Dolphin Blue, Sushi Bar, Dirty Pigskin Football, Ranger Mission, Sega
-  Bass Fishing Challenge, Extreme Hunting, Knights of Valour (its distant hills' haze), Maximum Speed and Sports Shooting
-  USA, and a little by a few others. How much of it shows in those games is not measured yet.
+* The renderer does not draw the PowerVR2's shadows (modifier volumes) yet. Faster Than Speed shows it most: its cars
+  have no shadows. Shadows are also used by Dolphin Blue, Extreme Hunting 1 and 2, Maximum Speed and Sports Shooting
+  USA. Its fog is drawn since build 20261220 (fog by the table, the kind the games use: Faster Than Speed's haze, Sega
+  Bass Fishing Challenge's lake, Knights of Valour's distant hills, Dolphin Blue and others).
 * The sound lacks the AICA's DSP effects (reverb, echo).
 * MiSTer's audio filter setting does nothing in this core: the filter is left out to make room on the FPGA. The core's
   sound is 18 dB below Flycast's level, so the games' loudest scenes (the fighting games' hits) do not clip.
