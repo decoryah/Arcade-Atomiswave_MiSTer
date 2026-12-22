@@ -27,8 +27,9 @@ game's SRAM is the core's clear, all zero, which is what the BIOS's clear leaves
 
 Some games' cartridges carry patches the same way (CART_PATCHES, 2026-12-16), encrypted for their place with
 awcrypt.py: Extreme Hunting 2 past its network-board check (Flycast's patches), Sports Shooting USA's gun tables
-when its own calibration has not been done, Victory Furlong's network play off, and Fist of the North Star's
-texture decompressors made faster (fotns_dec.py).
+when its own calibration has not been done, Victory Furlong's network play off, Fist of the North Star's
+texture decompressors made faster (fotns_dec.py) and Dolphin Blue's triangle-strip routine made faster
+(dolphin_vtx.py).
 
 mkmra.py --check <MAME ROM dir> <game> <image.aw>: loads the game's .mra as Main_MiSTer would (in Python) and compares
 every byte written with an image mkgame.py made.
@@ -43,6 +44,7 @@ import zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mkgame import GAMES, BIOS, PARENT  # noqa: E402
 from awcrypt import encrypt  # noqa: E402
+import dolphin_vtx  # noqa: E402
 import fotns_dec  # noqa: E402
 
 NAMES = {
@@ -247,6 +249,10 @@ CART_PATCHES = {
     # (2026-12-22). Both rewritten in their own places, the same results bit for bit and 2.7 times faster in the
     # core's clocks (fotns_dec.py)
     'fotns': [(_at(0x100, at), words) for at, words in fotns_dec.patches()],
+    # Dolphin Blue sends its 3D models' triangle strips with a routine (0x8C31AB58) that takes about 100 of the
+    # core's clocks a triangle: pair moves after FSCHG, and a branch waiting for T after each of six depth compares.
+    # Rewritten in its place, the same results bit for bit (2026-12-22, dolphin_vtx.py)
+    'dolphin': [(_at(0x100, at), words) for at, words in dolphin_vtx.patches()],
 }
 
 

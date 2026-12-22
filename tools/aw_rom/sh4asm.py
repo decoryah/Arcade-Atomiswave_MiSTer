@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """sh4asm.py: a small SH-4 assembler for cartridge code patches (2026-12-22). The integer instructions the patches use,
-little endian, two passes. A source is lines of `label:`, an instruction, `.align 4` or `.long <number|label>`;
-`;` starts a comment. Registers r0-r15; immediates in C syntax (#-1, #0x1F); PC-relative operands are labels:
+and the single-precision FPU's (fr0-fr15, fpul; FPSCR.SZ = 0 moves), little endian, two passes. A source is lines of
+`label:`, an instruction, `.align 4`, `.org <address>` (nops up to it), `.word` or `.long <number|label>`; `;`
+starts a comment. Registers r0-r15; immediates in C syntax (#-1, #0x1F); PC-relative operands are labels:
 `mov.l @(lit,pc),r1`, `mova @(tab,pc),r0`, `bra loop`.
 
     words = assemble(source, origin)   # a list of 16-bit words from address origin (even)
+    words = assemble(source, origin, {'name': address})   # with labels outside the source
 """
 import re
 
@@ -45,8 +47,50 @@ BR8 = {'bt': 0x8900, 'bf': 0x8B00, 'bt/s': 0x8D00, 'bf/s': 0x8F00}
 IMM0 = {'tst': 0xC800, 'and': 0xC900, 'xor': 0xCA00, 'or': 0xCB00, 'cmp/eq': 0x8800}
 
 
+FR = r'fr(1[0-5]|[0-9])'
+FRR = {'fadd': 0xF000, 'fsub': 0xF001, 'fmul': 0xF002, 'fdiv': 0xF003, 'fcmp/eq': 0xF004, 'fcmp/gt': 0xF005}
+FONE = {'fldi0': 0xF08D, 'fldi1': 0xF09D, 'fneg': 0xF04D, 'fabs': 0xF05D, 'fsqrt': 0xF06D}
+
+
+def _fr(s):
+    m = re.fullmatch(FR, s.strip())
+    if not m:
+        raise ValueError('not an FPU register: ' + s)
+    return int(m.group(1))
+
+
+def _fpu(op, a):
+    """the FPU forms, or None"""
+    if op in FRR: return FRR[op] | (_fr(a[1]) << 8) | (_fr(a[0]) << 4)
+    if op in FONE: return FONE[op] | (_fr(a[0]) << 8)
+    if op == 'fschg': return 0xF3FD
+    if op == 'float' and a[0] == 'fpul': return 0xF02D | (_fr(a[1]) << 8)
+    if op == 'ftrc' and a[1] == 'fpul': return 0xF03D | (_fr(a[0]) << 8)
+    if op == 'flds' and a[1] == 'fpul': return 0xF01D | (_fr(a[0]) << 8)
+    if op == 'fsts' and a[0] == 'fpul': return 0xF00D | (_fr(a[1]) << 8)
+    if op == 'fmac': return 0xF00E | (_fr(a[2]) << 8) | (_fr(a[1]) << 4)
+    if op == 'lds' and a[1] == 'fpul': return 0x405A | (_reg(a[0]) << 8)
+    if op == 'sts' and a[0] == 'fpul': return 0x005A | (_reg(a[1]) << 8)
+    if op == 'fmov' and re.fullmatch(FR, a[0]) and re.fullmatch(FR, a[1]): return 0xF00C | (_fr(a[1]) << 8) | (_fr(a[0]) << 4)
+    if op == 'fmov.s':
+        m = re.fullmatch(r'@\(r0,' + R + r'\)', a[0])
+        if m: return 0xF006 | (_fr(a[1]) << 8) | (int(m.group(1)) << 4)
+        m = re.fullmatch(r'@\(r0,' + R + r'\)', a[1])
+        if m: return 0xF007 | (int(m.group(1)) << 8) | (_fr(a[0]) << 4)
+        m = re.fullmatch('@' + R + r'(\+?)', a[0])
+        if m: return (0xF009 if m.group(2) else 0xF008) | (_fr(a[1]) << 8) | (int(m.group(1)) << 4)
+        m = re.fullmatch('@(-?)' + R, a[1])
+        if m: return (0xF00B if m.group(1) else 0xF00A) | (int(m.group(2)) << 8) | (_fr(a[0]) << 4)
+    return None
+
+
 def _encode(op, args, pc, labels):
     a = [x.strip() for x in re.split(r',(?![^(]*\))', args)] if args else []
+    f = _fpu(op, a)
+    if f is not None: return f
+    if op == 'pref': return 0x0083 | (int(re.fullmatch('@' + R, a[0]).group(1)) << 8)
+    if op == 'movt': return 0x0029 | (_reg(a[0]) << 8)
+    if op == 'shld': return 0x400D | (_reg(a[1]) << 8) | (_reg(a[0]) << 4)
     if op == 'nop': return 0x0009
     if op == 'rts': return 0x000B
     if op in ('bra', 'bsr'):
@@ -129,16 +173,27 @@ def _lines(src):
             yield ('ins', s); s = ''
 
 
-def assemble(src, origin):
-    """the words of src placed from origin"""
+def assemble(src, origin, known=None):
+    """the words of src placed from origin; known: labels outside it ({name: address})"""
+    return assemble_labels(src, origin, known)[0]
+
+
+def assemble_labels(src, origin, known=None):
+    """(the words, the labels: known's and the source's)"""
     items = list(_lines(src))
     for rnd in range(2):
-        labels = {} if rnd == 0 else labels
+        labels = dict(known or {}) if rnd == 0 else labels
         pc = origin; out = []
         for kind, s in items:
             if kind == 'label':
                 labels[s] = pc; continue
             op, _, args = s.partition(' ')
+            if op == '.org':                   # pad with nops up to an address
+                n = _imm(args)
+                if n < pc: raise ValueError('.org %X: already at %X' % (n, pc))
+                while pc < n:
+                    out.append(0x0009); pc += 2
+                continue
             if op == '.align':
                 n = int(args)
                 while pc % n:
@@ -150,4 +205,4 @@ def assemble(src, origin):
             if op == '.word':
                 out.append(_imm(args, labels) & 0xFFFF); pc += 2; continue
             out.append(0 if rnd == 0 else _encode(op, args.replace(' ', ''), pc, labels)); pc += 2
-    return out
+    return out, labels
