@@ -93,12 +93,22 @@ module aica_dsp (
 	logic [7:0]  mems_lo [0:31];
 	logic [15:0] mems_hi [0:31];
 	wire  [6:0]  mpro_row = cpu_off[10:4] ^ 7'h40;          // (offset - 0x3400) >> 4
+	// MPRO cleared after a reset, a row a clock, the DSP not started meanwhile (2026-12-23): its block RAMs kept the
+	// program through MiSTer's reset while RBP went back to 0, so the old program's ring buffer writes landed on the
+	// sound driver at the start of sound RAM as the game loaded it again (The King of Fighters XI stayed black after
+	// the Sammy logo, its driver's timer count never moving). A load starts with it all zero; a reset now does too.
+	logic [7:0]  mp_clr;                // the row being cleared (128: done)
+	wire         mp_cl = !mp_clr[7];
+	wire  [6:0]  mp_wa = mp_cl ? mp_clr[6:0] : mpro_row;
+	wire  [15:0] mp_wd = mp_cl ? 16'd0 : cpu_wdata;
 	always_ff @(posedge clk) begin
 		mpro_q <= {mpro3[ip_ra], mpro2[ip_ra], mpro1[ip_ra], mpro0[ip_ra]};
-		if (mpro_we && cpu_off[3:2] == 2'd0) mpro0[mpro_row] <= cpu_wdata;
-		if (mpro_we && cpu_off[3:2] == 2'd1) mpro1[mpro_row] <= cpu_wdata;
-		if (mpro_we && cpu_off[3:2] == 2'd2) mpro2[mpro_row] <= cpu_wdata;
-		if (mpro_we && cpu_off[3:2] == 2'd3) mpro3[mpro_row] <= cpu_wdata;
+		if (mp_cl || (mpro_we && cpu_off[3:2] == 2'd0)) mpro0[mp_wa] <= mp_wd;
+		if (mp_cl || (mpro_we && cpu_off[3:2] == 2'd1)) mpro1[mp_wa] <= mp_wd;
+		if (mp_cl || (mpro_we && cpu_off[3:2] == 2'd2)) mpro2[mp_wa] <= mp_wd;
+		if (mp_cl || (mpro_we && cpu_off[3:2] == 2'd3)) mpro3[mp_wa] <= mp_wd;
+		if (mp_cl) mp_clr <= mp_clr + 8'd1;
+		if (rst) mp_clr <= 8'd0;
 		coef_q <= coef_m[cf_ra];
 		if (coef_we) coef_m[cpu_off[8:2]] <= cpu_wdata[15:3];
 		ma_q <= madrs_m[ma_ra];
@@ -272,8 +282,8 @@ module aica_dsp (
 		if (ram_ack) wt <= 1'b0;
 		if (mem_go) wt <= 1'b1;
 		// a pass that outlasts a sample (its sound RAM steps waiting long for DDR3) delays the next instead of losing it
-		if (go && run) pend <= 1'b1;
-		if ((go || pend) && !run) begin run <= 1'b1; pend <= 1'b0; step <= 7'd0; t <= 2'd0; end
+		if (go && (run || mp_cl)) pend <= 1'b1;
+		if ((go || pend) && !run && !mp_cl) begin run <= 1'b1; pend <= 1'b0; step <= 7'd0; t <= 2'd0; end
 		if (ce) begin
 			t <= t + 2'd1;
 			case (t)

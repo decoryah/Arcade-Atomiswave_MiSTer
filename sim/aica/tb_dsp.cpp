@@ -112,6 +112,28 @@ static bool buffersSame(long n) {
     return true;
 }
 
+// a reset after a program ran: MPRO reads 0 and samples make no memory steps (2026-12-23: the old program's ring buffer
+// writes, RBP back at 0, landed on The King of Fighters XI's sound driver as it loaded again after an OSD reset)
+static int resetCheck() {
+    top->cpu_en = 0; top->rbpl = 0;
+    top->rst = 1; tick(); tick(); top->rst = 0; tick();
+    long steps = 0;
+    top->go = 1; tick(); top->go = 0;          // a sample during the clear: run after it
+    for (int i = 0; i < 140; i++) { if (top->ram_req) steps++; tick(); }
+    for (int n = 0; n < 4; n++) {
+        top->cpu_en = 0; top->go = 1; tick(); top->go = 0;
+        while (top->busy || top->ram_req) {
+            if (top->ram_req) { steps++; top->ram_ack = 1; }
+            tick();
+            top->ram_ack = 0;
+        }
+    }
+    int bad = 0;
+    for (int s = 0; s < 128; s++) for (int j = 0; j < 4; j++) if (cpuRead(0x3400 + 16 * s + 4 * j)) bad++;
+    printf("reset: %d MPRO words not 0, %ld memory steps in 5 samples after it: %s\n", bad, steps, bad || steps ? "FAIL" : "ok");
+    return bad || steps ? 1 : 0;
+}
+
 static int runRandom(long samples) {
     ramR.assign(0x200000, 0);
     for (auto& b : ramR) b = (uint8_t)rnd();
@@ -225,7 +247,9 @@ int main(int argc, char **argv) {
     top->clk = 0; top->rst = 1; top->go = 0; top->cpu_en = 0; top->cpu_we = 0; top->ram_ack = 0; top->rbpl = 0;
     for (int i = 0; i < 4; i++) tick();
     top->rst = 0; tick();
-    const int r = trace ? runTrace(trace, samples) : runRandom(samples < 0 ? 20000 : samples);
+    for (int i = 0; i < 130; i++) tick();     // MPRO cleared after the reset, a row a clock
+    int r = trace ? runTrace(trace, samples) : runRandom(samples < 0 ? 20000 : samples);
+    if (!trace && !levelsOnly) r |= resetCheck();
     delete top;
     return r;
 }
