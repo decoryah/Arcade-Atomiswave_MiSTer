@@ -250,6 +250,7 @@ module aw_sys
 	logic [2:0]  rdev;
 	always_ff @(posedge clk) for (int k = 0; k < 7; k++) if (r_req[k]) rdev <= 3'(k);
 	assign r_ack = |ack;
+	logic [63:0] aica_dbg;              // the AICA's state (aica_top dbg; a debug build samples the ARM's from it)
 `ifdef AW_DBGLOG
 	// at each vertical blank the CPU side's counters (its clocks, instructions retired, the second-level cache's
 	// events) are taken over and logged as seven records at addresses FFFF01 to FFFF07, written as writes
@@ -329,12 +330,19 @@ module aw_sys
 	logic [15:0] pcs_n;
 	logic        pcs_due;
 	wire         pcs_st = pcs_due && !r_ack && !dl_st;
+	// and as often, half way between, the sound CPU's: FFFF21 {ARMRST, FIQ, a request, a fetch, the memory engine's
+	// state, the address} (aica_top dbg)
+	logic        arms_due;
+	wire         arms_st = arms_due && !r_ack && !dl_st && !pcs_st;
+	wire  [31:0] arms_d = {aica_dbg[59], aica_dbg[44], aica_dbg[47], aica_dbg[46], aica_dbg[55:52], aica_dbg[39:16]};
 	always_ff @(posedge clk)
 	begin
 		pcs_n <= (pcs_n == 16'd42187) ? 16'd0 : pcs_n + 16'd1;
 		if (pcs_n == 16'd0) pcs_due <= 1'b1;
 		else if (pcs_st) pcs_due <= 1'b0;
-		if (rst_core) pcs_due <= 1'b0;
+		if (pcs_n == 16'd21093) arms_due <= 1'b1;
+		else if (arms_st) arms_due <= 1'b0;
+		if (rst_core) begin pcs_due <= 1'b0; arms_due <= 1'b0; end
 	end
 	// FFFF11..FFFF14: the renderer's state word (holly_pvr dbg, high first), FFFF15: the texture copy's (vram_snap dbg)
 	wire  [31:0] dl_d = (dsx == 5'd8) ? dn_smp : (dsx == 5'd9) ? dn_pass : (dsx == 5'd22) ? dn_aacc :
@@ -349,9 +357,9 @@ module aw_sys
 		.ev_addr(audio_tick ? 24'hA0D10 : {19'h7FFF8, dsx}),
 		.ev_data(audio_tick ? {audio_l, audio_r} : dl_d),
 `else
-	dbg_log u_dbglog (.clk, .rst(rst_core), .ev(r_ack || dl_st || pcs_st), .ev_we(r_ack ? r_we : 1'b1),
-		.ev_addr(r_ack ? r_addr[23:0] : dl_st ? {19'h7FFF8, dsx} : 24'hFFFF20),
-		.ev_data(r_ack ? (r_we ? r_wdata : r_rdata) : dl_st ? dl_d : pc_s2),
+	dbg_log u_dbglog (.clk, .rst(rst_core), .ev(r_ack || dl_st || pcs_st || arms_st), .ev_we(r_ack ? r_we : 1'b1),
+		.ev_addr(r_ack ? r_addr[23:0] : dl_st ? {19'h7FFF8, dsx} : pcs_st ? 24'hFFFF20 : 24'hFFFF21),
+		.ev_data(r_ack ? (r_we ? r_wdata : r_rdata) : dl_st ? dl_d : pcs_st ? pc_s2 : arms_d),
 `endif
 		.vblank, .m_rd(m_rd[15]), .m_we(m_we[15]), .m_addr(m_addr[15]), .m_burst(m_burst[15]), .m_wdata(m_wdata[15]),
 		.m_be(m_be[15]), .m_busy(m_busy[15]));
@@ -464,7 +472,6 @@ module aw_sys
 	);
 
 	// the AICA
-	logic [63:0] aica_dbg;
 `ifdef AW_SND_SDRAM
 	logic        sn_vreq, sn_vbyte, sn_vack, sn_areq, sn_awe, sn_an4, sn_aack;
 	logic [20:0] sn_vaddr;
