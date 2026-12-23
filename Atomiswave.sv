@@ -328,14 +328,22 @@ function automatic [15:0] whlpad(input [15:0] p);
 endfunction
 // A trackball game: the mouse's left and right buttons are buttons 1 and 2 of the player it moves (Rotate Left / Right
 // in Sega Bass Fishing Challenge), so a mouse alone plays
+// Its cabinet has a trackball and four buttons and no stick: the d-pad and the sticks roll the trackball (aw_track.sv)
+// and are not the controller's directions; buttons 3 and 4 are its left and right point (Change spot). The game takes
+// any controller input in its menus as the choice made (Flycast: UP, DOWN, LEFT, RIGHT, BTN0, BTN1 all chose the first
+// option), and moves their cursor by the trackball only (the owner's report, 2026-12-23: the stick chose at once).
+function automatic [15:0] trkpad(input [15:0] p);
+	trkpad = {p[15:11], 1'b0, p[9:8], p[10], p[0], 2'b00, p[3:1], 1'b0};
+endfunction
 wire  [1:0] trk_btn [0:1];
 assign trk_btn[0] = (trk_game && status[52:51] == 2'd0) ? ps2_mouse[1:0] : 2'b00;
 assign trk_btn[1] = (trk_game && status[52:51] == 2'd1) ? ps2_mouse[1:0] : 2'b00;
 // A touch-panel game: button 1 is the touch (aw_touch.sv), and nothing on the controller
 assign pad[0] = (gun_game ? gunpad(awpad(joystick_0), gun_pump[0]) : whl_game ? whlpad(awpad(joystick_0))
-                : tch_game ? (awpad(joystick_0) & ~16'h0004) : awpad(joystick_0))
+                : tch_game ? (awpad(joystick_0) & ~16'h0004) : trk_game ? trkpad(awpad(joystick_0)) : awpad(joystick_0))
               | {13'd0, trk_btn[0][0], trk_btn[0][1], 1'b0} | ((svc_n != 25'd0) ? 16'h4000 : 16'h0000);
-assign pad[1] = (gun_game ? gunpad(awpad(joystick_1), gun_pump[1]) : whl_game ? whlpad(awpad(joystick_1)) : awpad(joystick_1))
+assign pad[1] = (gun_game ? gunpad(awpad(joystick_1), gun_pump[1]) : whl_game ? whlpad(awpad(joystick_1))
+                : trk_game ? trkpad(awpad(joystick_1)) : awpad(joystick_1))
               | {13'd0, trk_btn[1][0], trk_btn[1][1], 1'b0};
 assign pad[2] = awpad(joystick_2);
 assign pad[3] = awpad(joystick_3);

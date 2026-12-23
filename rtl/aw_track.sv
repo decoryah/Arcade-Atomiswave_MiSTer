@@ -10,6 +10,7 @@
 //   the left stick once a field, past a dead zone of 8: the deflection / 8 (up to 15 counts a field), Y down positive
 //   the d-pad or a digital stick (an arcade cabinet's) once a field while held: 4 counts a field at first, one more
 //                 every 4 fields held, up to 15 (full speed after 44 fields, about 0.75 s); added to the left stick's
+//                 (Atomiswave.sv gives the game no controller directions: its cabinet has none, see trkpad)
 // The game takes the direction and the speed of the motion (both axes).
 `default_nettype none
 module aw_track (

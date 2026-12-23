@@ -117,7 +117,7 @@ BUTTONS = {
     'rumblef':  (('Light Punch', 'Strong Punch', 'Dodge', 'Light Kick', 'Strong Kick'), FIGHT5),
     'rumblef2': (('Light Punch', 'Strong Punch', 'Dodge', 'Light Kick', 'Strong Kick'), FIGHT5),
     'samsptk':  (('Light Slash', 'Medium Slash', 'Heavy Slash', 'Kick', 'Special'), ('Y', 'X', 'A', 'B', 'R')),
-    'basschal': (('Rotate Left', 'Rotate Right'), ('Y', 'A')),
+    'basschal': (('Rotate Left', 'Rotate Right', 'Spot Left', 'Spot Right'), ('Y', 'A', 'L', 'R')),
     'xtrmhunt': (('Trigger', 'Pump'), ('A', 'B')), 'xtrmhnt2': (('Trigger', 'Pump'), ('A', 'B')),
     'rangrmsn': (('Trigger', 'Pump'), ('A', 'B')), 'claychal': (('Trigger', 'Pump'), ('A', 'B')),
     'sprtshot': (('Trigger', 'Pump'), ('A', 'B')), 'ftspeed': (('Boost', 'Gas', 'Brake'), ('Y', 'A', 'B')),

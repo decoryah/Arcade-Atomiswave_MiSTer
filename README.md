@@ -225,8 +225,10 @@ The gun, paddle and driving games' controllers (new in 20261213):
 * **Touch panel** (Victory Furlong, since 20261220): player 1's crosshair is the pointer, moved as a gun's aim (the
   mouse, the left stick or the d-pad); button 1 or the mouse's left button touches the screen where it points.
 * **Trackballs** (Sega Bass Fishing Challenge, since 20261220): the mouse (for the player the **Mouse aims** line gives
-  it; its left and right buttons are Rotate Left and Right) or the left stick (the further it is pushed, the faster the
-  ball rolls). The d-pad stays the game's move to the left or right point.
+  it; its left and right buttons are Rotate Left and Right), the left stick (the further it is pushed, the faster the
+  ball rolls) or the d-pad / a digital stick (faster the longer it is held). The ball moves the menus' cursor and casts
+  (up and down); across, it picks the lure. As on the game's cabinet, which has no stick, the directions go to the
+  ball only: buttons 1 and 2 rotate the angler, buttons 3 and 4 change the spot (any of them makes a menu's choice).
 * **Wheel and pedals** (Faster Than Speed, Maximum Speed): the left stick or the d-pad steers; buttons are the
   accelerator and the brake. On its first start (no saved memory yet) the game opens its controller setting screen,
   which records how far the wheel and the pedals go: hold the stick or the d-pad all the way left, then all the way
