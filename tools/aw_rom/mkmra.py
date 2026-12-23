@@ -29,8 +29,8 @@ Some games' cartridges carry patches the same way (CART_PATCHES, 2026-12-16), en
 awcrypt.py: Extreme Hunting 2 past its network-board check (Flycast's patches), Sports Shooting USA's gun tables
 when its own calibration has not been done, Victory Furlong's network play off, Fist of the North Star's
 texture decompressors made faster (fotns_dec.py), Dolphin Blue's triangle-strip routines and clipper made faster
-(dolphin_vtx.py, dolphin_twin.py, dolphin_clip.py) and Knights of Valour's vertex lighting and colour packing made
-faster (kov_light.py).
+(dolphin_vtx.py, dolphin_twin.py, dolphin_clip.py) and Knights of Valour's vertex lighting, colour packing and lit
+strip senders made faster (kov_light.py, kov_send.py).
 
 mkmra.py --check <MAME ROM dir> <game> <image.aw>: loads the game's .mra as Main_MiSTer would (in Python) and compares
 every byte written with an image mkgame.py made.
@@ -49,6 +49,7 @@ import dolphin_vtx  # noqa: E402
 import dolphin_twin  # noqa: E402
 import dolphin_clip  # noqa: E402
 import kov_light  # noqa: E402
+import kov_send  # noqa: E402
 import fotns_dec  # noqa: E402
 
 NAMES = {
@@ -263,8 +264,10 @@ CART_PATCHES = {
     # Knights of Valour lights its 3D vertices (0x8C22C23C, its directional light 0x8C22BEB4) and packs their colours
     # (0x8C2B1970) in about 616 of the core's clocks a vertex: in the IGS logo two thirds of the CPU, so the logo took
     # 3 fields a step instead of 2 and its sounds and music came late. Rewritten in their places, the same results bit
-    # for bit, in about 429 clocks (2026-12-22, kov_light.py)
-    'kov7sprt': [(_at(0x100, at), words) for at, words in kov_light.patches()],
+    # for bit, in about 429 clocks (2026-12-22, kov_light.py). Its two lit strip senders (0x8C27EF78, 0x8C2711DC),
+    # compiled without optimisation, the same way (2026-12-23, kov_send.py): the logo's second part still took a
+    # little over 2 fields of work a step
+    'kov7sprt': [(_at(0x100, at), words) for at, words in kov_light.patches() + kov_send.patches()],
 }
 
 
