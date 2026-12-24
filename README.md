@@ -1,6 +1,6 @@
 # Sammy Atomiswave for MiSTer
 
-> **Work in progress.** This is an early release of a core that is still being developed: 28 games play, ten of them
+> **Work in progress.** This is an early release of a core that is still being developed: 28 games play, nine of them
 > with known faults (below). Four unreleased prototypes play too, built by a converter
 > from their Dreamcast ports and your own sets (below). **Only direct video (DV1) and the analogue output
 > to a 15 kHz CRT are supported at this point**: the core puts out 480i or 240p at 15 kHz and has no HDMI scaler. An
@@ -16,8 +16,8 @@ loading the ROMs, the controllers), and no external GPU or add-on processor boar
 Sammy's Atomiswave (2003-2009), the arcade board derived from Sega's Dreamcast (a Hitachi SH-4 CPU at 200 MHz, NEC /
 VideoLogic PowerVR2 graphics, Yamaha's AICA sound chip with its ARM7 and 64 voices, the games on ROM cartridges), for the
 MiSTer FPGA platform. The core runs the SH-4 at 73.6 MHz, or overclocked up to 115.7 MHz per game (the CPU clock page), and
-draws the PowerVR2's pictures with a lean renderer of its own; the AICA's ARM7 and voices are in (its DSP effects are not
-yet). The board's memories are in the DE10-Nano's DDR3, but for the sound chip's 2 MB: that is in the SDRAM module
+draws the PowerVR2's pictures with a lean renderer of its own; the AICA's ARM7, its voices and its effect DSP are
+in. The board's memories are in the DE10-Nano's DDR3, but for the sound chip's 2 MB: that is in the SDRAM module
 since release 20261213, to make room on the FPGA, so **an SDRAM module is needed** (any of MiSTer's sizes; the core is not
 expected to work without one).
 
@@ -38,7 +38,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | Fist Of The North Star | `fotns` | Works |
 | Guilty Gear Isuka | `ggisuka` | Works |
 | Guilty Gear X ver. 1.5 | `ggx15` | Works, small slowdowns in matches |
-| Knights of Valour - The Seven Spirits | `kov7sprt` | Works, small audio issues |
+| Knights of Valour - The Seven Spirits | `kov7sprt` | Works |
 | Maximum Speed | `maxspeed` | Works |
 | Metal Slug 6 | `mslug6` | Works |
 | NeoGeo Battle Coliseum | `ngbc`, `ngbcj` (Japan) | Works |
@@ -53,7 +53,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | The King of Fighters XI | `kofxi` | Works |
 | The Rumble Fish | `rumblef`, `rumblefp` (prototype) | Works |
 | The Rumble Fish 2 | `rumblef2`, `rumblf2p` (prototype) | Works |
-| Victory Furlong | `vfurlong` | Works, slow gameplay; its touch panel since 20261220; since its .mra of 2026-12-21 it plays without an AW card and its test menu opens |
+| Victory Furlong | `vfurlong` | Works, slow gameplay; its touch panel since release 20261224, whose .mra also lets it play without an AW card and opens its test menu |
 | WaiWai Drive | `waidrive` | Works |
 
 Release 20261213 brought the controllers of the gun, paddle and driving games, for a normal pad, a mouse or a light gun
@@ -69,7 +69,7 @@ tests on 2026-12-18: Extreme Hunting 2 (past its network-board check by patches 
 scenes) Sega Clay Challenge (its shots land where it aims, with its own default calibration, which its new MRA tells
 the core) and Faster Than Speed (its race seen right and its wheel working; it runs at about two-thirds of its speed
 in a race, 20 pictures a second where the arcade board makes 30). Sega Bass Fishing Challenge (both versions) since the
-owner's test on 2026-12-24 (build 20261223a): its two trackballs (the cabinet's "reel", in the core since 20261220) and
+owner's test on 2026-12-24 (build 20261223a): its two trackballs (the cabinet's "reel", new in release 20261224) and
 its buttons work (Controls, below); its gameplay is below full speed.
 
 The pictures are the core's own frame buffer on a MiSTer (480i): each game's title and a moment of its attract demo.
@@ -94,6 +94,7 @@ The pictures are the core's own frame buffer on a MiSTer (480i): each game's tit
 | Ranger Mission | ![Ranger Mission title screen](docs/title_rangrmsn.png) | ![Ranger Mission gameplay](docs/play_rangrmsn.png) |
 | Salaryman Kintaro | ![Salaryman Kintaro title screen](docs/title_salmankt.png) | ![Salaryman Kintaro gameplay](docs/play_salmankt.png) |
 | Samurai Shodown VI | ![Samurai Shodown VI title screen](docs/title_samsptk.png) | ![Samurai Shodown VI gameplay](docs/play_samsptk.png) |
+| Sega Bass Fishing Challenge | ![Sega Bass Fishing Challenge title screen](docs/title_basschal.png) | ![Sega Bass Fishing Challenge gameplay](docs/play_basschal.png) |
 | Sega Clay Challenge | ![Sega Clay Challenge title screen](docs/title_claychal.png) | ![Sega Clay Challenge gameplay](docs/play_claychal.png) |
 | Sports Shooting USA | ![Sports Shooting USA title screen](docs/title_sprtshot.png) | ![Sports Shooting USA gameplay](docs/play_sprtshot.png) |
 | Sushi Bar | ![Sushi Bar title screen](docs/title_sushibar.png) | ![Sushi Bar gameplay](docs/play_sushibar.png) |
@@ -168,28 +169,28 @@ the state names what is wrong:
 | Extreme Hunting 2 | Slowdowns in heavy 3D scenes |
 | Faster Than Speed | Gameplay below full speed (its race about 20 pictures a second where the arcade board makes 30; the race's clock runs at about two-thirds of real time) |
 | Guilty Gear X ver. 1.5 | Small slowdowns in matches (its demo fight about 55 pictures a second at the 115.7 MHz CPU clock, 27 at its slowest; slower at the default 73.6 MHz) |
-| Knights of Valour - The Seven Spirits | The IGS logo's sound cuts out |
 | Ranger Mission | Gameplay below full speed (its 3D attract about 49 pictures a second, 30 at its slowest) |
 | Sega Bass Fishing Challenge | Gameplay below full speed |
-| Victory Furlong | Gameplay below full speed (its race about 15 pictures a second where the arcade board makes 60, measured on the board on 2026-12-19); it is played on a touch screen (its title asks you to touch it): the touch panel is in the core since 20261220 (a pointer moved by the mouse, the stick or the d-pad; button 1 or the mouse's left button touches). Its .mra (2026-12-21) turns its network play off: it asked for an AW card before a game and its test menu hung without the network cartridge |
+| Victory Furlong | Gameplay below full speed (its race about 15 pictures a second where the arcade board makes 60, measured on the board on 2026-12-19); it is played on a touch screen (its title asks you to touch it): the touch panel is in the core since release 20261224 (a pointer moved by the mouse, the stick or the d-pad; button 1 or the mouse's left button touches). Its .mra (since release 20261224) turns its network play off: it asked for an AW card before a game and its test menu hung without the network cartridge |
 
 Known in every game for now:
 
 * The renderer does not draw the PowerVR2's shadows (modifier volumes) yet. Faster Than Speed shows it most: its cars
   have no shadows. Shadows are also used by Dolphin Blue, Extreme Hunting 1 and 2, Maximum Speed, Sega Bass Fishing
-  Challenge and Sports Shooting USA. Its fog is drawn since build 20261220 (fog by the table, the kind the games use: Faster Than Speed's haze, Sega
+  Challenge and Sports Shooting USA. Its fog is drawn since release 20261224 (fog by the table, the kind the games use: Faster Than Speed's haze, Sega
   Bass Fishing Challenge's lake, Knights of Valour's distant hills, Dolphin Blue and others).
-* The sound lacks the AICA's DSP effects (reverb, echo).
 * MiSTer's audio filter setting does nothing in this core: the filter is left out to make room on the FPGA. The core's
   sound is 18 dB below Flycast's level, so the games' loudest scenes (the fighting games' hits) do not clip.
 * Animal Basket, Block Pong-Pong and WaiWai Drive are made for an upright monitor, as on the original hardware: turn the
   display, and use Flip screen for the direction.
 * Starting a game takes a while: Main_MiSTer unpacks up to 320 MB of ROM, then the BIOS shows its own screens.
 
-Every release is first run at 115.7 MHz on the owner's MiSTer in all 27 games that boot (each watched for two and a half
-minutes), and all 28 games' MRAs load byte for byte what MAME's driver loads (`tools/aw_rom/mkmra.py --check`), but for
+Every release is first run at 115.7 MHz on the owner's MiSTer in all 28 games (each watched for two and a half minutes or
+more), and all 28 games' MRAs load byte for byte what MAME's driver loads (`tools/aw_rom/mkmra.py --check`), but for
 the BIOS's one patched branch that keeps the settings and high scores (the BIOS otherwise wipes its backup memory at every
-start) and the cartridge patches of Extreme Hunting 2 and Sports Shooting USA (their MRAs).
+start) and the cartridge patches in six games' MRAs: Extreme Hunting 2 (its network-board check), Sports Shooting USA (its
+calibration), Victory Furlong (network play off), and Dolphin Blue, Fist of the North Star and Knights of Valour (some of
+their routines rewritten to run faster on the core's CPU).
 
 ## Install
 
@@ -222,9 +223,9 @@ The gun, paddle and driving games' controllers (new in 20261213):
   crosshair if asked. Sports Shooting USA needs no calibration: both players aim right with its MRA (in its test menu the
   calibration works for player 1, but player 2's cursor runs off the bottom of the screen).
 * **Paddles** (Block Pong-Pong): the left stick's position, the d-pad or the mouse.
-* **Touch panel** (Victory Furlong, since 20261220): player 1's crosshair is the pointer, moved as a gun's aim (the
+* **Touch panel** (Victory Furlong, new in release 20261224): player 1's crosshair is the pointer, moved as a gun's aim (the
   mouse, the left stick or the d-pad); button 1 or the mouse's left button touches the screen where it points.
-* **Trackballs** (Sega Bass Fishing Challenge, since 20261220): the mouse (for the player the **Mouse aims** line gives
+* **Trackballs** (Sega Bass Fishing Challenge, new in release 20261224): the mouse (for the player the **Mouse aims** line gives
   it; its left and right buttons are Rotate Left and Right), the left stick (the further it is pushed, the faster the
   ball rolls) or the d-pad / a digital stick (faster the longer it is held). The ball moves the menus' cursor and casts
   (up and down); across, it picks the lure. As on the game's cabinet, which has no stick, the directions go to the
@@ -282,9 +283,9 @@ the game's two). The Atomiswave draws 640 x 480 progressive frames for its own 3
 Quartus Prime Lite 17.0.2 (MiSTer's toolchain): open `Atomiswave.qpf` or `quartus_sh --flow compile Atomiswave`. The
 release is the DV1 build (`MISTER_DEBUG_NOHDMI`, set in `Atomiswave.qsf`) with the sound RAM in the SDRAM module
 (`AW_SND_SDRAM`, set there too; without it the sound RAM is in DDR3, no module is needed and the core is about 1,000
-ALMs larger). `AW_DSP` builds the AICA's effect DSP (reverb, echo: `rtl/aica_dsp.sv`, after skmp's caique), not in
-the release yet; it needs `AW_SND_SDRAM` (with the sound RAM in DDR3 its reads fall behind and it skips samples). The
-core fills 93 to 95% of the FPGA's logic (the release 20261218: 94%), so the
+ALMs larger) and the AICA's effect DSP (`AW_DSP`, reverb and echo: `rtl/aica_dsp.sv`, after skmp's caique), in the
+releases since 20261224; it needs `AW_SND_SDRAM` (with the sound RAM in DDR3 its reads fall behind and it skips samples). The
+core fills 92 to 95% of the FPGA's logic (the release 20261224: 93%), so the
 fitter's seed matters: the release's seed is the one in the qsf (`Atomiswave.sdc` tells the fitter the clocks are a
 little tighter than they are), and a new placement is first tried at 115.7 MHz on a MiSTer (`tools/board/`) before it is
 released. The MRAs are written by `python tools/aw_rom/mkmra.py mra` from the set tables of `tools/aw_rom/mkgame.py`
@@ -317,11 +318,13 @@ attach the zip and `awproto.py` to the GitHub release.
   checked against.
 * **ika-musume**: [HS3](https://github.com/ika-musume/HS3), the SH-3 core the SH-4 is built on (BSD-2-Clause).
 * **Stefanos Kornilios Mitsis Poiitidis (skmp)**: his model of the SH-4's FIPR and FTRV, measured on a Dreamcast
-  (`sh4_fpu_approx.h`, MIT), which the core's vector unit computes bit for bit.
+  (`sh4_fpu_approx.h`, MIT), which the core's vector unit computes bit for bit; and his AICA DSP in caique, which the
+  core's effect DSP follows.
 * **The MiSTer framework** (Sorgelig and contributors); the DDR3 arbiter and the scan-out's line fetching follow the
   owner's Gaelco 3D core.
 * **bonna79**: the fix to the framework's f2sdram terminator (pull request #3), which finishes a write burst cut short when
-  leaving the core.
+  leaving the core; and, from bonna79's fork, the CPU's pairs of simple instructions in one clock with its fetching ahead,
+  and the renderer's line that ends where a triangle's edge leaves it.
 
 ## Licence
 

@@ -279,8 +279,8 @@ then is a size worth measuring.
   sound RAM at its pitch, with the envelope generator, the two LFOs and the filter. One voice slot at a time through
   one datapath: 64 slots × 44.1 kHz is 2.8 million slots a second, 29 clocks a slot at 81 MHz.
 - **The DSP:** 128 steps a sample, its coefficient and address memories, the delay line in sound RAM. Built as an
-  option, `AW_DSP` (`rtl/aica_dsp.sv`, after skmp's caique; its model `sim/aica/dsp_model.h`, bench `run_dsp.sh`), off
-  in the release until it has been listened to. The voices' 16 sends go through a small memory read after the voices'
+  option, `AW_DSP` (`rtl/aica_dsp.sv`, after skmp's caique; its model `sim/aica/dsp_model.h`, bench `run_dsp.sh`), on
+  in the releases since 20261224 (the owner listened: "Sounds OK", 2026-12-23). The voices' 16 sends go through a small memory read after the voices'
   pass, the DSP runs its steps with the delay line in sound RAM (it goes ahead of the ARM in the memory engine), and its
   16 outputs are mixed with EFSDL and EFPAN into the next sample. `run_aicawave.sh` with `DSP=1` and `-dsp n` checks the
   mixer against Flycast's: with the sound RAM in SDRAM (`SD=1`) 0 wrong and no run late in 20,000 samples
