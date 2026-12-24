@@ -75,6 +75,7 @@ wire         forced_scandoubler;
 wire         direct_video;
 wire  [21:0] gamma_bus;
 wire  [1:0] ar = status[122:121];
+wire        p480 = status[1] & ~status[2];   // Video: 480p (31 kHz)
 reg   [2:0] scale_sel;
 always @* case (status[34:32])
 	3'd1:    scale_sel = 3'd1;
@@ -88,10 +89,12 @@ wire        fs_int = (ar == 2'd1) && (scale_sel != 3'd0) && (HDMI_WIDTH != 12'd0
 `include "build_id.v"
 // No file line: the games come from .mra files only. Service menu (T12) holds the Test button (the board's test menu).
 // The DV1 / CRT build (MISTER_DEBUG_NOHDMI: no HDMI scaler) leaves out what only the scaler uses: the HDMI deinterlace,
-// Aspect ratio and Scale lines and video_freak, and the scandoubler (31 kHz VGA). The HDMI build keeps them.
+// Aspect ratio and Scale lines and video_freak, and the scandoubler. The HDMI build keeps them.
+// Video (bits 2:1): bit 2 is 240p as before 2026-12-24 and bit 1 had never been used, so saved settings keep their
+// mode; 480p (31 kHz, the board's own VGA timing: aw2d_scanout.sv) is the second of the three for that reason.
 localparam CONF_STR = {
 	"Atomiswave;;",
-	"O[2],Video,480i,240p;",
+	"O[2:1],Video,480i (15 kHz),480p (31 kHz),240p (15 kHz);",
 	"D1O[3],480i fields,Normal,Swapped;",
 	"D1O[6],480i flicker filter,On,Off;",
 	"O[14],Flip screen,Off,On;",
@@ -187,8 +190,8 @@ hps_io #(.CONF_STR(CONF_STR), .CONF_STR_BRAM(1)) hps_io
 
 	.buttons(buttons),
 	.status(status),
-	.status_menumask({11'd0, ~(gun_game | pdl_game | trk_game | tch_game), ~(gun_game | pdl_game | tch_game), ~gun_game, status[2], direct_video}),
-	// 1: 240p chosen, the 480i lines greyed out; 2: not a gun game, the crosshair's line hidden; 3: neither a gun nor
+	.status_menumask({11'd0, ~(gun_game | pdl_game | trk_game | tch_game), ~(gun_game | pdl_game | tch_game), ~gun_game, status[2] | status[1], direct_video}),
+	// 1: 240p or 480p chosen, the 480i lines greyed out; 2: not a gun game, the crosshair's line hidden; 3: neither a gun nor
 	// a paddle game, the aim's lines hidden
 	.forced_scandoubler(forced_scandoubler),
 	.direct_video(direct_video),
@@ -404,7 +407,7 @@ aw_sys #(.PCLK_NUM(55), .PCLK_DEN(81), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
 (
 	.clk_cpu(clk_cpu), .clk(clk_sys), .rst_mem(rst_mem), .rst(hold), .hdr_ok(hdr_ok), .pclk_num(cpu_pclk),
 	.pad(pad), .pad_present(4'b0011), .coin(coin), .gun_aim(gun_aim), .gun_trig(gun_trig), .pad_axis(pad_axis), .trk_take(trk_take), .tch_pos(pdl_pos[0]), .tch_on(gun_trig[0]), .hdr_flags(hdr_flags),
-	.p240(status[2]), .swap(status[3]), .filt(~status[6]), .flip(status[14]), .elastic(elastic), .ta_late(`AW_TA_LATE), .ddr_wovr(`AW_DDR_WOVR), .spg_fast(1'b0), .l2_dis(1'b0),
+	.p240(status[2]), .p480(p480), .swap(status[3]), .filt(~status[6]), .flip(status[14]), .elastic(elastic), .ta_late(`AW_TA_LATE), .ddr_wovr(`AW_DDR_WOVR), .spg_fast(1'b0), .l2_dis(1'b0),
 	.ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
 	.audio_l, .audio_r,
 	.ld_we(1'b0), .ld_addr(26'd0), .ld_data(64'd0), .ld_be(8'd0), .ld_busy(),
@@ -434,7 +437,8 @@ aw_guns u_guns
 	.joy0(joystick_0), .joy1(joystick_1), .ana0(joystick_l_analog_0), .ana1(joystick_l_analog_1), .mouse(ps2_mouse),
 	.mode0(status[48:47]), .mode1(status[50:49]), .ms_who(status[52:51]), .flip(status[14]),
 	.aim0(gun_aim[0]), .aim1(gun_aim[1]), .trig(gun_trig), .pump(gun_pump),
-	.show(gun_game ? status[46:45] : tch_game ? 2'b01 : 2'b00), .ce(ce_pix), .hblank(hblank), .vblank(vblank), .rgb_in(rgb), .rgb_out(gun_rgb)
+	.show(gun_game ? status[46:45] : tch_game ? 2'b01 : 2'b00), .p480(p480), .ce(ce_pix), .hblank(hblank), .vblank(vblank), .rgb_in(rgb),
+	.rgb_out(gun_rgb)
 );
 wire [23:0] ovl_rgb = hold ? 24'd0 : gun_rgb;
 // a trackball game's two trackballs
@@ -458,7 +462,7 @@ video_mixer #(.LINE_LENGTH(640), .HALF_DEPTH(0), .GAMMA(1)) video_mixer
 `ifdef MISTER_DEBUG_NOHDMI
 	.scandoubler(1'b0),
 `else
-	.scandoubler(forced_scandoubler),
+	.scandoubler(forced_scandoubler & ~p480),
 `endif
 	.hq2x(1'b0),
 	.gamma_bus(gamma_bus),

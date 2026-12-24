@@ -216,8 +216,13 @@ Not checked: the stick's speed and the Y direction in play (the game's I/O TEST 
 
 ## The menu
 
-- **Video:** 480i (default) or 240p, for a 15 kHz CRT; **480i fields**, **480i flicker filter** (on: the games' own
-  vertical filter), both greyed out while 240p is chosen (they do nothing there). **Flip screen** (Off / On, since
+- **Video:** 480i (15 kHz, the default) or 240p (15 kHz) for a 15 kHz CRT, or 480p (31 kHz, since 2026-12-24, the
+  owner's request: VGA monitors and the Atomiswave's own 31 kHz timing, and a progressive picture for scalers such as
+  the RetroTINK 4K) (`aw2d_scanout.sv`, `holly_pvr.sv`). Status bits 2:1: bit 2 was 240p before 2026-12-24 and bit 1
+  had never been used, so saved settings keep their mode; that is why 480p is the second of the three in the line. A
+  saved "480i fields: Swapped" (bit 3) stays what it was and does not turn into 31 kHz, which a 15 kHz-only monitor
+  must not get. **480i fields**, **480i flicker filter** (on: the games' own vertical filter), both greyed out unless
+  480i is chosen (they do nothing in the other two). **Flip screen** (Off / On, since
   2026-12-09, asked for Animal Basket and the other vertical games: Block Pong-Pong, WaiWai Drive): the picture turned
   180 degrees in the scan-out (`aw2d_scanout.sv`), for a cabinet whose monitor hangs the other way up.
   Status bit 14 (13 was the 125 MHz test clock, taken out). **Elastic vblank** (an OSD option, status bit 15, in the builds of
@@ -239,8 +244,8 @@ Not checked: the stick's speed and the Y direction in play (the game's I/O TEST 
   held for the scene stretches both (board, attract, game frames a second without / with it: Metal Slug 6 40.5 / 21 to 27,
   as a player found on release 20261213; Dirty Pigskin 34.4 / 28.0; Victory Furlong, Fist of the North Star, Bass Fishing
   and Demolish Fist the same or a little faster with it). The DV1 / CRT build (the releases, `_DV1`) has no HDMI scaler, so it also leaves out what only the
-  scaler uses: the **HDMI deinterlace**, **Aspect ratio** and **Scale** lines, and the scandoubler (31 kHz VGA output).
-  An HDMI build, later, keeps them.
+  scaler uses: the **HDMI deinterlace**, **Aspect ratio** and **Scale** lines, and MiSTer's scandoubler (480p is the
+  core's own). An HDMI build, later, keeps them (the scandoubler off in 480p).
 - **CPU clock (overclock)**, a page of its own (since 2026-11-30, the owner's wording): **Clock** with `73.6 MHz: No OC
   (Safe)` (the default: a game with no settings yet starts on the clock timing analysis signs off), `90 MHz: Min OC`,
   `101 MHz: Avg OC` and `115.7 MHz: Max OC`, **Reset to apply**, and under them the owner's warning: above 73.6 MHz
@@ -301,7 +306,12 @@ The LED is on while the game loads, then blinks with the fields drawn.
   0.6 µs), so the screen stays black for a while: about 2 s for KOF XI, about 10 s for Metal Slug 6 (11 MB), measured
   in simulation. The original takes a fraction of a second.
 - The Atomiswave draws 640 × 480 progressive frames for its own 31 kHz output; this core shows them as 480i (each
-  field every other line) or 240p. The BIOS's first screen on a new board (or a new cartridge) reads "NOTICE / ALL
+  field every other line), 240p or, since 2026-12-24, 480p at 31 kHz. In 480p every frame shows all 480 rows, so the
+  renderer draws a new picture into a second frame buffer (byte 0x3CC00000, `aw_pkg.sv`) while the scan-out shows the
+  other, and shows it from the blank after its first parity's rows are drawn; the second parity follows as in 480i
+  (when no newer picture waits) and until it is there each missing row is the mean of the rows above and below. So no
+  picture shows half drawn and none later than in 480i, and the game's timing is the same in all three modes (the
+  sync generator counts a 13.5 MHz tick in every mode, and a 480p frame is as long as a 480i field). The BIOS's first screen on a new board (or a new cartridge) reads "NOTICE / ALL
   BACKUP DATA WAS CLEARED"; with the `.mra` files' BIOS patch (2026-12-01, NVRAM above) the core no longer shows it.
 - Timing is met on every clock in `Atomiswave_20261127m_DV1.rbf` (fitter seed 2; the least setup margin is 0.28 ns,
   on the CPU's clock) and in `Atomiswave_20261127m.rbf` (seed 1; 0.04 ns, on the system clock; the HDMI scaler's has

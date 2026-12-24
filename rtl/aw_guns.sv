@@ -34,6 +34,7 @@ module aw_guns (
 
     // the crosshair, drawn into the picture
     input  wire  [1:0] show,                // bit 0 P1, bit 1 P2
+    input  wire        p480,                // the stream is 480p: 480 lines a frame, the cross drawn on line pairs
     input  wire        ce,                  // the dot enable of the stream below
     input  wire        hblank, vblank,
     input  wire [23:0] rgb_in,
@@ -161,7 +162,7 @@ module aw_guns (
         reg        xin, yin, xmid, ymid, xgap, ygap;
         begin
             e = {1'b0, hc} + kx;                    // dx + 13
-            f = {1'b0, vc} + ky;                    // dy + 6
+            f = {1'b0, p480 ? {1'b0, vc[8:1]} : vc} + ky;   // dy + 6 (480p: lines in pairs)
             xin  = e[10:5] == 6'd0 && e[4:0] <= 5'd26;
             yin  = f[9:4] == 6'd0 && f[3:0] <= 4'd12;
             xmid = xin && e[4:0] >= 5'd12 && e[4:0] <= 5'd14;       // |dx| <= 1

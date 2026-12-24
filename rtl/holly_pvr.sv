@@ -42,6 +42,7 @@ module holly_pvr
 	input  logic        rst,
 	input  logic        rst_video,      // the scan-out alone: sync and the frame buffer's picture go on while rst is held
 	input  logic        p240,
+	input  logic        p480,               // 480p: 31 kHz progressive, two frame buffers (below)
 	input  logic        swap,
 	input  logic        filt,
 	input  logic        flip,               // the picture turned 180 degrees (aw2d_scanout.sv)
@@ -265,12 +266,22 @@ module holly_pvr
 	end
 
 	// ---------------------------------------------------------------- the scan-out and the sync generator
-	logic        vbl_start, fld, sc_late, sc_flt, dpar, wpar;
+	logic        vbl_start, fld, sc_late, sc_flt, dpar, wpar, ce_spg;
 	logic        built_p240;
 	logic [24:0] sc_addr;
+	// 480p (2026-12-24): every frame shows all 480 rows, so a picture is drawn into the frame buffer not shown (FB_BASE
+	// and FB2_BASE in turn) and shown from the vertical blank after its first parity's drawing ends; its second parity
+	// follows into the same buffer as in 480i (between blanks if no new picture waits, else not at all), shown from the
+	// blank after it ends. Until then the scan-out shows the parity it has with the rows between them filled
+	// (aw2d_scanout.sv), so a picture is never shown half drawn and never later than in 480i.
+	localparam logic [24:0] FB2_OFF = 25'(FB2_BASE - FB_BASE);
+	logic        r480;                  // the renderer's mode: p480, taken at a vertical blank with no drawing running
+	logic        sb, tb;                // the buffer to show (taken by the scan-out at vbl_start), the one drawn into
+	logic [1:0]  bm0, bm1;              // the parities of its last picture buffer 0 / 1 holds (bit p: rows 2n + p)
 	aw2d_scanout u_scan (
-		.clk, .rst(rst_video), .fb_base(25'd0), .p240(built_p240), .swap, .filt, .flip, .dpar, .vbl_start, .fld, .late(sc_late),
-		.flt(sc_flt), .ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb(sc_rgb),
+		.clk, .rst(rst_video), .fb_base((r480 && sb) ? FB2_OFF : 25'd0), .p240(built_p240), .p480(r480),
+		.pmask(!r480 ? 2'b11 : sb ? bm1 : bm0), .swap, .filt, .flip, .dpar, .vbl_start, .fld, .late(sc_late),
+		.flt(sc_flt), .ce_spg, .ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb(sc_rgb),
 		.mem_rd(m_rd[0]), .mem_addr(sc_addr), .mem_burst(m_burst[0]), .mem_busy(m_busy[0]), .mem_rvalid(m_rvalid[0]),
 		.mem_rdata(m_rdata)
 	);
@@ -279,7 +290,7 @@ module holly_pvr
 
 	logic [10:0] spx;                   // pixel ticks into the scanline
 	// a line is SPG_LOAD.hcount + 1 pixel clocks, the pixel clock 13.5 MHz (FB_R_CTRL.vclk_div 0) or 27 MHz (1: the
-	// Atomiswave's own 31 kHz mode, 525 lines a field), half that interlaced: in ce_pix (13.5 MHz) ticks
+	// Atomiswave's own 31 kHz mode, 525 lines a field), half that interlaced: in ce_spg (13.5 MHz in every video mode) ticks
 	wire  [10:0] line_len = spg_fast ? 11'd2 : (spg_control[4] || fb_r_ctrl[23]) ? {1'b0, spg_load[9:1]} + 11'd1
 		: {1'b0, spg_load[9:0]} + 11'd1;
 	logic [9:0]  nxt, dvb;
@@ -383,7 +394,7 @@ module holly_pvr
 			scanline <= (spg_vblank[9:0] == 10'd0) ? spg_load[25:16] : spg_vblank[9:0] - 10'd1;
 			spx <= line_len - 11'd1;
 		end
-		else if (ce_pix)
+		else if (ce_spg)
 		begin
 			if (spx + 11'd1 >= line_len)
 			begin
@@ -1047,7 +1058,7 @@ module holly_pvr
 	logic [25:0] rw_addr;
 	logic [7:0]  rw_be;
 	aw2d_fbw u_fbw (
-		.clk, .rst, .fb_base(25'd0), .in_valid(fb_valid && !rtt_job), .in_x(fb_x),
+		.clk, .rst, .fb_base((r480 && tb) ? FB2_OFF : 25'd0), .in_valid(fb_valid && !rtt_job), .in_x(fb_x),
 		.in_row(built_p240 ? {fb_y[8:1], wpar} : {1'b0, fb_y}), .in_rgb(fb_rgb), .ready(fbw_ready), .idle(fbw_idle),
 		.mem_we(fbw_we), .mem_addr(fbw_addr), .mem_burst(fbw_burst), .mem_wdata(fbw_wdata), .mem_busy(m_busy[1])
 	);
@@ -1123,10 +1134,26 @@ module holly_pvr
 		if (rendering)
 		begin
 			rclk <= rclk + 24'd1;
-			if (!c_busy && !c_start && fbw_idle && rw_idle) begin rendering <= 1'b0; rtt_job <= 1'b0; if (!rtt_job) rclk_last <= rclk; end
+			if (!c_busy && !c_start && fbw_idle && rw_idle)
+			begin
+				rendering <= 1'b0; rtt_job <= 1'b0;
+				if (!rtt_job) rclk_last <= rclk;
+				// 480p: the parity drawn (a 240p-built picture's: the rows it went to) is there; its buffer is shown
+				if (!rtt_job && r480)
+				begin
+					if (tb) bm1[built_p240 ? dpar : c_field] <= 1'b1;
+					else bm0[built_p240 ? dpar : c_field] <= 1'b1;
+					sb <= tb;
+				end
+			end
 		end
 		if (vbl_start && rendering && lates != 8'hFF) lates <= lates + 8'd1;
-		if (swap_now) begin need <= 2'b11; pic <= pic + 8'd1; end
+		if (swap_now)
+		begin
+			need <= 2'b11; pic <= pic + 8'd1;
+			// 480p: the new picture goes into the buffer the scan-out does not take at this blank
+			if (r480) begin tb <= !sb; if (sb) bm0 <= 2'b00; else bm1 <= 2'b00; end
+		end
 		if (go_v || go_m)
 		begin
 			if (built_p240)
@@ -1159,9 +1186,23 @@ module holly_pvr
 		end
 		if (rtt_new) rtt_need <= 2'b11;
 		copy_d <= copy_mode;
-		if (copy_d && !copy_mode) need <= 2'b11;    // the copy wrote over the frame buffer
+		if (copy_d && !copy_mode)                   // the copy wrote over the frame buffer
+		begin
+			need <= 2'b11;
+			if (r480) begin tb <= 1'b1; bm1 <= 2'b00; end
+		end
+		// 480p: the copy writes buffer 0 (below), shown whole meanwhile
+		if (r480 && copy_mode) begin sb <= 1'b0; bm0 <= 2'b11; end
+		// the mode, at a blank with no drawing running: buffer 0 (which 480i and 240p draw into) shown whole, the shown
+		// picture drawn again (into buffer 1 in 480p)
+		if (vbl_start && !rendering && r480 != p480)
+		begin
+			r480 <= p480; sb <= 1'b0; tb <= 1'b1; bm0 <= 2'b11; bm1 <= 2'b00;
+			need <= {2{have_shown}};
+		end
 		if (rst)
 		begin
+			r480 <= p480; sb <= 1'b0; tb <= 1'b0; bm0 <= 2'b11; bm1 <= 2'b00;   // (the scan-out runs on: the mode too)
 			rendering <= 1'b0; fields <= '0; lates <= '0; wpar <= 1'b1; dpar <= 1'b0; need <= 2'b00;
 			pic <= 8'd0; dpic[0] <= 8'd0; dpic[1] <= 8'd0;
 			rtt_job <= 1'b0; rtt_need <= 2'b00; rtts <= 4'd0;

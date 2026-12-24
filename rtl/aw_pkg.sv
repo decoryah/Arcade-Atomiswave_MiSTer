@@ -14,6 +14,7 @@ package aw_pkg;
 	localparam logic [25:0] TAF_BASE  = 26'h344_0000;   // byte 0x3A200000: the tile accelerator FIFO's ring, 1 MB (ta_fifo.sv)
 	localparam logic [25:0] LIST_BASE = 26'h348_0000;   // byte 0x3A400000: the tile lists, four pictures (8 MB each)
 	localparam logic [25:0] SNAP_BASE = 26'h388_0000;   // byte 0x3C400000: the renderer's copy of video memory, 8 MB (vram_snap.sv)
+	localparam logic [25:0] FB2_BASE  = 26'h398_0000;   // byte 0x3CC00000: the second frame buffer, 2 MB (480p: holly_pvr.sv)
 
 	// a DMA's address (physical, 32-byte aligned or not): main RAM, video memory over the 64-bit path, sound RAM;
 	// {hit, DDR3 word}
