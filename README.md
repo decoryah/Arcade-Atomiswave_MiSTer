@@ -1,7 +1,7 @@
 # Sammy Atomiswave for MiSTer
 
-> **Work in progress.** This is an early release of a core that is still being developed: 27 games play, nine of them
-> with known faults (below), and one more is only preliminary. Four unreleased prototypes play too, built by a converter
+> **Work in progress.** This is an early release of a core that is still being developed: 28 games play, ten of them
+> with known faults (below). Four unreleased prototypes play too, built by a converter
 > from their Dreamcast ports and your own sets (below). **Only direct video (DV1) and the analogue output
 > to a 15 kHz CRT are supported at this point**: the core puts out 480i or 240p at 15 kHz and has no HDMI scaler. An
 > HDMI build is planned for later. **An SDRAM module is needed** since release 20261213 (any size).
@@ -45,6 +45,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | Ranger Mission | `rangrmsn` | Works, slow gameplay |
 | Salaryman Kintaro | `salmankt` | Works |
 | Samurai Shodown VI | `samsptk` | Works |
+| Sega Bass Fishing Challenge | `basschal` (Version A), `basschalo` (the first version) | Works, slow gameplay |
 | Sega Clay Challenge | `claychal` | Works |
 | Sports Shooting USA | `sprtshot` | Works |
 | Sushi Bar | `sushibar` | Works |
@@ -54,10 +55,6 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | The Rumble Fish 2 | `rumblef2`, `rumblf2p` (prototype) | Works |
 | Victory Furlong | `vfurlong` | Works, slow gameplay; its touch panel since 20261220; since its .mra of 2026-12-21 it plays without an AW card and its test menu opens |
 | WaiWai Drive | `waidrive` | Works |
-
-**Preliminary** (in `_preliminary/`): Sega Bass Fishing Challenge (both versions). It boots and runs its attract loop.
-Its two trackballs (the cabinet's "reel"; the game reads them as Dreamcast mice) are in the core since 20261220, moved
-by the mouse or the left stick, but the game has not been played with them on the board yet.
 
 Release 20261213 brought the controllers of the gun, paddle and driving games, for a normal pad, a mouse or a light gun
 that acts as a stick: two guns for the five gun games, a wheel and pedals for the two driving games, paddles for Block
@@ -71,7 +68,9 @@ aim with no calibration; it needs its new MRA, which fills in the game's empty c
 tests on 2026-12-18: Extreme Hunting 2 (past its network-board check by patches in its MRA; slowdowns in heavy 3D
 scenes) Sega Clay Challenge (its shots land where it aims, with its own default calibration, which its new MRA tells
 the core) and Faster Than Speed (its race seen right and its wheel working; it runs at about two-thirds of its speed
-in a race, 20 pictures a second where the arcade board makes 30).
+in a race, 20 pictures a second where the arcade board makes 30). Sega Bass Fishing Challenge (both versions) since the
+owner's test on 2026-12-24 (build 20261223a): its two trackballs (the cabinet's "reel", in the core since 20261220) and
+its buttons work (Controls, below); its gameplay is below full speed.
 
 The pictures are the core's own frame buffer on a MiSTer (480i): each game's title and a moment of its attract demo.
 
@@ -171,6 +170,7 @@ the state names what is wrong:
 | Guilty Gear X ver. 1.5 | Small slowdowns in matches (its demo fight about 55 pictures a second at the 115.7 MHz CPU clock, 27 at its slowest; slower at the default 73.6 MHz) |
 | Knights of Valour - The Seven Spirits | The IGS logo's sound cuts out |
 | Ranger Mission | Gameplay below full speed (its 3D attract about 49 pictures a second, 30 at its slowest) |
+| Sega Bass Fishing Challenge | Gameplay below full speed |
 | Victory Furlong | Gameplay below full speed (its race about 15 pictures a second where the arcade board makes 60, measured on the board on 2026-12-19); it is played on a touch screen (its title asks you to touch it): the touch panel is in the core since 20261220 (a pointer moved by the mouse, the stick or the d-pad; button 1 or the mouse's left button touches). Its .mra (2026-12-21) turns its network play off: it asked for an AW card before a game and its test menu hung without the network cartridge |
 
 Known in every game for now:
@@ -195,8 +195,8 @@ start) and the cartridge patches of Extreme Hunting 2 and Sports Shooting USA (t
 
 0. An **SDRAM module** on the MiSTer (any size): required since release 20261213.
 1. Unzip `Atomiswave_MiSTer_<date>.zip` (from the GitHub release) over the root of the SD card: it puts the core in
-   `_Arcade/cores/AtomiswaveDV1_<date>.rbf` and the MRAs in `_Arcade/_Atomiswave/_DV1/` (with `_alternatives/` and
-   `_preliminary/`). From the repository instead: `releases/AtomiswaveDV1_<date>.rbf` to `/media/fat/_Arcade/cores/`, the
+   `_Arcade/cores/AtomiswaveDV1_<date>.rbf` and the MRAs in `_Arcade/_Atomiswave/_DV1/` (with `_alternatives/`).
+   From the repository instead: `releases/AtomiswaveDV1_<date>.rbf` to `/media/fat/_Arcade/cores/`, the
    folder `mra/_DV1/` to a folder of `/media/fat/_Arcade/` whose name starts with `_`. Keep the RBF's `AtomiswaveDV1_` name
    and date: MiSTer finds the core by the MRA's `<rbf>` name plus the date. Use the MRAs of the same release as the RBF, and
    delete older `AtomiswaveDV1_*.rbf` files.

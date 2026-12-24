@@ -18,7 +18,7 @@ game's state; by the study's groups:
 | B. 3D, CPU in reach | NeoGeo Battle Coliseum | a lean 3D core | works |
 | | Knights of Valour 7 Spirits | the same | works, small audio issues |
 | | Maximum Speed | the same | works, with the wheel (the owner, 12-16) |
-| | Extreme Hunting 2, Sega Clay Challenge, Sega Bass Fishing Challenge | the same | guns are in the core since `20261212d`; Extreme Hunting 2 past its network-board stop with its MRA's patches (12-16) and Sega Clay Challenge with its own default gun calibration (12-16): both work, in the main folder since the owner's test of `20261217b` (12-18; Extreme Hunting 2 slows in heavy 3D scenes); Bass Fishing preliminary: runs, no fishing reel |
+| | Extreme Hunting 2, Sega Clay Challenge, Sega Bass Fishing Challenge | the same | guns are in the core since `20261212d`; Extreme Hunting 2 past its network-board stop with its MRA's patches (12-16) and Sega Clay Challenge with its own default gun calibration (12-16): both work, in the main folder since the owner's test of `20261217b` (12-18; Extreme Hunting 2 slows in heavy 3D scenes); Sega Bass Fishing Challenge with its two trackballs (since `20261220`): works, in the main folder since the owner's test of `20261223a` (12-24; slow gameplay) |
 | C. 2D, CPU too slow | Guilty Gear X ver. 1.5, Fist of the North Star | none on this board | work |
 | D. 3D, CPU too slow | The Rumble Fish, The Rumble Fish 2 | none on this board | work, near full speed at 115.7 MHz (the owner, 12-13) |
 | | Dolphin Blue | none on this board | works, slowdowns in heavy 3D scenes |

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """mkmra.py <out dir>: a set of .mra files for each build of the core (SETS: the DV1 build's in <out dir>/_DV1/,
 its <rbf> AtomiswaveDV1), each with an .mra for the 28 games (and the six clones in
-_alternatives/_<the parent's name>/; the two preliminary games in _preliminary/, a clone of one in
+_alternatives/_<the parent's name>/; a preliminary game, none since 2026-12-24, in _preliminary/ and its clones in
 _preliminary/_alternatives/), so that Main_MiSTer loads them from your MAME 0.289 zips
 (games/mame/<game>.zip and awbios.zip, merged or split) with no converted image.
 
@@ -80,8 +80,9 @@ NAMES = {
 # two-player game: both players' shots where aimed, with its calibration patch), Extreme Hunting 2 and Sega Clay
 # Challenge since 2026-12-18 (the owner's test of build 20261217b: both work; Extreme Hunting 2 with its cartridge
 # patches, slow in heavy 3D scenes; Clay Challenge with its own gun calibration), Faster Than Speed since 2026-12-18
-# (the owner's test: its race and wheel right, at about two-thirds of its speed).
-PRELIM = {'basschal'}
+# (the owner's test: its race and wheel right, at about two-thirds of its speed), Sega Bass Fishing Challenge since
+# 2026-12-24 (the owner's test of build 20261223a: its controls and trackballs right; slow gameplay).
+PRELIM = set()
 
 
 # each build's set: its folder under <out dir> and its core's name (the rbf's name up to "_<date>")
