@@ -53,7 +53,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | The King of Fighters XI | `kofxi` | Works |
 | The Rumble Fish | `rumblef`, `rumblefp` (prototype) | Works |
 | The Rumble Fish 2 | `rumblef2`, `rumblf2p` (prototype) | Works |
-| Victory Furlong | `vfurlong` | Works, slow gameplay; its touch panel since release 20261224, whose .mra also lets it play without an AW card and opens its test menu |
+| Victory Furlong | `vfurlong` | Works, slow gameplay |
 | WaiWai Drive | `waidrive` | Works |
 
 Release 20261213 brought the controllers of the gun, paddle and driving games, for a normal pad, a mouse or a light gun
