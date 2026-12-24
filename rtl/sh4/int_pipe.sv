@@ -602,7 +602,7 @@ pd_route_t      pd_fetch_sib;
 assign  pd_fetch_sib = pd_route(i_rsp_sib);
 
 /*
-    DUAL ISSUE, FOLD (2026-12-19). A paired fetch response whose sibling (PC+2) is a simple "register + constant"
+    DUAL ISSUE, FOLD (2026-12-19, from bonna79's fork, issue #6). A paired fetch response whose sibling (PC+2) is a simple "register + constant"
     op - MOV #imm,Rn / ADD #imm,Rn / MOV Rm,Rn / NOP - folds the sibling INTO the first instruction's packet instead
     of the pair slot: one packet, one issue slot, two instructions. The second rides WRITE LANE 1 (the @Rm+/@-Rn
     address-update lane: hazards, forwarding and the GPR file's second write port already serve it) and reads its
@@ -3425,7 +3425,7 @@ wire            bp_byp    = fetch_pending && !fetch_drop && bq_first;
 wire            bp_byp2   = fetch_pending && !fetch_drop && bq_second && !arm_v;
 wire            bp_sel    = arm_v || bp_byp || bp_byp2;
 wire    [31:0]  bp_tgt    = {arm_v ? arm_tgt : bq_tgt, 1'b0};
-//FETCH AHEAD (2026-12-19, step 0 of dual issue): the response to an even sequential fetch brings a pair, and the
+//FETCH AHEAD (2026-12-19, step 0 of dual issue, from bonna79's fork): the response to an even sequential fetch brings a pair, and the
 //slot serves the sibling next clock; the fetch fired in that clock now asks for the NEXT longword (sibling + 2)
 //instead of waiting a clock, so the front end can deliver two instructions a clock (a waiting response holds in
 //the cache while the slot is full, see i_rsp_ready). ahead_ok is from registers only: the outstanding fetch is
