@@ -3,5 +3,5 @@
 set -e
 B=~/build_aw/aica_voice
 mkdir -p $B
-g++ -O2 -std=c++17 -o $B/vreplay /mnt/c/repos/atomiswave-mister/mister/sim/aica/vreplay.cpp
+g++ -O2 -std=c++17 -o $B/vreplay "$(dirname "$0")"/vreplay.cpp
 $B/vreplay "$@"

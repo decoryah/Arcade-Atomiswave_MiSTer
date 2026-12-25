@@ -1,7 +1,7 @@
 #!/bin/bash
 # run_lb.sh [args...]: builds the list builder's bench in WSL (~/build_aw/aw2d_lb) and runs it. See tb_lb.cpp for the arguments.
 set -e
-R=/mnt/c/repos/atomiswave-mister/mister
+R=$(cd "$(dirname "$0")/../.." && pwd)
 B=${BDIR:-~/build_aw/aw2d_lb}
 mkdir -p $B
 export PATH=~/tools/oss-cad-suite/bin:$PATH

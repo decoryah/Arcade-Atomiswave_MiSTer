@@ -2,7 +2,7 @@
 # run_voices.sh <trace.bin> [args...]: builds the voice engine bench in WSL (~/build_aw/aica_voices) and runs it
 # (VOICES=<file>: another aica_voices.sv, e.g. an older one).
 set -e
-R=/mnt/c/repos/atomiswave-mister/mister
+R=$(cd "$(dirname "$0")/../.." && pwd)
 B=${BDIR:-~/build_aw/aica_voices}
 mkdir -p $B
 export PATH=~/tools/oss-cad-suite/bin:$PATH

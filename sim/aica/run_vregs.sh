@@ -1,7 +1,7 @@
 #!/bin/bash
 # run_vregs.sh [args...]: builds the register decoding / LFO bench in WSL (~/build_aw/aica_vregs) and runs it.
 set -e
-R=/mnt/c/repos/atomiswave-mister/mister
+R=$(cd "$(dirname "$0")/../.." && pwd)
 B=~/build_aw/aica_vregs
 mkdir -p $B
 export PATH=~/tools/oss-cad-suite/bin:$PATH

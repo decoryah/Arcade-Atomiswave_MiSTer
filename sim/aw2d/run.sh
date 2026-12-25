@@ -1,7 +1,7 @@
 #!/bin/bash
 # run.sh [args...]: builds the 2D tile core's bench in WSL (~/build_aw/aw2d) and runs it. See tb_core.cpp for the arguments.
 set -e
-R=/mnt/c/repos/atomiswave-mister/mister
+R=$(cd "$(dirname "$0")/../.." && pwd)
 B=${BDIR:-~/build_aw/aw2d}
 mkdir -p $B
 export PATH=~/tools/oss-cad-suite/bin:$PATH

@@ -1,7 +1,7 @@
 #!/bin/bash
 # run_vstep.sh [args...]: builds the address step / decoder bench in WSL (~/build_aw/aica_vstep) and runs it.
 set -e
-R=/mnt/c/repos/atomiswave-mister/mister
+R=$(cd "$(dirname "$0")/../.." && pwd)
 B=~/build_aw/aica_vstep
 mkdir -p $B
 export PATH=~/tools/oss-cad-suite/bin:$PATH

@@ -11,7 +11,7 @@
 #                  builder's clocks for the longest streams
 # ~/awprof/dumps_v1 is the first capture (lists only), ~/awprof/dumps the second (with the raw polygon streams).
 OUT=${1:?usage: regress.sh <out dir>}
-S=/mnt/c/repos/atomiswave-mister/mister/sim/aw2d
+S=$(cd "$(dirname "$0")" && pwd)
 B=~/build_aw/aw2d/Vaw2d_core
 L=~/build_aw/aw2d_lb/Vaw2d_lb
 bash $S/run.sh -scenes 1 -prims 100 -quiet > /dev/null || { echo "core bench: build failed"; exit 1; }

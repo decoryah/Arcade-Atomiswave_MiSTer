@@ -1,7 +1,7 @@
 #!/bin/bash
 # run_intc.sh [args...]: builds the timer/interrupt bench in WSL (~/build_aw/aica_intc) and runs it. See tb_intc.cpp.
 set -e
-R=/mnt/c/repos/atomiswave-mister/mister
+R=$(cd "$(dirname "$0")/../.." && pwd)
 B=~/build_aw/aica_intc
 mkdir -p $B
 export PATH=~/tools/oss-cad-suite/bin:$PATH

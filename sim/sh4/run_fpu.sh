@@ -2,7 +2,7 @@
 # run_fpu.sh [args...]: builds the FPU bench in WSL (~/build_aw/sh4_fpu) and runs it. See tb_fpu.cpp; the top is
 # fpu_pair.sv (the main unit and the divider).
 set -e
-R=/mnt/c/repos/atomiswave-mister/mister
+R=$(cd "$(dirname "$0")/../.." && pwd)
 B=~/build_aw/sh4_fpu
 mkdir -p $B
 export PATH=~/tools/oss-cad-suite/bin:$PATH

@@ -1,7 +1,7 @@
 #!/bin/bash
 # run_vdp.sh [args...]: builds the voice arithmetic bench in WSL (~/build_aw/aica_vdp) and runs it. See tb_vdp.cpp.
 set -e
-R=/mnt/c/repos/atomiswave-mister/mister
+R=$(cd "$(dirname "$0")/../.." && pwd)
 B=~/build_aw/aica_vdp
 mkdir -p $B
 export PATH=~/tools/oss-cad-suite/bin:$PATH

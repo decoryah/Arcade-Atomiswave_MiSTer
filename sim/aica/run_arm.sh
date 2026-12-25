@@ -1,7 +1,7 @@
 #!/bin/bash
 # run_arm.sh <trace.bin> [args...]: builds the ARM bench in WSL (~/build_aw/aica_arm) and runs it. See tb_arm.cpp.
 set -e
-R=/mnt/c/repos/atomiswave-mister/mister
+R=$(cd "$(dirname "$0")/../.." && pwd)
 B=~/build_aw/aica_arm
 mkdir -p $B
 export PATH=~/tools/oss-cad-suite/bin:$PATH

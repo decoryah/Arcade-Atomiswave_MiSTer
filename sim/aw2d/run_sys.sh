@@ -1,7 +1,7 @@
 #!/bin/bash
 # run_sys.sh [args...]: builds the frame player's bench in WSL (~/build_aw/aw2d_sys) and runs it. See tb_sys.cpp.
 set -e
-R=/mnt/c/repos/atomiswave-mister/mister
+R=$(cd "$(dirname "$0")/../.." && pwd)
 B=${BDIR:-~/build_aw/aw2d_sys}
 mkdir -p $B
 export PATH=~/tools/oss-cad-suite/bin:$PATH
