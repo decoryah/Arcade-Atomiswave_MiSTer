@@ -309,10 +309,20 @@ The LED is on while the game loads, then blinks with the fields drawn.
   field every other line), 240p or, since 2026-12-24, 480p at 31 kHz. In 480p every frame shows all 480 rows, so the
   renderer draws a new picture into a second frame buffer (byte 0x3CC00000, `aw_pkg.sv`) while the scan-out shows the
   other, and shows it from the blank after its first parity's rows are drawn; the second parity follows as in 480i
-  (when no newer picture waits) and until it is there each missing row is the mean of the rows above and below. So no
-  picture shows half drawn and none later than in 480i, and the game's timing is the same in all three modes (the
-  sync generator counts a 13.5 MHz tick in every mode, and a 480p frame is as long as a 480i field). The BIOS's first screen on a new board (or a new cartridge) reads "NOTICE / ALL
-  BACKUP DATA WAS CLEARED"; with the `.mra` files' BIOS patch (2026-12-01, NVRAM above) the core no longer shows it.
+  when no newer picture waits, and when one does (a game drawing every frame), right after the first if both
+  drawings and the newer picture's video memory copy fit before the next blank (estimated from the parity just drawn
+  and the last copy, with a quarter more each: 2026-12-25). Until the second parity is there each missing row is the
+  mean of the rows above and below. So no picture shows half drawn and none later than in 480i, and the game's timing
+  is the same in all three modes (the sync generator counts a 13.5 MHz tick in every mode, and a 480p frame is as
+  long as a 480i field).
+- The sync generator follows the scan-out's vertical blank. Until 2026-12-25 it was left alone within four lines
+  either way, and in 480i (fields of 262 and 263 lines, the generator's 262.5) it settled in about half the starts with
+  the game's vertical blank interrupt half a 15 kHz line before the scan-out's blank in every other field: a game
+  writing STARTRENDER in that interrupt (Dolphin Blue's logo, whole-machine simulation) had its video memory copy
+  still running at the blank, the picture waited a field and the next replaced it, so 60 pictures a second showed as
+  30. Now the interrupt always comes just after the blank (`holly_pvr.sv`).
+- The BIOS's first screen on a new board (or a new cartridge) reads "NOTICE / ALL BACKUP DATA WAS CLEARED"; with the
+  `.mra` files' BIOS patch (2026-12-01, NVRAM above) the core no longer shows it.
 - Timing is met on every clock in `Atomiswave_20261127m_DV1.rbf` (fitter seed 2; the least setup margin is 0.28 ns,
   on the CPU's clock) and in `Atomiswave_20261127m.rbf` (seed 1; 0.04 ns, on the system clock; the HDMI scaler's has
   0.16 ns, the CPU's 0.23 ns).

@@ -271,9 +271,10 @@ module holly_pvr
 	logic [24:0] sc_addr;
 	// 480p (2026-12-24): every frame shows all 480 rows, so a picture is drawn into the frame buffer not shown (FB_BASE
 	// and FB2_BASE in turn) and shown from the vertical blank after its first parity's drawing ends; its second parity
-	// follows into the same buffer as in 480i (between blanks if no new picture waits, else not at all), shown from the
-	// blank after it ends. Until then the scan-out shows the parity it has with the rows between them filled
-	// (aw2d_scanout.sv), so a picture is never shown half drawn and never later than in 480i.
+	// follows into the same buffer as in 480i (between blanks if no new picture waits; with one waiting, right after the
+	// first if both fit before the next blank: chain, below; else not at all), shown from the blank after it ends. Until
+	// then the scan-out shows the parity it has with the rows between them filled (aw2d_scanout.sv), so a picture is
+	// never shown half drawn and never later than in 480i.
 	localparam logic [24:0] FB2_OFF = 25'(FB2_BASE - FB_BASE);
 	logic        r480;                  // the renderer's mode: p480, taken at a vertical blank with no drawing running
 	logic        sb, tb;                // the buffer to show (taken by the scan-out at vbl_start), the one drawn into
@@ -382,13 +383,19 @@ module holly_pvr
 	end
 	// how far the counter is past SPG_VBLANK.vstart (modulo the lines)
 	always_comb dvb = (scanline >= spg_vblank[9:0]) ? scanline - spg_vblank[9:0] : scanline + spg_load[25:16] + 10'd1 - spg_vblank[9:0];
-	wire in_step = (dvb <= 10'd4) || (dvb >= spg_load[25:16] - 10'd3);
+	wire in_step = (dvb >= spg_load[25:16] - 10'd3);
 	always_ff @(posedge clk)
 	begin
 		ev_spg <= 3'd0;
 		// the scan-out's vertical blank: its fields are 263 and 262 lines, the counter's 262.5, so a field may be half a
-		// line off; more than four counts off (a game's other SPG_LOAD, or after reset) it is set to the line before
-		// SPG_VBLANK.vstart, so the next step reaches it and raises what is there
+		// line off; unless the counter is one to four counts before SPG_VBLANK.vstart (a game's other SPG_LOAD, after
+		// reset, or past vstart) it is set to the line before it, so the next step reaches it and raises what is there.
+		// Until 2026-12-25 four counts past vstart passed too, and 480i locked with the vertical blank interrupt half a
+		// 15 kHz line before the scan-out's blank in every other field in about half the starts: a game that writes
+		// STARTRENDER in that interrupt had its video memory copy pass (vram_snap.sv) still running at the blank, the
+		// picture waited a field and the next one replaced it, so a game drawing 60 pictures a second showed 30
+		// (whole-machine simulation, Dolphin Blue's logo); in 480p (no half lines) a switch from that lock kept the
+		// interrupt before the blank in every frame. Now it comes after the blank (6 clocks or one counter line).
 		if (vbl_start && !in_step && !spg_fast)
 		begin
 			scanline <= (spg_vblank[9:0] == 10'd0) ? spg_load[25:16] : spg_vblank[9:0] - 10'd1;
@@ -961,7 +968,9 @@ module holly_pvr
 	logic [8:0]  fb_y;
 	logic [23:0] fb_rgb;
 	logic        rendering;
-	assign snap_hold = rendering;
+	logic        chain;                 // 480p: the shown picture's other parity is drawn next, before the waiting picture's
+	                                    // video memory copy and palette (below)
+	assign snap_hold = rendering || chain;
 	// The palette a picture is drawn with is the one of the moment its STARTRENDER was written, as the chip reads it
 	// while it draws, within milliseconds. Here the drawing comes a field or more later, and the games do not wait:
 	// after render done they write the next frame's colours (KOF NeoWave's fighters' hit flashes and afterimages, drawn
@@ -1016,7 +1025,7 @@ module holly_pvr
 			if (!pc_i[10]) pc_i <= pc_i + 11'd1;
 			else if (!pc_v) begin pc_run <= 1'b0; pal_ctrl_r <= pal_ctrl_s; end
 		end
-		else if (pc_owed && !rendering && !c_start && !pp_run && !pp_v)
+		else if (pc_owed && !rendering && !c_start && !chain && !pp_run && !pp_v)
 		begin
 			pc_run <= 1'b1; pc_owed <= snap_req; pc_i <= 11'd0;
 		end
@@ -1127,10 +1136,35 @@ module holly_pvr
 	wire  go_m = !vbl_start && !rendering && !c_start && !built_p240 && have_shown && !have_pend && need != 2'b00
 		&& !copy_mode && !snap_busy && !pal_busy && !go_r;                                  // between blanks: the parity left over
 	assign rtt_held = rtt_need != 2'b00 || rtt_job || rtt_new;
+	// 480p (2026-12-25): a game drawing a picture every frame has the next one waiting by the time a parity's drawing
+	// ends, and go_m drew the other parity never: every frame showed one parity with the rows between filled. The waiting
+	// picture's video memory copy pass and palette come only when no drawing runs, so the shown picture's other parity
+	// can still be drawn right after its first (chain: the copy and the palette held for the clock between), with its own
+	// textures and palette, if both drawing and copy are over before the next blank: the clocks since the blank, the
+	// parity just drawn's and the last copy pass's, each with a quarter more, and 16,384 clocks, under a frame
+	// (1,351,350). Else the frame keeps its filled rows; a picture is never shown later for it.
+	logic [20:0] svb;                   // clocks since the last vertical blank (saturating)
+	logic [20:0] pass_clk, pass_last;   // the copy pass running: its clocks so far; the last pass's
+	logic        snap_busy_d;
+	logic [25:0] est_a, est_b;
+	logic        fits;
+	always_ff @(posedge clk)
+	begin
+		if (vbl_start) svb <= '0; else if (!(&svb)) svb <= svb + 21'd1;
+		snap_busy_d <= snap_busy;
+		if (snap_busy && !snap_hold && !(&pass_clk)) pass_clk <= pass_clk + 21'd1;
+		if (snap_busy_d && !snap_busy) begin pass_last <= pass_clk; pass_clk <= '0; end
+		est_a <= {5'd0, svb} + {2'd0, rclk} + {4'd0, rclk[23:2]};
+		est_b <= {5'd0, pass_last} + {7'd0, pass_last[20:2]} + 26'd16384;
+		fits <= (est_a + est_b) < 26'd1351350;
+		if (rst) begin pass_clk <= '0; pass_last <= '0; end
+	end
+	wire  go_c = chain && !vbl_start && !rendering && !c_start && rtt_need == 2'b00 && !copy_mode;
 	logic [3:0] rtts;                   // render to texture parities drawn (debug)
 	always_ff @(posedge clk)
 	begin
 		c_start <= 1'b0;
+		chain <= 1'b0;
 		if (rendering)
 		begin
 			rclk <= rclk + 24'd1;
@@ -1144,6 +1178,10 @@ module holly_pvr
 					if (tb) bm1[built_p240 ? dpar : c_field] <= 1'b1;
 					else bm0[built_p240 ? dpar : c_field] <= 1'b1;
 					sb <= tb;
+					// the other parity next (above), while the waiting picture's copy pass is still owed (none ran
+					// since this drawing began: the textures are this picture's)
+					chain <= have_pend && snap_busy && need != 2'b00 && !built_p240 && !copy_mode && rtt_need == 2'b00
+						&& !rtt_new && fits;
 				end
 			end
 		end
@@ -1154,7 +1192,7 @@ module holly_pvr
 			// 480p: the new picture goes into the buffer the scan-out does not take at this blank
 			if (r480) begin tb <= !sb; if (sb) bm0 <= 2'b00; else bm1 <= 2'b00; end
 		end
-		if (go_v || go_m)
+		if (go_v || go_m || go_c)
 		begin
 			if (built_p240)
 			begin
