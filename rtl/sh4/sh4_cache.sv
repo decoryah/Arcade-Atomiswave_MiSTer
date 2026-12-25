@@ -162,7 +162,9 @@ wire    [31:0]  ccr_rdata = {16'd0, ccr_iix, 6'd0, ccr_ice, ccr_oix, 1'b0, ccr_o
 //has no path from an MLAB's write side, so a word read in the clock after its write (a store's merge or a load right
 //after a store to the same longword; sq_save's copy into the line buffer) was never checked, and builds with them froze
 //at 115.7 MHz where the same logic ran at 73.6. As MLABs they were two copies (one read each), sq and sqb, written
-//alike; in registers the drain reads sq itself (2026-12-25, room: sqb's 512 registers).
+//alike; in registers the drain reads sq itself (2026-12-25, room: sqb's 512 registers). The drain reads a copy in a
+//block RAM (u_sqd below), written with sq, read at the drain's next word (2026-12-25, room: sq's second read
+//multiplexer, 32 of 16 ways): unlike an MLAB its write and read are clocked and checked.
 (* ramstyle = "logic" *) logic [31:0] sq  [0:15] /*verilator public_flat_rd*/;  //{queue, longword}
 logic           dr_sq;              //the line buffer's line is store queue dr_qn's: words not in sq_saved are in sq
 logic           dr_qn;
@@ -614,7 +616,8 @@ wire            req_ia  = disp_fi || (state == S_IFILL_REQ) || (state == S_IBYP_
 assign  I_BUS.req_addr  = dr_req ? {wb_pa, wb_drain_word, 2'b00} :
                           req_ia ? {cur_iaddr[31:2], 2'b00} :
                                    {cur_addr[31:2], (st_fill || disp_fd) ? 2'b00 : cur_addr[1:0]};
-wire    [31:0]  wb_word = (dr_sq && !sq_saved[wb_drain_word]) ? sq[{dr_qn, wb_drain_word}] :
+logic   [31:0]  sqd_q;              //u_sqd: sq[{dr_qn, wb_drain_word}] wherever the drain takes it (below)
+wire    [31:0]  wb_word = (dr_sq && !sq_saved[wb_drain_word]) ? sqd_q :
                           wb_drain_word[0] ? wb_o[wb_drain_word[2:1]] : wb_e[wb_drain_word[2:1]];
 assign  I_BUS.req_wdata = dr_req ? wb_word : cur_wdata;
 assign  I_BUS.req_wstrb = dr_req ? 4'b1111 : (st_fill || disp_req) ? 4'b0000 : cur_wstrb;
@@ -627,6 +630,12 @@ assign  I_BUS.req_pairs   = !dr_req && ((state == S_DFILL_REQ) || (disp_fd && di
 wire            fsm_wait = (state == S_IFILL_WAIT) || (state == S_IBYP_WAIT) || (state == S_DFILL_WAIT) ||
                            (state == S_STORE_WAIT) || (state == S_DBYP_WAIT);
 wire            fsm_rsp_ready = mem_pending && fsm_wait;
+//The write engine's next word (its register below is loaded with it): the drain copy of the store queues is read with
+//it a clock ahead
+wire            dr_start = !dr_act && dr_pend && !fsm_wait && !(state == S_DFILL_REQ && wb_then_fill);
+wire    [2:0]   dr_nw    = dr_start ? 3'd0 :
+                           (dr_act && !dr_wait && I_BUS.req_ready && wb_drain_word != 3'd7) ? wb_drain_word + 3'd1 :
+                                                                                             wb_drain_word;
 assign  I_BUS.rsp_ready = fsm_rsp_ready || dr_wait;
 wire            bus_rsp = I_BUS.rsp_valid && fsm_rsp_ready;
 
@@ -1287,22 +1296,17 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
 
         ////////  The write engine: the line buffer out to memory, a burst of 8 beats and its one answer. It starts
         //when the FSM is not in a transaction of its own (and holds its requests off then)
+        wb_drain_word <= dr_nw;                         //(the next word, above: a word a beat taken, 0 at the start)
         if(dr_act) begin
             if(!dr_wait) begin
-                if(I_BUS.req_ready) begin
-                    if(wb_drain_word == 3'd7) begin dr_wait <= 1'b1; dr_pend <= 1'b0; end
-                    else wb_drain_word <= wb_drain_word + 3'd1;
-                end
+                if(I_BUS.req_ready && wb_drain_word == 3'd7) begin dr_wait <= 1'b1; dr_pend <= 1'b0; end
             end
             else if(I_BUS.rsp_valid) begin
                 dr_act  <= 1'b0;
                 dr_wait <= 1'b0;
             end
         end
-        else if(dr_pend && !fsm_wait && !(state == S_DFILL_REQ && wb_then_fill)) begin
-            dr_act        <= 1'b1;
-            wb_drain_word <= 3'd0;
-        end
+        else if(dr_start) dr_act <= 1'b1;
 
         ////////  Speculative dispatch captures: loaded every RUNNING edge, held through an
         //excursion (read only outside S_IDLE). At a resolve edge they hold the resolving
@@ -1398,13 +1402,19 @@ wire            res_wr_lm   = res_d && bram_write;          //a local-register w
 //saved before a store changes it. One at a time: the first two wait for the buffer to be sent (!dr_busy at S_WBUF_RD)
 //and never overlap, the last is only while it is not sent (dr_pend)
 wire            sq_we    = res_wr_lm && bram_is_sq;
+wire    [31:0]  sq_wd    = merge_word(sq_old, bram_wdata_q, bram_wstrb);
+//The drain's copy of the store queues: written with sq, read at the drain's next word. A store in the clock its word is
+//read here is to a word the drain takes from the line buffer from then on (sq_saved: such a store saves the word
+//first), so no bypass (checked below).
+sh4_ram_wt #(.AW(4), .DW(32), .BL(1), .OLD(1)) u_sqd (.i_CLK(i_CLK), .i_EN(cen), .i_RADDR({dr_qn, dr_nw}),
+    .i_WE(sq_we), .i_BWE(1'b1), .i_WADDR(sq_wa), .i_DI(sq_wd), .o_DO(sqd_q));
 wire            sq_save  = sq_we && dr_sq && dr_pend && bram_addr[5] == dr_qn && !sq_saved[bram_addr[4:2]];
 wire            sq_take  = state == S_SQ_REQ && !dr_busy;
 wire            wbc_we   = state == S_WBUF_CAP;
 wire            cap_we   = cap_act && cap_v;
 always_ff @(posedge i_CLK) begin if(cen) begin
     if(sq_we) begin
-        sq[sq_wa]  <= merge_word(sq_old, bram_wdata_q, bram_wstrb);
+        sq[sq_wa]  <= sq_wd;
     end
     if(sq_take) sq_saved <= 8'd0;
     else if(sq_save) sq_saved[bram_addr[4:2]] <= 1'b1;
@@ -1436,6 +1446,9 @@ always @(posedge i_CLK) if(i_RST_n && cen) begin
     if(cap_we + wbc_we + sq_save > 1)
         $fatal(1, "sh4_cache: two writers of the line buffer in one clock (cap %b, wbuf %b, sq save %b)", cap_we, wbc_we, sq_save);
     if(sq_we && sq_take) $fatal(1, "sh4_cache: a store queue write at a PREF's copy");
+    if(dr_req && dr_sq && !sq_saved[wb_drain_word] && sqd_q != sq[{dr_qn, wb_drain_word}])
+        $fatal(1, "sh4_cache: the drain copy of store queue %0d word %0d is %08h, the queue's %08h", dr_qn, wb_drain_word,
+               sqd_q, sq[{dr_qn, wb_drain_word}]);
     //the answers' choice above: a registered one and the array's never in the same clock
     if(hit_rsp_d && rsp_valid_d) $fatal(1, "sh4_cache: a data answer registered and one resolving in the same clock");
     if(hit_rsp_i && rsp_valid_i) $fatal(1, "sh4_cache: a fetch's answer registered and one resolving in the same clock");
