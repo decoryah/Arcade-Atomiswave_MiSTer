@@ -249,8 +249,13 @@ Service.
 
 ## OSD
 
-* **Video**: 480i (the default) or 240p; **480i fields** (normal or swapped) and **480i flicker filter** (the games' own
-  vertical filter), greyed out in 240p.
+* **Scan rate**: 15 kHz (the default) or 31 kHz. Choosing 31 kHz first shows a warning: 31 kHz is for VGA monitors,
+  scalers (RetroTINK 4K, OSSC) and 31 kHz arcade monitors; a 15 kHz-only CRT shows no picture, and some older ones can
+  be damaged. **Switch to 31 kHz** then switches, and the switch is kept only if the OSD is opened within 15 seconds (a
+  countdown shows); otherwise the core goes back to 15 kHz by itself. Closing the OSD without switching leaves it at
+  15 kHz. A game whose settings were saved at 31 kHz starts at 31 kHz.
+* **Video**: at 15 kHz, 480i (the default) or 240p; at 31 kHz, 480p (greyed out: the only one). **480i fields** (normal
+  or swapped) and **480i flicker filter** (the games' own vertical filter), greyed out unless 480i.
 * **CPU clock (overclock)**, a page of its own: **Clock** 73.6 MHz (No OC, safe: the default), 90 MHz (Min OC), 101 MHz
   (Avg OC) or 115.7 MHz (Max OC), kept per game; **Reset to apply**. Above 73.6 MHz the CPU runs faster than the FPGA
   design is verified for: games may hang, restart or show glitches, and then the clock is lowered for that game.

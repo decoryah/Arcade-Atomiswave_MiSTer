@@ -216,12 +216,19 @@ Not checked: the stick's speed and the Y direction in play (the game's I/O TEST 
 
 ## The menu
 
-- **Video:** 480i (15 kHz, the default) or 240p (15 kHz) for a 15 kHz CRT, or 480p (31 kHz, since 2026-12-24, the
-  owner's request: VGA monitors and the Atomiswave's own 31 kHz timing, and a progressive picture for scalers such as
-  the RetroTINK 4K) (`aw2d_scanout.sv`, `holly_pvr.sv`). Status bits 2:1: bit 2 was 240p before 2026-12-24 and bit 1
-  had never been used, so saved settings keep their mode; that is why 480p is the second of the three in the line. A
-  saved "480i fields: Swapped" (bit 3) stays what it was and does not turn into 31 kHz, which a 15 kHz-only monitor
-  must not get. **480i fields**, **480i flicker filter** (on: the games' own vertical filter), both greyed out unless
+- **Scan rate** and **Video:** 15 kHz with 480i (the default) or 240p for a 15 kHz CRT, or 31 kHz with 480p (since
+  2026-12-24, the owner's request: VGA monitors and the Atomiswave's own 31 kHz timing, and a progressive picture for
+  scalers such as the RetroTINK 4K) (`aw2d_scanout.sv`, `holly_pvr.sv`). Since 2026-12-25 (owner's design) Scan rate is
+  a line of its own (bit 1) and Video is 480i / 240p (bit 2, 240p as before 2026-12-24, so saved settings keep their
+  mode), shown at 31 kHz as a greyed "480p" line (bit 23, always 0). Choosing 31 kHz only shows a warning (a 15 kHz-only
+  CRT shows nothing at 31 kHz and some can be damaged) and **Switch to 31 kHz** (an R item, bit 21: it closes the
+  OSD); the switch is kept only if the OSD is opened within 15 s, counted down in the MiSTer's info box (the conf
+  string's I line), else the core goes back to 15 kHz and puts the settings back itself, as a PC's "keep these display
+  settings?" (`aw_scanrate.sv`, its bench `sim/scanrate`). A kept switch is bit 22, set by the core (hps_io's
+  status_set) and saved with the settings, so a game saved at 31 kHz starts at 31 kHz; closing the OSD without the
+  switch puts Scan rate back to 15 kHz, and 15 kHz clears bit 22, so each switch asks again. The first 480p build's
+  single line (2026-12-24, "480i / 480p / 240p", bits 2:1) put 480p between the other two, so stepping from 480i to
+  240p sent 31 kHz for a moment. The MiSTer saves the settings only by its own Save settings item. **480i fields**, **480i flicker filter** (on: the games' own vertical filter), both greyed out unless
   480i is chosen (they do nothing in the other two). **Flip screen** (Off / On, since
   2026-12-09, asked for Animal Basket and the other vertical games: Block Pong-Pong, WaiWai Drive): the picture turned
   180 degrees in the scan-out (`aw2d_scanout.sv`), for a cabinet whose monitor hangs the other way up.
