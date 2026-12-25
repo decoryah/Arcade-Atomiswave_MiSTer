@@ -180,14 +180,14 @@ module aw2d_lb (
     reg  [15:0]  x2_f;                  // the second of two conversions from one word
     reg          x2_settle;
     wire signed [9:0] c_r = 10'sd158 - $signed({5'd0, c1_fb}) - $signed({2'd0, c1_f[30:23]});
-    wire [32:0]  c_sh = {1'b1, c1_f[22:0], 9'd0} >> c_r[5:0];
-    reg  [32:0]  c2_t;
-    reg          c2_zero, c2_ovf, c2_neg;
-    wire [32:0]  c_mag  = {1'b0, c2_t[32:1]} + {32'd0, c2_t[0]};
+    wire [25:0]  c_sh = {1'b1, c1_f[22:0], 9'd0} >> c_r[5:0];
+    reg  [25:0]  c2_t;
+    reg          c2_zero, c2_ovf, c2_neg, c2_sat;
+    wire [24:0]  c_mag  = c2_t[25:1] + {24'd0, c2_t[0]};
     wire         c_wide = c2_dst[1];
     wire [24:0]  c_lim  = c_wide ? 25'h1ffffff : 25'h07fffff;
-    wire         c_sat  = c2_ovf || c_mag > {8'd0, c_lim};
-    wire [24:0]  c_m    = c_sat ? c_lim : c_mag[24:0];
+    wire         c_sat  = c2_ovf || c2_sat;
+    wire [24:0]  c_m    = c_sat ? c_lim : c_mag;
     wire signed [25:0] c_val = c2_zero ? 26'sd0 : c2_neg ? -$signed({1'b0, c_m}) : $signed({1'b0, c_m});
     wire         conv_busy = c1_v || c2_v || int_pend || s_k || s_f || s_o || s_ko || ofs_pend || s_c;
     // a far x or y (exponent 141 to 157): the mantissa rounded to 23 bits (at 141 to 22), saturating; its scale
@@ -227,7 +227,7 @@ module aw2d_lb (
     // corners compared exactly: a far coordinate by its mantissa and scale too (two far values saturate alike)
     function automatic ceq(input [23:0] a, input [23:0] b, input [4:0] sa, input [4:0] sb, input [23:0] fa,
                            input [23:0] fb);
-        ceq = a == b && sa == sb && (sa == 5'd0 || fa == fb);
+        ceq = sa == sb && fa == fb;
     endfunction
     wire         x30 = ceq(vx[3], vx[0], vsx[3], vsx[0], vfx[3], vfx[0]);
     wire         x31 = ceq(vx[3], vx[1], vsx[3], vsx[1], vfx[3], vfx[1]), x32 = ceq(vx[3], vx[2], vsx[3], vsx[2], vfx[3], vfx[2]);
@@ -257,11 +257,12 @@ module aw2d_lb (
     // the test takes five clocks: the corners, depths and colours; then u and v in turn, each in two steps
     reg          pos_ok, cc_ok, cu_ok, cv_ok;
     reg signed [26:0] c_s1;
-    reg signed [27:0] c_s2;
+    reg signed [26:0] c_s2;
 
     // the attribute being worked on: 0 u, 1 v, 2 a, 3 r, 4 g, 5 b, 6 depth; texels or colour steps with 12 fraction
     // bits, depth as an integer (zf: on the scale of the largest of the three)
     reg   [2:0]  ak;                    // the next attribute whose products are made (7: none left)
+    reg   [2:0]  asel;                  // a0's attribute: ak, but rk at A_R3 (ar0)
     // The attributes overlap: while one's steps are being divided, the next one's products are made (and wait in
     // pn_* if the dividers are still busy) and the one before has its first value made and written. dk: the
     // attribute being divided; rk: the one whose first value and steps are being written.
@@ -291,10 +292,10 @@ module aw2d_lb (
             endcase
         end
     endfunction
-    wire signed [25:0] a0 = attr(ak, pz_r ? pu_s[0] : vu[0], pz_r ? pv_s[0] : vv[0], vc[0], zf[0]);
+    wire signed [25:0] a0 = attr(asel, pz_r ? pu_s[0] : vu[0], pz_r ? pv_s[0] : vv[0], vc[0], zf[0]);
     wire signed [25:0] a1 = attr(ak, pz_r ? pu_s[1] : vu[1], pz_r ? pv_s[1] : vv[1], vc[1], zf[1]);
     wire signed [25:0] a2 = attr(ak, pz_r ? pu_s[2] : vu[2], pz_r ? pv_s[2] : vv[2], vc[2], zf[2]);
-    wire signed [25:0] ar0 = attr(rk, pz_r ? pu_s[0] : vu[0], pz_r ? pv_s[0] : vv[0], vc[0], zf[0]);
+    wire signed [25:0] ar0 = a0;
     function automatic [5:0] blen(input [25:0] x);      // bit length (0 for 0)
         integer i;
         begin
@@ -322,12 +323,11 @@ module aw2d_lb (
     wire signed [26:0] da1 = a1 - a0;
     wire signed [26:0] da2 = a2 - a0;
     // the fourth vertex continues the plane of the first three: a3 - a0 = (a1 - a0) + (a2 - a0), give or take 2
-    wire signed [28:0] cont = $signed({c_s1[26], c_s1[26], c_s1}) - $signed({c_s2[27], c_s2});
+    wire signed [28:0] cont = $signed({c_s1[26], c_s1[26], c_s1}) - $signed({c_s2[26], c_s2[26], c_s2});
     wire         cont_ok = cont >= -29'sd2 && cont <= 29'sd2;
     wire         is_rect = pos_ok && (sprite || ((!g_tex || (cu_ok && cv_ok)) && cc_ok));
     // the corner the fan's second triangle adds
-    wire signed [25:0] fan_u = vu[0] + vu[2] - vu[1];
-    wire signed [25:0] fan_v = vv[0] + vv[2] - vv[1];
+    wire signed [26:0] fan_d = a2 - da1;   // M_CHK1 (u), M_CHK2 (v): a sprite's D, A + C - B, into vu[3] / vv[3]
 
     // ------------------------------------------------------------------------------------------------ a primitive
     reg          rect_r, grad_r, bad_r, empty_r, sdet, zg_r;
@@ -353,35 +353,39 @@ module aw2d_lb (
     // the first row (12 bits, beat 3 [63:52]) and how many follow (11 bits, beat 1 [31:21]), or neither (beat 0 [59])
     // (the least v kept as v[25:12], its floor; the greatest as {v[25:12], v[11:0] != 0}, its ceiling's two parts: both
     // order as v does, 2026-12-19, room: were 26 bits)
-    reg signed [13:0] vl01, vl;
-    reg signed [14:0] vh01, vh;
+    // (u and v share one pipeline, u a clock behind v: stage 1 at E_START (v) and E_MM (u), the last at E_DET2 (v)
+    // and E_DET3 (u))
+    reg signed [13:0] sl01, sl, slo14, slo4;
+    reg signed [14:0] sh01, sh, shi15, shm15;
+    reg          s_u1, s_u2;
     function automatic signed [14:0] kc(input [25:0] v);
         kc = {v[25:12], v[11:0] != 12'd0};
     endfunction
-    reg signed [13:0] vlo14;
-    reg signed [14:0] vhi15, vhm15;
     reg  [11:0]  vlo_r;
     reg  [10:0]  vspan_r;
     reg          vcl_r;
-    wire signed [15:0] vsp16 = {vhm15[14], vhm15} - {{2{vlo14[13]}}, vlo14};
-    wire         vcl_ok = p240 && g_tex && vlo14 >= -14'sd2048 && vlo14 <= 14'sd2047 && vsp16 <= 16'sd2047;
+    wire signed [15:0] ssp16 = {shm15[14], shm15} - {{2{slo4[13]}}, slo4};
+    wire         scl_ok = p240 && g_tex && slo4 >= -14'sd2048 && slo4 <= 14'sd2047 && ssp16 <= 16'sd2047;
     // and the texel columns, the same way: a sprite turned on its side runs u down the screen, so its first line,
     // sampled at its top edge, would take half a texel from the far side of its texture (a white dot on Block
     // Pong-Pong's logo, the owner, 2026-12-13). The first column and how many follow go in u's step-down word
     // ([48:37] and [36:26]; zero without), the flag in beat 0 [61]
-    reg signed [13:0] ul01, ul;
-    reg signed [14:0] uh01, uh;
     // E_START's least and greatest of corners 0 and 1 from one compare each (2026-12-17, room: there were a < and a >;
     // when the two are equal either is both)
     wire         x01_lt = kx(vx[0]) < kx(vx[1]), y01_lt = ky(vy[0], p240) < ky(vy[1], p240);
-    wire         v01_lt = vv[0] < vv[1], u01_lt = vu[0] < vu[1];
-    reg signed [13:0] ulo14;
-    reg signed [14:0] uhi15, uhm15;
+    wire signed [25:0] t0 = s_u1 ? vu[0] : vv[0], t1 = s_u1 ? vu[1] : vv[1], t2 = s_u2 ? vu[2] : vv[2];
+    wire         t01_lt = kc(t0) < kc(t1);
+    always_ff @(posedge clk) begin
+        s_u1  <= (st == E_START && !far_go) || st == E_FD3;
+        s_u2  <= s_u1;
+        sl01  <= t01_lt ? $signed(t0[25:12]) : $signed(t1[25:12]); sh01 <= t01_lt ? kc(t1) : kc(t0);
+        sl    <= sl01 < $signed(t2[25:12]) ? sl01 : $signed(t2[25:12]); sh <= sh01 > kc(t2) ? sh01 : kc(t2);
+        slo14 <= sl; shi15 <= $signed({sh[14], sh[14:1]}) + $signed({14'd0, sh[0]}) - 15'sd1;
+        slo4  <= slo14; shm15 <= (shi15 < $signed({slo14[13], slo14})) ? $signed({slo14[13], slo14}) : shi15;
+    end
     reg  [11:0]  ulo_r;
     reg  [10:0]  uspan_r;
     reg          ucl_r;
-    wire signed [15:0] usp16 = {uhm15[14], uhm15} - {{2{ulo14[13]}}, ulo14};
-    wire         ucl_ok = p240 && g_tex && ulo14 >= -14'sd2048 && ulo14 <= 14'sd2047 && usp16 <= 16'sd2047;
     reg   [7:0]  ze_r [0:2];
     reg   [7:0]  zE_r;
     reg   [9:0]  x0p, x1p;
@@ -450,7 +454,7 @@ module aw2d_lb (
     wire signed [23:0] fd_0 = fd_y ? vy[0] : vx[0];
     // (one shifter for the far coordinate and the near, 2026-12-19, room: there were two)
     wire         fd_far = fd_s != 5'd0;
-    wire signed [23:0] fd_a = (fd_far ? fd_f : fd_c) >>> (fd_far ? fs_r - fd_s : fs_r);
+    wire signed [23:0] fd_a = fd_f >>> (fs_r - fd_s);
     wire signed [23:0] fd_0s = fd_0 >>> fs_r;
     wire signed [24:0] fd_d = $signed({fd_a[23], fd_a}) - $signed({fd_0s[23], fd_0s});
 
@@ -489,11 +493,14 @@ module aw2d_lb (
     // One shifter for both (2026-12-17, room): P_M's products by shu_r / shv_r, A_M2..A_M5's by m_sh. Its amount is a
     // register, set a clock ahead from the state the product lands in (P_M at pk: the product of corner pk - 2; A_M1 ->
     // A_M2 and A_M4 -> A_M5 take c1_r's scale, A_M2 -> A_M3 and A_M3 -> A_M4 c2_r's): none of those states waits.
-    reg   [5:0]  mp_sa;
+    reg   [4:0]  mp_sa;
     always_ff @(posedge clk)
-        mp_sa <= (st == P_M) ? ((pk < 3'd4) ? shu_r : shv_r) :
-                 (st == A_M1 || st == A_M4) ? (c1_r ? {1'b0, fs_r} : 6'd0) :
-                 (st == A_M2 || st == A_M3) ? (c2_r ? {1'b0, fs_r} : 6'd0) : 6'd0;
+        mp_sa <= (st == P_M) ? ((pk < 3'd4) ? shu_r[4:0] : shv_r[4:0]) :
+                 (st == A_M1 || st == A_M4) ? (c1_r ? fs_r : 5'd0) :
+                 (st == A_M2 || st == A_M3) ? (c2_r ? fs_r : 5'd0) : 5'd0;
+    // synthesis translate_off
+    always_ff @(posedge clk) if (!rst && (shu_r[5] || shv_r[5])) $fatal(1, "aw2d_lb: shu_r or shv_r above 31");
+    // synthesis translate_on
     // (0 after every other state, 2026-12-19, room: so every product lands through mp_x, and acc takes mp_x always)
     wire signed [51:0] mp_x = mp >>> mp_sa;
     wire signed [51:0] mp_s = mp_x;     // a product landing in P_M, scaled
@@ -570,12 +577,18 @@ module aw2d_lb (
     // the smallest, the tile key's floor, from the same three compares (2026-12-17, room: it had its own three; corner
     // 0 when not above either, else 1 when below 0 and not above 2, else 2: always a smallest value)
     wire [31:0]  zcmin = (!zg01 && !zg02) ? zc0 : (zg01 && !zg12) ? zc1 : zc2;
-    wire         zg_now = !rect_r && !sprite && !(vz[1] == vz[0] && vz[2] == vz[0]);     // a sprite keeps one depth
+    wire         zg_now = !rect_r && !sprite && !(vzq[1] && vzq[2]);     // a sprite keeps one depth
+    // (vzq: the corners' depths equal corner 0's, 2026-12-25, room: were compared again here)
+    // synthesis translate_off
+    always_ff @(posedge clk)
+        if (!rst && st == E_START && !rect_r && !sprite && (vzq[1] && vzq[2]) != (vz[1] == vz[0] && vz[2] == vz[0]))
+            $fatal(1, "aw2d_lb: the depth flags differ from the corners' depths");
+    // synthesis translate_on
 
     // the edges of the triangle: edge k runs from vertex k to the next and is positive on the triangle's side. Their
     // numbers are registers (timing), loaded for the edge about to be worked on: edge 0 at E_H3, the next at G_W0; the
     // scale a clock later (es_q), the scaled steps a clock after that (G_M2 on: G_M3 and G_W0 use them)
-    reg signed [25:0] eA, eB, eox, eoy;
+    reg signed [25:0] eA, eB, eo;
     wire signed [25:0] dx1w = dx1, dy1w = dy1, dx2w = dx2, dy2w = dy2;
     wire  [1:0]  ek_ld = (st == E_H3) ? 2'd0 : (st == G_W0 && wr_ok) ? ek + 2'd1 : ek;
     // Each edge is measured from a corner it has in range: edges 0 and 2 from corner 0 (edge 2 from its end: the same
@@ -587,29 +600,36 @@ module aw2d_lb (
     // one shifter for x and one for y, 2026-12-17, room)
     wire         al_1 = c2_r && !c1_r;
     wire  [4:0]  al   = (c1_r ^ c2_r) ? fs_r : 5'd0;
-    wire signed [25:0] dxs = (al_1 ? dx1w : dx2w) >>> al, dys = (al_1 ? dy1w : dy2w) >>> al;
-    wire signed [25:0] dx1a = al_1 ? dxs : dx1w, dy1a = al_1 ? dys : dy1w, dx2a = al_1 ? dx2w : dxs, dy2a = al_1 ? dy2w : dys;
+    reg          eb_ph;                 // the clock after an edge's change: the shifter is eB's (x), else eA's (y)
+    always_ff @(posedge clk) eb_ph <= st == E_H3 || (st == G_W0 && wr_ok);
+    wire signed [25:0] dsh = (eb_ph ? (al_1 ? dx1w : dx2w) : (al_1 ? dy1w : dy2w)) >>> al;
+    wire signed [25:0] dx1a = al_1 ? dsh : dx1w, dy1a = al_1 ? dsh : dy1w, dx2a = al_1 ? dx2w : dsh, dy2a = al_1 ? dy2w : dsh;
     // eA and eB are A = -dy1, B = dx1 (edge 0), A = dy1 - dy2, B = dx2 - dx1 (edge 1), A = dy2, B = -dx2 (edge 2), all
     // negated when sdet: each one subtraction of its two terms, swapped when negated (2026-12-19, room: there were
     // the edges' negations and then sdet's)
     always_ff @(posedge clk) begin
         logic signed [25:0] pa, qa, pb, qb;
+        case (ek)
+            2'd0:    begin pb = sdet ? 26'sd0 : dx1w; qb = sdet ? dx1w : 26'sd0; end
+            2'd1:    begin pb = sdet ? dx1a : dx2a; qb = sdet ? dx2a : dx1a; end
+            default: begin pb = sdet ? dx2w : 26'sd0; qb = sdet ? 26'sd0 : dx2w; end
+        endcase
         case (ek_ld)
             2'd0:    begin
-                pa = sdet ? dy1w : 26'sd0; qa = sdet ? 26'sd0 : dy1w; pb = sdet ? 26'sd0 : dx1w; qb = sdet ? dx1w : 26'sd0;
-                eox <= 26'sd0; eoy <= 26'sd0;
+                pa = sdet ? dy1w : 26'sd0; qa = sdet ? 26'sd0 : dy1w;
+                eo <= 26'sd0;
             end
             2'd1:    begin
-                pa = sdet ? dy2a : dy1a; qa = sdet ? dy1a : dy2a; pb = sdet ? dx1a : dx2a; qb = sdet ? dx2a : dx1a;
-                eox <= (c1_r && !c2_r) ? dx2w : dx1w; eoy <= (c1_r && !c2_r) ? dy2w : dy1w;
+                pa = sdet ? dy2a : dy1a; qa = sdet ? dy1a : dy2a;
+                eo <= (st == G_M0) ? ((c1_r && !c2_r) ? dy2w : dy1w) : ((c1_r && !c2_r) ? dx2w : dx1w);
             end
             default: begin
-                pa = sdet ? 26'sd0 : dy2w; qa = sdet ? dy2w : 26'sd0; pb = sdet ? dx2w : 26'sd0; qb = sdet ? 26'sd0 : dx2w;
-                eox <= 26'sd0; eoy <= 26'sd0;
+                pa = sdet ? 26'sd0 : dy2w; qa = sdet ? dy2w : 26'sd0;
+                eo <= 26'sd0;
             end
         endcase
-        eA <= pa - qa;
-        eB <= pb - qb;
+        if (!eb_ph) eA <= pa - qa;
+        if (eb_ph)  eB <= pb - qb;
     end
     wire         e_tl = eA > 26'sd0 || (eA == 26'sd0 && eB > 26'sd0);
     // one adder for acc and the product landing (2026-12-19, room: there were four): x's and y's numerators (A_M3,
@@ -622,22 +642,32 @@ module aw2d_lb (
     // The core's edge values are 32 bits: an edge whose steps reach 2^19 (a corner beyond about 1024 pixels) is
     // scaled down by es bits until they do not; the value at the first pixel is clamped to +-2^30 (the steps change it by
     // less than 2^29.2 over the screen, so its sign there stays right). The edge moves a few thousandths of a pixel.
-    wire  [25:0] eAm = eA[25] ? -eA : eA;
-    wire  [25:0] eBm = eB[25] ? -eB : eB;
-    wire  [25:0] eOr = eAm | eBm;
-    wire  [2:0]  es  = eOr[24] ? 3'd6 : eOr[23] ? 3'd5 : eOr[22] ? 3'd4 : eOr[21] ? 3'd3 : eOr[20] ? 3'd2 :
-                       eOr[19] ? 3'd1 : 3'd0;
+    function automatic [5:0] ge6(input [25:0] x);     // bit j - 19: |x| >= 2^j, j = 19..24 (|x| is below 2^25)
+        integer j;
+        reg [25:0] lo;
+        for (j = 19; j <= 24; j = j + 1) begin
+            lo = (26'd1 << j) - 26'd1;
+            ge6[j - 19] = x[25] ? (!(&(x | lo)) || (x & lo) == 26'd0) : |(x & ~lo);
+        end
+    endfunction
+    wire  [5:0]  eOr = ge6(eA) | ge6(eB);
+    wire  [2:0]  es  = eOr[5] ? 3'd6 : eOr[4] ? 3'd5 : eOr[3] ? 3'd4 : eOr[2] ? 3'd3 : eOr[1] ? 3'd2 :
+                       eOr[0] ? 3'd1 : 3'd0;
     reg   [2:0]  es_q;
     always_ff @(posedge clk) es_q <= es;
     // The scaled steps are rounded up (2026-12-05): the walk goes only right and down from the first pixel, so each edge
     // errs outward and two triangles sharing a far edge overlap by a unit a pixel stepped instead of cracking apart (the
     // shared edge's steps are the negated ones: floored, the pair lost a unit a pixel, isolated pixels between them).
     wire  [5:0]  es_m = (6'd1 << es_q) - 6'd1;
-    wire signed [26:0] eAs = ($signed({eA[25], eA}) + $signed({21'd0, es_m})) >>> es_q;
-    wire signed [26:0] eBs = ($signed({eB[25], eB}) + $signed({21'd0, es_m})) >>> es_q;
+    wire signed [25:0] eAB = (st == G_M3) ? eA : eB;
+    wire signed [26:0] eABs = ($signed({eAB[25], eAB}) + $signed({21'd0, es_m})) >>> es_q;
     reg signed [21:0] eAs_r, eBs_r;     // up to 2^19
     reg   [2:0]  es_r;
-    always_ff @(posedge clk) begin eAs_r <= eAs[21:0]; eBs_r <= eBs[21:0]; es_r <= es_q; end
+    always_ff @(posedge clk) begin
+        if (st == G_M2) eBs_r <= eABs[21:0];
+        if (st == G_M3) eAs_r <= eABs[21:0];
+        es_r <= es_q;
+    end
     wire         e_cf = c1_r && c2_r && ek == 2'd1;
     // the shift's amount as a register: its inputs are the edge's (es_r from G_M2 on, ek, the far scale) and settled
     // a clock before G_W0 uses it (it took the shift's adder off the system clock's tightest list builder path)
@@ -658,9 +688,11 @@ module aw2d_lb (
         for (int i = 30; i >= 0; i--) e_so[i] = e_so[i + 1] | e_d[22 + i];
     end
     wire  [31:0] e_ref = e_so[e_sa] ? {e_s, 1'b1, 30'd0} : e_sh[31:0];      // 0x40000000 or 0xC0000000
-    wire signed [24:0] ex_f = e_cf ? ex >>> fs_r : ex, ey_f = e_cf ? ey >>> fs_r : ey;
-    wire signed [25:0] e_x = $signed({ex_f[24], ex_f}) - eox;  // a pixel from a corner: within 25 bits
-    wire signed [25:0] e_y = $signed({ey_f[24], ey_f}) - eoy;
+    reg          e_sy;                  // the e path is y's: A_R0, G_M1 (set a clock ahead)
+    always_ff @(posedge clk) e_sy <= (st == A_D2 && wr_ok) || st == G_M0;
+    wire signed [24:0] e_in = e_sy ? ey : ex;
+    wire signed [24:0] e_f = e_cf ? e_in >>> fs_r : e_in;
+    wire signed [25:0] e_xy = $signed({e_f[24], e_f}) - eo;  // a pixel from a corner: within 25 bits
     // A triangle whose bounding box is within 2 x 2 pixels and holds no pixel centre it covers draws nothing (the tile
     // core tests the same edge values): it gets no entries, and the next record takes its place. A distant model is
     // mostly such triangles (Demolish Fist's helicopter in its intro wanted up to 1,349 entries of one tile, and the
@@ -673,10 +705,10 @@ module aw2d_lb (
     reg  [31:0]  cv_e;
     // (the steps read from eAs_r and eBs_r, which still hold the edge's at cv_go: the next edge's reach them two clocks
     // after G_W0, 2026-12-19, room: they were copied)
-    wire signed [32:0] cv_e33 = {cv_e[31], cv_e};
-    wire signed [32:0] cv_s1 = cv_e33 + eAs_r;
-    wire signed [32:0] cv_s2 = cv_e33 + eBs_r;
-    wire signed [32:0] cv_s3 = cv_s1 + eBs_r;
+    wire signed [31:0] cv_e32 = cv_e;
+    wire signed [31:0] cv_s1 = cv_e32 + eAs_r;
+    wire signed [31:0] cv_s2 = cv_e32 + eBs_r;
+    wire signed [31:0] cv_s3 = cv_s1 + eBs_r;
     // synthesis translate_off
     reg signed [21:0] cv_a_c, cv_b_c;
     always_ff @(posedge clk) begin
@@ -690,7 +722,7 @@ module aw2d_lb (
         if (st == E_DET1) begin
             sub_r <= !rect_r && x1p - x0p <= 10'd1 && y1p - y0p <= 9'd1;
             cov   <= {x1p != x0p && y1p != y0p, y1p != y0p, x1p != x0p, 1'b1};
-        end else if (cv_go) cov <= cov & {!cv_s3[32], !cv_s2[32], !cv_s1[32], !cv_e[31]};
+        end else if (cv_go) cov <= cov & {!cv_s3[31], !cv_s2[31], !cv_s1[31], !cv_e[31]};
     end
 
     // the record's first four beats
@@ -718,7 +750,7 @@ module aw2d_lb (
                           13'd0, tsp_r[23:22] == 2'd0, tsp_r[7:6], isp_r[31:29], isp_r[26],
                           list_tr ? tsp_r[28:26] : 3'd0, list_tr ? tsp_r[31:29] : 3'd1,
                           tsp_r[19], tsp_r[20], g_tex && g_ofs, grad_r, g_tex, !rect_r};
-    wire [63:0]  beat1 = {zg_r ? zmx_r : depth_r, vspan_r, tex_addr};
+    wire [63:0]  beat1 = {zmx_r, vspan_r, tex_addr};
     wire [63:0]  beat2 = {2'd0, ofs_r, y1p, y0p, x1p, x0p};
 
     // which attributes the record holds: u v, a r g b, depth (after the edges)
@@ -767,6 +799,7 @@ module aw2d_lb (
     wire [10:0]  n_op = cq[10:0], n_tr = cq[21:11];
     wire         t_full = {1'b0, n_op} + {1'b0, n_tr} >= 12'd1535;
     reg  [19:0]  blk;                   // the tile's block, tile * 1536 (B_RD: the tile is set by then)
+    wire [23:0]  ent_a = ent_base + {4'd0, blk} + (c_idx ? 24'd0 : list_tr ? {13'd0, 11'd1535 - n_tr} : {13'd0, n_op});
     // The depth a translucent triangle with a depth plane is sorted by, per tile (2026-12-11): its plane's value at
     // the tile's middle (wherever the triangle lies in it), kept within its corners' depths, not its first corner's.
     // A large triangle (a ground or a water surface drawn translucent, a veil over the screen) sorted by one corner
@@ -776,7 +809,7 @@ module aw2d_lb (
     // tile from the record's (B_INIT .. B_Z2, the multiplier), then a step of 32 pixels a tile; as float bits in
     // three clocks a tile (B_K0 .. B_K2), as the tile core makes a pixel's depth.
     wire         kz = zg_r && list_tr;
-    reg signed [39:0] zrow, zt;         // the plane at the row's first tile, at this tile
+    reg signed [36:0] zrow, zt;         // the plane at the row's first tile, at this tile
     reg  [30:0]  zc_r;
     reg          zcp_r;
     reg   [4:0]  zp_r;
@@ -790,10 +823,10 @@ module aw2d_lb (
     endfunction
     wire signed [9:0] zk_e = $signed({5'd0, zp_r}) + $signed({2'd0, zexp_r}) - 10'sd27;
     wire [53:0]  zk_m = {zc_r, 23'd0} >> zp_r;
-    wire signed [39:0] zstx = {{9{ddx_r[25]}}, ddx_r, 5'd0}, zsty = {{9{ddy_r[25]}}, ddy_r, 5'd0};
+    wire signed [36:0] zstx = {{6{ddx_r[25]}}, ddx_r, 5'd0}, zsty = {{6{ddy_r[25]}}, ddy_r, 5'd0};
     // the next tile's depth, along the row or down to the next (one adder, 2026-12-19, room: there were two)
     wire         zb_x = tx != x1p[9:5];
-    wire signed [39:0] zb_s = (zb_x ? zt : zrow) + (zb_x ? zstx : zsty);
+    wire signed [36:0] zb_s = (zb_x ? zt : zrow) + (zb_x ? zstx : zsty);
     always_comb begin
         cwe = 1'b0;
         cwd = 22'd0;
@@ -817,6 +850,7 @@ module aw2d_lb (
         c2_t    <= c_sh;
         c2_zero <= c1_f[30:23] == 8'd0 || (!c_r[9] && c_r > 10'sd33);
         c2_ovf  <= c1_f[30:23] != 8'd0 && c_r[9];
+        c2_sat  <= c_r <= (c1_dst[1] ? 10'sd6 : 10'sd8) || (!c1_dst[1] && c_r == 10'sd9 && &c1_f[22:0]);
         c2_neg  <= c1_f[31];
         c2_dst  <= c1_dst;
         c2_fok  <= c1_e >= 8'd141 && c1_e <= 8'd157;
@@ -826,13 +860,13 @@ module aw2d_lb (
             case (c2_dst)
                 D_X: begin
                     vx[3] <= c_val[23:0];
-                    vfx[3] <= c2_neg ? -$signed({1'b0, c2_fm}) : $signed({1'b0, c2_fm});
+                    vfx[3] <= (c_sat && !c2_zero && c2_fok) ? (c2_neg ? -$signed({1'b0, c2_fm}) : $signed({1'b0, c2_fm})) : c_val[23:0];
                     vsx[3] <= (c_sat && !c2_zero && c2_fok) ? c2_fs : 5'd0;
                     if (c_sat && !c2_zero && !c2_fok) vbad[3] <= 1'b1;
                 end
                 D_Y: begin
                     vy[3] <= c_val[23:0];
-                    vfy[3] <= c2_neg ? -$signed({1'b0, c2_fm}) : $signed({1'b0, c2_fm});
+                    vfy[3] <= (c_sat && !c2_zero && c2_fok) ? (c2_neg ? -$signed({1'b0, c2_fm}) : $signed({1'b0, c2_fm})) : c_val[23:0];
                     vsy[3] <= (c_sat && !c2_zero && c2_fok) ? c2_fs : 5'd0;
                     if (c_sat && !c2_zero && !c2_fok) vbad[3] <= 1'b1;
                 end
@@ -1066,10 +1100,10 @@ module aw2d_lb (
             M_CHK0: begin
                 pos_ok <= vbad == 4'd0 && (vfar == 4'd0 || far_ok) && vzq[1] && vzq[2] && (sprite ? perim_rect : zq3 && strip_rect);
                 cc_ok  <= gour ? cols_cont : cq3;
-                ak <= 3'd0; st <= M_CHK1;
+                ak <= 3'd0; asel <= 3'd0; st <= M_CHK1;
             end
-            M_CHK1: begin c_s1 <= a3 - a0; c_s2 <= da1 + da2; ak <= 3'd1; st <= M_CHK2; end
-            M_CHK2: begin cu_ok <= cont_ok; c_s1 <= a3 - a0; c_s2 <= da1 + da2; st <= M_CHK3; end
+            M_CHK1: begin c_s1 <= a3 - a1; c_s2 <= da2; if (sprite) vu[3] <= fan_d[25:0]; ak <= 3'd1; asel <= 3'd1; st <= M_CHK2; end
+            M_CHK2: begin cu_ok <= cont_ok; c_s1 <= a3 - a1; c_s2 <= da2; if (sprite) vv[3] <= fan_d[25:0]; st <= M_CHK3; end
             M_CHK3: begin cv_ok <= cont_ok; st <= M_CHK4; end
             M_CHK4: begin
                 rect_r <= is_rect;
@@ -1083,8 +1117,6 @@ module aw2d_lb (
                 dx2 <= vx[2] - vx[0]; dy2 <= vy[2] - vy[0];
                 xl01 <= x01_lt ? kx(vx[0]) : kx(vx[1]); xh01 <= x01_lt ? kx(vx[1]) : kx(vx[0]);
                 yl01 <= y01_lt ? ky(vy[0], p240) : ky(vy[1], p240); yh01 <= y01_lt ? ky(vy[1], p240) : ky(vy[0], p240);
-                vl01 <= v01_lt ? $signed(vv[0][25:12]) : $signed(vv[1][25:12]); vh01 <= v01_lt ? kc(vv[1]) : kc(vv[0]);
-                ul01 <= u01_lt ? $signed(vu[0][25:12]) : $signed(vu[1][25:12]); uh01 <= u01_lt ? kc(vu[1]) : kc(vu[0]);
                 // (after the corners were turned round: the depth and colours stay the first corner's as sent. Sorting a
                 // far triangle by its corner in range instead fixed Knights of Valour's summon glow at 5,410 vblanks but
                 // hid its beast at 5,320 and holed its swirl at 5,210: tried and taken out, 2026-12-04)
@@ -1096,7 +1128,7 @@ module aw2d_lb (
                     depth_r <= vz[0][31] ? 32'd0 : vz[0];
                 end
                 zg_r    <= zg_now;
-                zmx_r   <= zcmax;
+                if (zg_now) zmx_r <= zcmax; else if (!rotd) zmx_r <= zc0;
                 zmn_r   <= zcmin;
                 pz_r    <= zg_now && g_tex;
                 shu_r   <= 6'd0; shv_r <= 6'd0;
@@ -1118,16 +1150,12 @@ module aw2d_lb (
             E_MM: begin
                 xl <= xl01 < kx(vx[2]) ? xl01 : kx(vx[2]); xh <= xh01 > kx(vx[2]) ? xh01 : kx(vx[2]);
                 yl <= yl01 < ky(vy[2], p240) ? yl01 : ky(vy[2], p240); yh <= yh01 > ky(vy[2], p240) ? yh01 : ky(vy[2], p240);
-                vl <= vl01 < $signed(vv[2][25:12]) ? vl01 : $signed(vv[2][25:12]); vh <= vh01 > kc(vv[2]) ? vh01 : kc(vv[2]);
-                ul <= ul01 < $signed(vu[2][25:12]) ? ul01 : $signed(vu[2][25:12]); uh <= uh01 > kc(vu[2]) ? uh01 : kc(vu[2]);
                 zf[0] <= zf_n;
                 st <= E_BOX;
             end
             E_BOX: begin
                 x0p <= bx_0[9:0]; x1p <= bx_1[9:0]; y0p <= by_0[8:0]; y1p <= by_1[8:0];
                 empty_r <= bx_0 > bx_1 || by_0 > by_1;
-                vlo14 <= vl; vhi15 <= $signed({vh[14], vh[14:1]}) + $signed({14'd0, vh[0]}) - 15'sd1;
-                ulo14 <= ul; uhi15 <= $signed({uh[14], uh[14:1]}) + $signed({14'd0, uh[0]}) - 15'sd1;
                 ma <= {{2{dx1[24]}}, dx1}; mb <= dy2;
                 zf[1] <= zf_n;
                 st <= E_DET1;
@@ -1138,17 +1166,14 @@ module aw2d_lb (
                       - $signed({vy[0][23], vy[0]});
                 ma <= {{2{dx2[24]}}, dx2}; mb <= dy1;
                 zf[2] <= zf_n;
-                vhm15 <= (vhi15 < $signed({vlo14[13], vlo14})) ? $signed({vlo14[13], vlo14}) : vhi15;
-                uhm15 <= (uhi15 < $signed({ulo14[13], ulo14})) ? $signed({ulo14[13], ulo14}) : uhi15;
                 st <= E_DET2;
             end
             E_DET2: begin
                 acc <= mp_f;
-                vcl_r <= vcl_ok; vlo_r <= vcl_ok ? vlo14[11:0] : 12'd0; vspan_r <= vcl_ok ? vsp16[10:0] : 11'd0;
-                ucl_r <= ucl_ok; ulo_r <= ucl_ok ? ulo14[11:0] : 12'd0; uspan_r <= ucl_ok ? usp16[10:0] : 11'd0;
+                vcl_r <= scl_ok; vlo_r <= scl_ok ? slo4[11:0] : 12'd0; vspan_r <= scl_ok ? ssp16[10:0] : 11'd0;
                 st <= E_DET3;
             end
-            E_DET3: begin ny <= ad_s; st <= E_CHK; end
+            E_DET3: begin ny <= ad_s; ucl_r <= scl_ok; ulo_r <= scl_ok ? slo4[11:0] : 12'd0; uspan_r <= scl_ok ? ssp16[10:0] : 11'd0; st <= E_CHK; end
             E_CHK: begin
                 sdet  <= det[50];
                 den   <= det[50] ? -det[49:0] : det[49:0];
@@ -1187,7 +1212,7 @@ module aw2d_lb (
             E_H2: if (wr_ok) begin lw_valid <= 1'b1; lw_addr <= rec_a; lw_data <= beat2; st <= E_H3; end
             E_H3: if (wr_ok) begin
                 lw_valid <= 1'b1; lw_addr <= rec_a; lw_data <= {vlo_r, shv_r, shu_r, zexp_r, flat_r};
-                beats <= 5'd4; ak <= nxt(present, 3'd0); ek <= 2'd0; dv_inf <= 1'b0; pn_v <= 1'b0;
+                beats <= 5'd4; ak <= nxt(present, 3'd0); asel <= nxt(present, 3'd0); ek <= 2'd0; dv_inf <= 1'b0; pn_v <= 1'b0;
                 st <= disp(nxt(present, 3'd0), 1'b0, 1'b0, 3'd0, 2'd0, rect_r);
             end
             // an attribute's plane through the three vertices: the steps
@@ -1201,7 +1226,7 @@ module aw2d_lb (
                 ny <= ad_s;
                 if (!dv_inf) begin dv_go <= 1'b1; dv_inf <= 1'b1; dk <= ak; end
                 else begin pn_v <= 1'b1; pn_k <= ak; end
-                ak <= ak_n;
+                ak <= ak_n; asel <= ak_n;
                 // after it: dividing (it now or the one before), with it waiting in pn_ if the dividers were busy
                 st <= disp(ak_n, dv_inf, 1'b1, dv_inf ? dk : ak, ek, rect_r);
             end
@@ -1221,15 +1246,16 @@ module aw2d_lb (
             end
             // and its value at the first pixel's centre; the second word (the step down) goes out meanwhile
             A_D2: if (wr_ok) begin
-                ma <= {ddx_r[25], ddx_r}; mb <= ex;
+                ma <= {ddx_r[25], ddx_r}; mb <= e_xy[24:0];
                 lw_valid <= 1'b1; lw_addr <= rec_a;
                 lw_data <= {15'd0, rk == 3'd0 ? {ulo_r, uspan_r} : 23'd0, ddy_r};
                 st <= A_R0;
             end
-            A_R0: begin ma <= {ddy_r[25], ddy_r}; mb <= ey; st <= A_R1; end
+            A_R0: begin ma <= {ddy_r[25], ddy_r}; mb <= e_xy[24:0]; st <= A_R1; end
             A_R1: begin acc <= mp_f; st <= A_R2; end
-            A_R2: begin sum_r <= ad_s; st <= A_R3; end
+            A_R2: begin sum_r <= ad_s; asel <= rk; st <= A_R3; end
             A_R3: begin
+                asel <= ak;
                 // colours: + 0.5 to round; u and v of a bilinear primitive: half a texel back; depth as it is
                 ref_r <= {{2{ar0[25]}}, ar0, 4'd0} + sum_r[39:8] +
                          ((rk >= 3'd2 && rk != 3'd6) ? 32'h8000 : !pz_r && (rk == 3'd0 ? bil : rk == 3'd1 && bilv) ? 32'hffff8000 : 32'd0);
@@ -1246,8 +1272,8 @@ module aw2d_lb (
             end
             // a triangle's edge: its value at the first pixel's centre has 16 fraction bits and the core keeps 8;
             // rounding down keeps the sign, and the steps are whole
-            G_M0: begin ma <= {eA[25], eA}; mb <= e_x[24:0]; st <= G_M1; end
-            G_M1: begin ma <= {eB[25], eB}; mb <= e_y[24:0]; st <= G_M2; end
+            G_M0: begin ma <= {eA[25], eA}; mb <= e_xy[24:0]; st <= G_M1; end
+            G_M1: begin ma <= {eB[25], eB}; mb <= e_xy[24:0]; st <= G_M2; end
             G_M2: begin acc <= mp_f; st <= G_M3; end
             // the value at the first pixel; the second word (the step down) goes out meanwhile
             G_M3: if (wr_ok) begin
@@ -1265,6 +1291,7 @@ module aw2d_lb (
                 tx <= x0p[9:5]; ty <= y0p[8:5];
                 trow <= {1'b0, y0p[8:5], 4'd0} + {3'd0, y0p[8:5], 2'd0};
                 ma <= {ddx_r[25], ddx_r}; mb <= 25'sd16 - $signed({20'd0, x0p[4:0]});
+                if (!kz) key_r <= depth_r;
                 st <= kz ? B_Z0 : B_RD;
             end
             // the depth plane at the first tile's middle (ref_r, ddx_r and ddy_r are still the depth's: it is the
@@ -1272,15 +1299,15 @@ module aw2d_lb (
             B_Z0: begin ma <= {ddy_r[25], ddy_r}; mb <= 25'sd16 - $signed({20'd0, y0p[4:0]}); st <= B_Z1; end
             B_Z1: begin acc <= mp_f; st <= B_Z2; end
             B_Z2: begin
-                zrow <= {{8{ref_r[31]}}, ref_r} + acc[39:0] + mp[39:0];
-                zt   <= {{8{ref_r[31]}}, ref_r} + acc[39:0] + mp[39:0];
+                zrow <= {{5{ref_r[31]}}, ref_r} + acc[36:0] + mp[36:0];
+                zt   <= {{5{ref_r[31]}}, ref_r} + acc[36:0] + mp[36:0];
                 st <= B_RD;
             end
             // (a triangle within 2 x 2 pixels that covers none of them: no entries, its record's place not kept)
             B_RD: begin
-                blk <= {1'b0, tile, 10'd0} + {2'd0, tile, 9'd0};
-                zc_r  <= zt[39] ? 31'd0 : (|zt[38:31]) ? 31'h7fffffff : zt[30:0];
-                zcp_r <= !zt[39] && zt != 40'sd0;
+                blk <= {1'b0, ca, 10'd0} + {2'd0, ca, 9'd0};
+                zc_r  <= zt[36] ? 31'd0 : (|zt[35:31]) ? 31'h7fffffff : zt[30:0];
+                zcp_r <= !zt[36] && zt != 37'sd0;
                 uc_out <= g_uc[1] && (g_uc[0] == ({1'b0, tx} >= g_ucx0 && {1'b0, tx} <= g_ucx1 &&
                                                    {1'b0, ty} >= g_ucy0 && {1'b0, ty} <= g_ucy1));
                 st <= (sub_r && cov == 4'd0) ? E_DONE : kz ? B_K0 : B_CK;
@@ -1296,8 +1323,8 @@ module aw2d_lb (
                 else if (t_full) begin if (!(&dropped)) dropped <= dropped + 16'd1; st <= B_NEXT; end
                 else if (wr_ok) begin
                     lw_valid <= 1'b1;
-                    lw_addr  <= ent_base + {4'd0, blk} + (list_tr ? {13'd0, 11'd1535 - n_tr} : {13'd0, n_op});
-                    lw_data  <= {3'd0, beats, rec_ptr, kz ? key_r : depth_r};
+                    lw_addr  <= ent_a;
+                    lw_data  <= {3'd0, beats, rec_ptr, key_r};
                     st       <= B_NEXT;
                 end
             end
@@ -1329,10 +1356,10 @@ module aw2d_lb (
                 end
             end
             // ---------------------------------------------------------------------------------------- headers
-            F_RD: begin blk <= {1'b0, ci, 10'd0} + {2'd0, ci, 9'd0}; st <= F_WR; end
+            F_RD: begin blk <= {1'b0, ca, 10'd0} + {2'd0, ca, 9'd0}; st <= F_WR; end
             F_WR: if (wr_ok) begin
                 lw_valid <= 1'b1; lw_addr <= hdr_base + {15'd0, ci};
-                lw_data  <= {8'd0, ent_base + {4'd0, blk}, 5'd0, n_tr, 5'd0, n_op};
+                lw_data  <= {8'd0, ent_a, 5'd0, n_tr, 5'd0, n_op};
                 st <= F_NEXT;
             end
             // done once the last header is taken
@@ -1356,7 +1383,7 @@ module aw2d_lb (
             vc[1] <= vc[2]; vs[1] <= vs[2]; vbad[1] <= vbad[2];
             vfx[1] <= vfx[2]; vfy[1] <= vfy[2]; vsx[1] <= vsx[2]; vsy[1] <= vsy[2];
             vx[2] <= vx[3]; vy[2] <= vy[3]; vz[2] <= vz[3];
-            vu[2] <= fan ? fan_u : vu[3]; vv[2] <= fan ? fan_v : vv[3];
+            vu[2] <= vu[3]; vv[2] <= vv[3];
             vc[2] <= vc[3]; vs[2] <= vs[3]; vbad[2] <= vbad[3];
             vfx[2] <= vfx[3]; vfy[2] <= vfy[3]; vsx[2] <= vsx[3]; vsy[2] <= vsy[3];
             vbad[3] <= 1'b0;

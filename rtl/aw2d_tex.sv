@@ -95,15 +95,20 @@ module aw2d_tex #(
 
 
     // ---------------------------------------------------------------- address
+    // (c >= the size, a power of two 8 << s: a bit set at s + 3 or above, an OR from the top and an 8-way choice, not
+    // a 15-bit compare; 2026-12-25, room)
     function automatic [9:0] wrap(input [15:0] c, input [2:0] s, input clamp, input flip);
         reg [10:0] size;
         reg [9:0]  mask, t;
+        reg [14:0] sor;
         begin
             size = 11'd8 << s;
             mask = size[9:0] - 10'd1;
+            sor[14] = c[14];
+            for (int k = 13; k >= 0; k--) sor[k] = sor[k + 1] | c[k];
             if (clamp) begin
                 if (c[15])                        t = 10'd0;
-                else if (c[14:0] >= {4'd0, size}) t = mask;
+                else if (sor[{1'b0, s} + 4'd3])   t = mask;
                 else                              t = c[9:0];
             end else begin
                 t = c[9:0] & mask;
@@ -504,7 +509,9 @@ module aw2d_tex #(
     end endgenerate
     generate for (gj = 0; gj < 4; gj = gj + 1) begin : g_fill
         wire [31:0] mate = c5e[gj ^ 2];
-        assign c5f[gj] = (c_fill && c5e[gj][31:24] == 8'd0 && mate[31:24] != 8'd0) ? {8'd0, mate[23:0]} : c5e[gj];
+        // (the alpha stays: the fill takes place only where it is 0, and puts 0 there; 2026-12-25, room)
+        assign c5f[gj] = {c5e[gj][31:24],
+                          (c_fill && c5e[gj][31:24] == 8'd0 && mate[31:24] != 8'd0) ? mate[23:0] : c5e[gj][23:0]};
     end endgenerate
 
     // the filter: per channel, row 0 and row 1 across u, then across v, rounded once

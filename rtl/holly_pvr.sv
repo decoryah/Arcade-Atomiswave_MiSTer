@@ -151,6 +151,10 @@ module holly_pvr
 
 	(* ramstyle = "M10K, no_rw_check" *) logic [31:0] store [0:2047];
 	logic [31:0] store_q;
+	// Room (2026-12-25): eight registers the CPU reads back come from store, as written, once written since the reset
+	// (wr_*), else as reset; the flops below keep only the bits the logic uses (synthesis drops the rest). A read and a
+	// write never meet: the bus asks one access at a time and waits for r_ack.
+	logic        wr_pb, wr_bt, wr_hbi, wr_vbi, wr_sc, wr_sl, wr_sv, wr_tib;
 	logic        rd_pend;
 	logic [10:0] rd_i;
 	logic        startrender, list_init;
@@ -188,20 +192,20 @@ module holly_pvr
 			r_ack <= 1'b1;
 			case (ri)
 				A_STARTRENDER: startrender <= 1'b1;
-				A_PARAM_BASE: param_base <= r_wdata;
+				A_PARAM_BASE: begin param_base <= r_wdata; wr_pb <= 1'b1; end
 				A_ISP_BACKGND_D: isp_backgnd_d <= r_wdata;
-				A_ISP_BACKGND_T: isp_backgnd_t <= r_wdata;
+				A_ISP_BACKGND_T: begin isp_backgnd_t <= r_wdata; wr_bt <= 1'b1; end
 				A_REGION_BASE: region_base <= {r_wdata[22:2], 2'd0};
 				A_FPU_PARAM_CFG: rg_type2 <= r_wdata[21];
 				A_ISP_FEED_CFG: feed_presort <= r_wdata[0];
 				A_FPU_SHAD_SCALE: fpu_shad_scale <= r_wdata;
-				A_SPG_HBLANK_INT: spg_hblank_int <= r_wdata & 32'h03FF_33FF;
-				A_SPG_VBLANK_INT: spg_vblank_int <= r_wdata;
-				A_SPG_CONTROL: spg_control <= r_wdata;
-				A_SPG_LOAD: spg_load <= r_wdata;
-				A_SPG_VBLANK: spg_vblank <= r_wdata;
+				A_SPG_HBLANK_INT: begin spg_hblank_int <= r_wdata & 32'h03FF_33FF; wr_hbi <= 1'b1; end
+				A_SPG_VBLANK_INT: begin spg_vblank_int <= r_wdata; wr_vbi <= 1'b1; end
+				A_SPG_CONTROL: begin spg_control <= r_wdata; wr_sc <= 1'b1; end
+				A_SPG_LOAD: begin spg_load <= r_wdata; wr_sl <= 1'b1; end
+				A_SPG_VBLANK: begin spg_vblank <= r_wdata; wr_sv <= 1'b1; end
 				A_PAL_RAM_CTRL: pal_ctrl <= r_wdata[1:0];
-				A_TA_ISP_BASE: ta_isp_base <= r_wdata;
+				A_TA_ISP_BASE: begin ta_isp_base <= r_wdata; wr_tib <= 1'b1; end
 				A_FB_R_CTRL: fb_r_ctrl <= r_wdata;
 				A_VO_CONTROL: vo_blank <= r_wdata[3];
 				A_FB_R_SOF1: fb_r_sof1 <= r_wdata;
@@ -236,17 +240,17 @@ module holly_pvr
 				A_ID: r_rdata <= 32'h17FD_11DB;
 				A_REVISION: r_rdata <= 32'h0000_0011;
 				A_SPG_STATUS: r_rdata <= {18'd0, vflag, 1'b0, 1'b0, fieldnum, scanline};
-				A_PARAM_BASE: r_rdata <= param_base;
+				A_PARAM_BASE: r_rdata <= wr_pb ? store_q : 32'd0;
 				A_ISP_BACKGND_D: r_rdata <= isp_backgnd_d;
-				A_ISP_BACKGND_T: r_rdata <= isp_backgnd_t;
+				A_ISP_BACKGND_T: r_rdata <= wr_bt ? store_q : 32'd0;
 				A_SPG_TRIGGER_POS: r_rdata <= {6'd0, lg_tline, 6'd0, lg_tpos};
-				A_SPG_HBLANK_INT: r_rdata <= spg_hblank_int;
-				A_SPG_VBLANK_INT: r_rdata <= spg_vblank_int;
-				A_SPG_CONTROL: r_rdata <= spg_control;
-				A_SPG_LOAD: r_rdata <= spg_load;
-				A_SPG_VBLANK: r_rdata <= spg_vblank;
+				A_SPG_HBLANK_INT: r_rdata <= wr_hbi ? store_q & 32'h03FF_33FF : 32'h031D_0000;
+				A_SPG_VBLANK_INT: r_rdata <= wr_vbi ? store_q : 32'h0015_0104;
+				A_SPG_CONTROL: r_rdata <= wr_sc ? store_q : 32'd0;
+				A_SPG_LOAD: r_rdata <= wr_sl ? store_q : 32'h0106_0359;
+				A_SPG_VBLANK: r_rdata <= wr_sv ? store_q : 32'h0150_0104;
 				A_PAL_RAM_CTRL: r_rdata <= {30'd0, pal_ctrl};
-				A_TA_ISP_BASE: r_rdata <= ta_isp_base;
+				A_TA_ISP_BASE: r_rdata <= wr_tib ? store_q : 32'd0;
 				A_TA_ITP_CURRENT: r_rdata <= {8'd0, ta_itp};
 				default: r_rdata <= store_q;
 			endcase
@@ -258,6 +262,7 @@ module holly_pvr
 			region_base <= '0; rg_type2 <= 1'b0; feed_presort <= 1'b0;
 			spg_hblank_int <= 32'h031D_0000; spg_vblank_int <= 32'h0015_0104; spg_control <= '0;
 			spg_load <= 32'h0106_0359; spg_vblank <= 32'h0150_0104; pal_ctrl <= '0; ta_isp_base <= '0; ta_itp <= '0;
+			{wr_pb, wr_bt, wr_hbi, wr_vbi, wr_sc, wr_sl, wr_sv, wr_tib} <= '0;
 			vo_blank <= 1'b1;
 			fb_r_ctrl <= '0; fb_r_sof1 <= '0; fb_r_sof2 <= '0; fb_r_size <= '0; fb_w_tex <= 1'b0;
 			fb_w_ctrl <= '0; fb_w_stride <= '0; fb_x_max <= '0; fb_y_max <= '0;
@@ -831,6 +836,7 @@ module holly_pvr
 				if ((startrender || sr_pend) && !ifin && !(init_wait && ahd))
 				begin
 					logic [21:0] d;
+					logic [22:0] dpel;
 					sr_pend <= 1'b0;
 					sr_tex <= startrender ? fb_w_tex : sr_pend_tex;
 					sr_cfg <= startrender ? sr_cfg_now : sr_pend_cfg;
@@ -844,7 +850,8 @@ module holly_pvr
 							d = (building && bb == 2'(b)) ? wdel : bufdel[b];
 						end
 					rd_run <= 1'b1;
-					rdcnt <= startrender ? d : (d > pel) ? d - pel : 22'd0;
+					dpel = {1'b0, d} - {1'b0, pel};     // d - pel, 0 if not above (from the borrow; room)
+					rdcnt <= startrender ? d : dpel[22] ? 22'd0 : dpel[21:0];
 					rd_hold <= 4'hF;
 					tst <= T_FIN;
 				end
@@ -1146,8 +1153,9 @@ module holly_pvr
 	logic [20:0] svb;                   // clocks since the last vertical blank (saturating)
 	logic [20:0] pass_clk, pass_last;   // the copy pass running: its clocks so far; the last pass's
 	logic        snap_busy_d;
-	logic [25:0] est_a, est_b;
-	logic        fits;
+	logic [25:0] est_a;
+	logic signed [26:0] bud;            // 1,351,350 less the pass's part: est_a + est_b < 1,351,350 as est_a < bud (no
+	logic        fits;                  // sum can wrap: est_a < 2^25; 2026-12-25, room: an adder less)
 	always_ff @(posedge clk)
 	begin
 		if (vbl_start) svb <= '0; else if (!(&svb)) svb <= svb + 21'd1;
@@ -1155,8 +1163,8 @@ module holly_pvr
 		if (snap_busy && !snap_hold && !(&pass_clk)) pass_clk <= pass_clk + 21'd1;
 		if (snap_busy_d && !snap_busy) begin pass_last <= pass_clk; pass_clk <= '0; end
 		est_a <= {5'd0, svb} + {2'd0, rclk} + {4'd0, rclk[23:2]};
-		est_b <= {5'd0, pass_last} + {7'd0, pass_last[20:2]} + 26'd16384;
-		fits <= (est_a + est_b) < 26'd1351350;
+		bud <= 27'sd1351350 - 27'sd16384 - $signed({6'd0, pass_last}) - $signed({8'd0, pass_last[20:2]});
+		fits <= $signed({1'b0, est_a}) < bud;
 		if (rst) begin pass_clk <= '0; pass_last <= '0; end
 	end
 	wire  go_c = chain && !vbl_start && !rendering && !c_start && rtt_need == 2'b00 && !copy_mode;

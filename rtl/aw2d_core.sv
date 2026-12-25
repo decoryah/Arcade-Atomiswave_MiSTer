@@ -116,16 +116,15 @@ module aw2d_core #(
         if (ent_we) ent[ent_wa] <= ent_wd;
         ent_q <= ent[ent_ra];
     end
-    // a second entry memory for the sort
+    // a second entry memory for the sort. The two are never written in one clock (the list's load writes ent, a
+    // merge one of them), and the records' fetch never runs beside the sort, so they share the write address and
+    // data, the read address and the output's choice (2026-12-25, room: ent2's own registers and muxes)
     reg  [60:0]  ent2 [0:2047];
     reg  [60:0]  ent2_q;
-    reg  [10:0]  ent2_ra;
-    reg  [10:0]  ent2_wa;
     reg          ent2_we;
-    reg  [60:0]  ent2_wd;
     always_ff @(posedge clk) begin
-        if (ent2_we) ent2[ent2_wa] <= ent2_wd;
-        ent2_q <= ent2[ent2_ra];
+        if (ent2_we) ent2[ent_wa] <= ent_wd;
+        ent2_q <= ent2[ent_ra];
     end
 
     // The translucent entries [n_op, n_all) sorted far to near by their depth, stably: a merge sort, runs of 1, 2, 4
@@ -139,7 +138,9 @@ module aw2d_core #(
     wire         tr_last_uns = e > n_op && lm_data[31:0] > lastk;
     reg   [1:0]  md;                        // S_MRD: 0 run 1's head, then run 2's; 1 run 2's; 2 run 1's next; 3 run 2's next
     reg  [60:0]  ha, hb;
-    wire [60:0]  mq    = msrc ? ent2_q : ent_q;
+    wire         eq_2;                      // (below: the records' fetch's choice, else the sort's)
+    wire [60:0]  eq    = eq_2 ? ent2_q : ent_q;
+    wire [60:0]  mq    = eq;
     wire         takeA = (ma_ < mae) && (mb_ >= mbe || !(hb[31:0] < ha[31:0]));
     wire [10:0]  m_cnt = n_all - n_op;
     wire [11:0]  mi_w  = {1'b0, mi} + {1'b0, mw};
@@ -457,29 +458,34 @@ module aw2d_core #(
         if (fog_waddr[0]) fog_den <= fog_wdata[15:0];
         else fog_col <= fog_wdata;
     end
-    function automatic [4:0] msb21(input [20:0] v);
+    // The product of the mantissas, P = {1, m} * fd_m, is below 2^21 and, unless z (fd_m 0: fog_ix gives 0 whatever
+    // the rest), at least 4096: its highest one is bit 12 + k, k 0..8 from P[20:12], and the twelve bits below the
+    // normalised product's top, all fog_ix reads, are P[11 + k : k], a 9:1 choice; the 12 of the exponent is in fd_e
+    // (2026-12-25, room: was a 21-bit priority encoder and a 21-position shifter, each path)
+    function automatic [3:0] msb9(input [8:0] v);
         integer i;
         begin
-            msb21 = 5'd0;
-            for (i = 0; i < 21; i = i + 1) if (v[i]) msb21 = i[4:0];
+            msb9 = 4'd0;
+            for (i = 0; i < 9; i = i + 1) if (v[i]) msb9 = i[3:0];
         end
     endfunction
-    // the table's entry and fr from the normalised product (its highest one at bit 20) and the exponent
-    function automatic [14:0] fog_ix(input z, input signed [10:0] x, input [20:0] pn);   // {entry, fr}
+    // the table's entry and fr from the normalised product's bits below its top (pn) and the exponent
+    function automatic [14:0] fog_ix(input z, input signed [10:0] x, input [11:0] pn);   // {entry, fr}
         begin
             if (z || x < 11'sd0) fog_ix = 15'd0;
             else if (x > 11'sd7) fog_ix = {7'd127, 8'd255};
-            else fog_ix = {x[2:0], pn[19:16], pn[15:8]};
+            else fog_ix = {x[2:0], pn};
         end
     endfunction
     wire  [7:0]  fd_m = fog_den[15:8];
-    wire signed [10:0] fd_e = $signed({{3{fog_den[7]}}, fog_den[7:0]}) - 11'sd146;
+    wire signed [10:0] fd_e = $signed({{3{fog_den[7]}}, fog_den[7:0]}) - 11'sd134;
     // the pixels': the depth plane's value as float bits (stages 7 and 8 have the same), saturated at the largest float
     reg          q1_zpos;
     reg   [7:0]  qf2_e;
     reg  [11:0]  qf2_m;
     reg          qf2_z, qf3_z, qf4_z;
-    reg  [20:0]  qf3_p, qf4_p;
+    reg  [20:0]  qf3_p;
+    reg  [11:0]  qf4_p;
     reg signed [10:0] qf3_x, qf4_x;
     reg   [7:0]  qf5_fr, qf6_b1, qf7_f, qf8_f;
     reg  [15:0]  qf5_t;
@@ -494,8 +500,8 @@ module aw2d_core #(
         qf3_p <= {1'b1, qf2_m} * fd_m;
         qf3_x <= $signed({3'd0, qf2_e}) + fd_e;
         qf3_z <= qf2_z || fd_m == 8'd0;
-        qf4_p <= qf3_p << (5'd20 - msb21(qf3_p));
-        qf4_x <= qf3_x + $signed({6'd0, msb21(qf3_p)});
+        qf4_p <= qf3_p[20:0] >> msb9(qf3_p[20:12]);
+        qf4_x <= qf3_x + $signed({7'd0, msb9(qf3_p[20:12])});
         qf4_z <= qf3_z;
         qf5_t <= ftab[qf_ix[14:8]];             // the table's first port
         qf5_fr <= qf_ix[7:0];
@@ -511,7 +517,8 @@ module aw2d_core #(
     reg          ff1_z, ff2_z, ff3_z;
     reg   [7:0]  ff1_e, ff4_fr, ff5_b1;
     reg  [11:0]  ff1_m;
-    reg  [20:0]  ff2_p, ff3_p;
+    reg  [20:0]  ff2_p;
+    reg  [11:0]  ff3_p;
     reg signed [10:0] ff2_x, ff3_x;
     reg signed [17:0] ff5_d;
     reg  [15:0]  ff4_t;
@@ -527,7 +534,7 @@ module aw2d_core #(
         fl_v <= {fl_v[3:0], fl_go};
         ff1_z <= fl_z[31] || fl_z[30:23] == 8'd0; ff1_e <= fl_z[30:23]; ff1_m <= fl_z[22:11];
         ff2_p <= {1'b1, ff1_m} * fd_m; ff2_x <= $signed({3'd0, ff1_e}) + fd_e; ff2_z <= ff1_z || fd_m == 8'd0;
-        ff3_p <= ff2_p << (5'd20 - msb21(ff2_p)); ff3_x <= ff2_x + $signed({6'd0, msb21(ff2_p)}); ff3_z <= ff2_z;
+        ff3_p <= ff2_p >> msb9(ff2_p[20:12]); ff3_x <= ff2_x + $signed({7'd0, msb9(ff2_p[20:12])}); ff3_z <= ff2_z;
         ff4_fr <= ff_ix[7:0];
         ff5_d <= $signed({1'b0, ff4_t[7:0]} - {1'b0, ff4_t[15:8]}) * $signed({1'b0, ff4_fr});
         ff5_b1 <= ff4_t[15:8];
@@ -728,8 +735,11 @@ module aw2d_core #(
     wire [TA-1:0] wa1 = rbuf ? p9_a : fl_a;
     wire [TA-1:0] ra0 = rbuf ? fl_i : p7_a;
     wire [TA-1:0] ra1 = rbuf ? p7_a : fl_i;
-    wire [64:0]   wd0 = rbuf ? 65'd0 : p9_d;
-    wire [64:0]   wd1 = rbuf ? p9_d : 65'd0;
+    // the flush clears an entry's bit 64 (unseen: the background); its other bits are left as they come (every reader
+    // looks at them only with bit 64 set: dst, dst_z, fb_rgb, fb_a), so both buffers take the depth and colour as they
+    // are (2026-12-25, room: were zeroed for the flush, 128 gates)
+    wire [64:0]   wd0 = {!rbuf, p9_d[63:0]};
+    wire [64:0]   wd1 = {rbuf, p9_d[63:0]};
     always_ff @(posedge clk) begin
         if (w0) tb0[wa0] <= wd0;
         if (rbuf || ben) tq0 <= tb0[ra0];
@@ -772,11 +782,13 @@ module aw2d_core #(
     end
     reg  [31:0]   ez_f;
     always_comb for (el = 0; el < 32; el = el + 1) ez_f[el] = ez_zm <= {1'b0, ezq[el]};
+    reg  [31:0]   ez_c4;                    // four in a row fail; eight are two fours (2026-12-25, room)
+    always_comb for (el = 0; el < 32; el = el + 1) ez_c4[el] = el <= 28 ? &ez_f[(el < 29 ? el : 28) +: 4] : 1'b0;
     wire [EZB:0]  ez_zn = {1'b0, zcode(n_depth)} + 2'd2;      // the next primitive's
     always_ff @(posedge clk) begin
         for (el = 0; el < 32; el = el + 1) begin
-            ez_a8[el] <= el <= 24 ? &ez_f[(el < 25 ? el : 24) +: 8] : 1'b0;
-            ez_a4[el] <= el <= 28 ? &ez_f[(el < 29 ? el : 28) +: 4] : 1'b0;
+            ez_a8[el] <= el <= 24 ? ez_c4[el] & ez_c4[(el < 25 ? el : 24) + 4] : 1'b0;
+            ez_a4[el] <= ez_c4[el];
         end
         // still the walker's row in the next clock, and still failing for the primitive then: the same one, or the
         // next one taken over at once on the same row whose nearest depth is not nearer (it fails wherever this one
@@ -889,11 +901,12 @@ module aw2d_core #(
     // clock, which the settle count covers, and down with the state.
     reg          cb_need_q;
     assign       cb_need = cb_need_q;
-    always_comb begin
-        ent_ra  = (m_rd && !msrc) ? m_ra : pf_e;
-        ent2_ra = (m_rd && msrc)  ? m_ra : pf_e;
-    end
+    always_comb ent_ra = m_rd ? m_ra : pf_e;
     wire         pf_sel = sres && pf_e >= n_op;      // the entry being fetched is in the second memory
+    assign       eq_2   = pf_run ? pf_sel : msrc;
+    // synthesis translate_off
+    always_ff @(posedge clk) if (!rst && pf_run && (m_rd || st == S_MRD)) $fatal(1, "aw2d_core: records fetched during the sort");
+    // synthesis translate_on
     // the next primitive takes over: the walker is done with the last one and its pixels are through
     // The next primitive whose settings for the stages after the walker are the current one's (most triangles of a
     // model: same texture, blend and depth modes) needs no wait for them to empty. Its depth exponent and perspective
@@ -947,9 +960,9 @@ module aw2d_core #(
             P_IDLE: if (pf_run && n_buf != 3'd4) pf <= P_ENT;
             P_ENT:  if (!ent_we && !ent2_we) pf <= P_REQ;      // the entry is read at this edge
             P_REQ: begin
-                lm_req <= 1'b1; lm_addr <= pf_sel ? ent2_q[55:32] : ent_q[55:32];
-                lm_len <= {3'd0, pf_sel ? ent2_q[60:56] : ent_q[60:56]};
-                rq_len[pf_b] <= pf_sel ? ent2_q[60:56] : ent_q[60:56];
+                lm_req <= 1'b1; lm_addr <= eq[55:32];
+                lm_len <= {3'd0, eq[60:56]};
+                rq_len[pf_b] <= eq[60:56];
                 pf <= P_RECV;
             end
             P_RECV: if (lm_ack) begin
@@ -1076,8 +1089,7 @@ module aw2d_core #(
             end
             // the next entry of the merged run; then the next pair, the next pass, or the drawing
             S_MO: begin
-                if (msrc) begin ent_we <= 1'b1; ent_wa <= mo; ent_wd <= takeA ? ha : hb; end
-                else begin ent2_we <= 1'b1; ent2_wa <= mo; ent2_wd <= takeA ? ha : hb; end
+                ent_we <= msrc; ent2_we <= !msrc; ent_wa <= mo; ent_wd <= takeA ? ha : hb;
                 mo <= mo + 11'd1;
                 if (takeA) begin ma_ <= ma_ + 11'd1; md <= 2'd2; end
                 else begin mb_ <= mb_ + 11'd1; md <= 2'd3; end
