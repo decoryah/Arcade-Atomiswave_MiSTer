@@ -3072,8 +3072,13 @@ always_comb begin
     //d_rsp_fault): the elder MA op's SAME-EDGE fault response must block this fire -
     //wb_kill_ex sees the fault one cycle too late; the unfired op stalls in MA until
     //the fault redirect kills it. Both found by the exception/interrupt sweeps.
+    //!(exma.valid && exma.fault): an older instruction faulting in EX (FPU disabled, illegal, privileged...) is
+    //taken in WB, a stage later: a load or store fired beside it was killed in WB after the cache had taken it, and
+    //a miss's answer then waited for a consumer that was gone (both ports held, the CPU stopped for good; a lazy
+    //FPU switch's FPU-disable exception with a memory access in the same pair, 2026-12-24 on another core of this
+    //CPU). No data request fires beside an older faulting instruction (2026-12-25).
     early_d_req_base = idex.valid &&
-                        !fault_hold && !wb_kill_ex &&
+                        !fault_hold && !wb_kill_ex && !(exma.valid && exma.fault) &&
                         !early_ex_fault && idex.mem_op != MEM_NONE &&
                         !i_REDIRECT_VALID &&
                         !(data_response && d_rsp_fault);
