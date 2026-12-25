@@ -154,6 +154,13 @@ module holly_maple
 			default: return status_word(i);
 		endcase
 	endfunction
+	// The three status tables in one block RAM ROM (2026-12-25, room: they were LUTs, with the i - 1 before them),
+	// 256 x 32: address {ismou, isgun, word}, the gun's table where isgun (as the answer below chose it, before the
+	// mouse's). It is read every clock at i, which steps only in S_WR, the clock before S_ANS: in S_ANS the word read
+	// is the table's word i - 1, the one the answer needs (at i = 0 the header is answered, and i <= n <= 48).
+	(* ramstyle = "M10K" *) logic [31:0] devtab [0:255];
+	initial for (int k = 0; k < 256; k++)
+		devtab[k] = k[6] ? gun_word(6'(k)) : k[7] ? mou_word(6'(k)) : status_word(6'(k));
 	logic [31:0] w;                     // the word being written
 	logic [28:0] wa;
 
@@ -184,6 +191,8 @@ module holly_maple
 
 	// word i of the answer (0: the header)
 	logic [31:0] ans;
+	logic [31:0] dt_q;                  // the status table's word i - 1 in S_ANS (above)
+	always_ff @(posedge clk) dt_q <= devtab[{ismou, isgun, i}];
 	always_comb
 	begin
 		logic [1:0] bus;
@@ -197,9 +206,14 @@ module holly_maple
 				6'd3: ans = isgun ? 32'h8080_8080 : axis[bus];
 				default: ans = isgun ? 32'h8080_8080 : ismou ? 32'h0200_0200 : axis[bus];
 			endcase
-		else ans = isgun ? gun_word(i - 6'd1) : ismou ? mou_word(i - 6'd1) : status_word(i - 6'd1);
+		else ans = dt_q;
 		if (!mmsel) ans = swap32(ans);
 	end
+	// synthesis translate_off
+	always_ff @(posedge clk)
+		if (st == S_ANS && i != 6'd0 && dt_q != (isgun ? gun_word(i - 6'd1) : ismou ? mou_word(i - 6'd1) : status_word(i - 6'd1)))
+			$fatal(1, "holly_maple: the status table's word is not word i - 1's");
+	// synthesis translate_on
 
 	always_comb
 	begin
