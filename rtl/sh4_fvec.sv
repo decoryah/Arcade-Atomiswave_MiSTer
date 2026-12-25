@@ -87,7 +87,7 @@ module sh4_fvec (
 	logic signed [30:0] s7_S;
 	// S8
 	logic [29:0] s8_M;
-	logic [4:0]  s8_top;
+	logic [4:0]  s8_lz;                 // 29 - the leading one's place
 	logic        s8_sign, s8_zero;
 	// S9
 	logic [23:0] s9_q;
@@ -167,13 +167,15 @@ module sh4_fvec (
 	wire  [8:0]  emax2 = pm01 > pm23 ? pm01 : pm23;
 	// S4: the 28-bit product: P + 2^19 + corrections - E, the low 20 bits dropped; P's low 20 bits with the adjustment
 	// give a carry of -1, 0 or 1 into the high 28
-	// S7: the sum's magnitude and its leading one
+	// S7: the sum's magnitude and its leading one, as 29 - its place (2026-12-25, room: the place, and S8 took it from
+	// 29, a subtracter in front of its shift)
 	logic [30:0] absS;
-	logic [4:0]  topS;
+	logic [4:0]  lzS;
 	always_comb begin
-		absS = s7_S[30] ? 31'(-s7_S) : 31'(s7_S);
-		topS = 5'd0;
-		for (int k = 0; k < 30; k++) if (absS[k]) topS = 5'(k);
+		// (|S| as S ^ s + s, s its sign: one adder, 2026-12-25, room: there were a negation and a choice after it)
+		absS = (31'(s7_S) ^ {31{s7_S[30]}}) + {30'd0, s7_S[30]};
+		lzS = 5'd29;
+		for (int k = 0; k < 30; k++) if (absS[k]) lzS = 5'(29 - k);
 	end
 	// S8: to 24 bits: the sum shifted up until its top bit is bit 29, its top 24 bits; the 6 below them (all 0 where
 	// top <= 23) are the bits shifted off, more than half or half (one shift, 2026-12-19, room: there were a shift down
@@ -182,7 +184,7 @@ module sh4_fvec (
 	logic        gt8, eq8;
 	always_comb begin
 		logic [29:0] n;
-		n   = s8_M << (5'd29 - s8_top);
+		n   = s8_M << s8_lz;
 		q8  = n[29:6];
 		gt8 = n[5] && |n[4:0];
 		eq8 = n[5] && !(|n[4:0]);
@@ -270,10 +272,10 @@ module sh4_fvec (
 		        ({3'd0, s6_x[2]} ^ {31{s6_sgq[2]}}) + ({3'd0, s6_x[3]} ^ {31{s6_sgq[3]}}) +
 		        31'(3'({2'd0, s6_sgq[0]} + {2'd0, s6_sgq[1]} + {2'd0, s6_sgq[2]} + {2'd0, s6_sgq[3]}));
 		// S8
-		s8_M <= absS[29:0]; s8_top <= topS; s8_sign <= s7_S[30]; s8_zero <= s7_S == 31'sd0;
-		// S9: exponent = top + emax - 280 + 127
+		s8_M <= absS[29:0]; s8_lz <= lzS; s8_sign <= s7_S[30]; s8_zero <= s7_S == 31'sd0;
+		// S9: exponent = top + emax - 280 + 127, top = 29 - lz
 		s9_q <= q8; s9_gt <= gt8; s9_eq <= eq8;
-		s9_e <= $signed({6'd0, s8_top}) + $signed({2'd0, ex_max[NS - 1]}) - 11'sd153;
+		s9_e <= $signed({2'd0, ex_max[NS - 1]}) - $signed({6'd0, s8_lz}) - 11'sd124;
 		s9_sign <= s8_sign; s9_zero <= s8_zero;
 		for (int s = 4; s <= NS; s++) begin sp_nan[s] <= sp_nan[s - 1]; sp_inf[s] <= sp_inf[s - 1]; end
 		for (int s = 5; s <= NS; s++) ex_max[s] <= ex_max[s - 1];

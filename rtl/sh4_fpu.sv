@@ -352,7 +352,9 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 						end
 						FLOAT: if (!DIVU) begin
 							logic [31:0] mag;
-							mag = i_l[31] ? 32'(-i_l) : i_l;
+							// (the magnitude as i ^ s + s, s its sign: one adder, 2026-12-25, room: there were a negation and a
+							// choice after it)
+							mag = (i_l ^ {32{i_l[31]}}) + {31'd0, i_l[31]};
 							rs <= i_l[31];
 							re <= 11'sd157;
 							rm <= {mag, 19'd0};
@@ -368,7 +370,8 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 							else begin
 								// (one shifter, 2026-12-17, room: a's significand at bits 30..7 moved down 157 - e, 0 to 30 places)
 								v = {1'b0, am, 7'd0} >> 5'(8'd157 - A.e);
-								if (A.s) v = -v;
+								// (negative: -v as ~v + 1, one adder, 2026-12-25, room: there were a negation and a choice)
+								v = (v ^ {32{A.s}}) + {31'd0, A.s};
 							end
 							sp <= 1'b1; spec <= v;
 							nx = S_ROUND;
@@ -396,8 +399,10 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 					else if (start) st <= (op == FIPR || op == FTRV) ? S_VEC : S_START;
 				end
 			// FMAC: put the larger term first
+			// (y is b here, its low 26 bits zero: ym > xm is its top 25 bits above xm's, 2026-12-25, room: the compare
+			// was 51 bits; checked below in simulation)
 			S_SUM: if (!DIVU) begin
-				if (ye > xe || (ye == xe && ym > xm)) begin      // exponents signed: a tiny product's is below 0
+				if (ye > xe || (ye == xe && ym[50:26] > xm[50:26])) begin  // exponents signed: a tiny product's is below 0
 					xs <= ys; xe <= ye; xm <= ym; ys <= xs; ye <= xe; ym <= xm;
 				end
 				st <= S_ALIGN;
@@ -549,6 +554,10 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 		                                  (op == FLOAT && i_l != i) || op_l != op))
 			$fatal(1, "sh4_fpu: go with operands that changed (op %0d: a %08x/%08x b %08x/%08x c %08x/%08x i %08x/%08x)",
 			       op, a_x, a, b_x, b, c_x, c, i_l, i);
+	// S_SUM compares the magnitudes' top 25 bits: y is FMAC's b there, {0, its significand, 26 zeros}
+	always_ff @(posedge clk)
+		if (!DIVU && !rst && st == S_SUM && ym[25:0] != 26'd0)
+			$fatal(1, "sh4_fpu: S_SUM with ym's low bits %07x (op %0d)", ym[25:0], o);
 	// the alignment (S_ALIGN) takes xe - ye's low ten bits: the larger term's exponent is never below the other's
 	always_ff @(posedge clk)
 		if (!DIVU && !rst && st == S_ALIGN && $signed(xe - ye) < 0)
