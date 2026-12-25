@@ -82,8 +82,8 @@ module holly_ch2 #(
 	always_comb
 	begin
 		n_src = 5'd16 - {1'b0, src_w[3:0]};
-		// T32: the chunk's 2n longwords stay within 32 (so within a bank)
-		n_dst = (path == P_T64) ? 5'd16 - {1'b0, dst_w[3:0]} : (path == P_T32) ? 5'd16 - {1'b0, dst_w[4:1]} : 5'd16;
+		// T32: the chunk's 2n longwords stay within 32 (so within a bank); one subtract (2026-12-25, room)
+		n_dst = 5'd16 - ((path == P_T64) ? {1'b0, dst_w[3:0]} : (path == P_T32) ? {1'b0, dst_w[4:1]} : 5'd0);
 		n_go = (n_src < n_dst) ? n_src : n_dst;
 		if ({17'd0, n_go} > rd_left) n_go = rd_left[4:0];
 	end
@@ -100,6 +100,19 @@ module holly_ch2 #(
 	wire step = (path == P_YUV) ? pop_yuv : pop_ta;
 
 	assign busy = (st != S_IDLE);
+	// the beats in flight after this clock (S_FIFO, S_TWAIT)
+	wire  [5:0]  pend_n = pend + (rd_take ? {1'b0, n_q} : 6'd0) - {5'd0, m_rvalid};
+	// the bytes moved: len itself (2026-12-25, room: a register took it at S_END). Its one reader, cpu_bridge.sv,
+	// takes it with done, and len changes only at the next start, which comes after done (SB_C2DST is still 1 then).
+	assign moved = len;
+	// synthesis translate_off
+	logic [31:0] moved_q;               // (the register it was, to check that)
+	always_ff @(posedge clk)
+	begin
+		if (st == S_END) moved_q <= len;
+		if (done && moved != moved_q) $fatal(1, "holly_ch2: the bytes moved differ at done");
+	end
+	// synthesis translate_on
 
 	always_comb
 	begin
@@ -142,6 +155,13 @@ module holly_ch2 #(
 			fm[fwp[4:0]] <= m_rdata;
 			fwp <= fwp + 6'd1;
 		end
+		// a burst asked for (S_FIFO, S_TRD: m_rd only there): one adder each for the source's progress (2026-12-25, room:
+		// both states had their own)
+		if (rd_take)
+		begin
+			src_w <= src_w + {16'd0, n_q};
+			rd_left <= rd_left - {17'd0, n_q};
+		end
 		case (st)
 			S_IDLE:
 				if (start)
@@ -183,12 +203,7 @@ module holly_ch2 #(
 				end
 			S_FIFO:
 			begin
-				if (rd_take)
-				begin
-					src_w <= src_w + {16'd0, n_q};
-					rd_left <= rd_left - {17'd0, n_q};
-				end
-				pend <= pend + (rd_take ? {1'b0, n_q} : 6'd0) - {5'd0, m_rvalid};
+				pend <= pend_n;
 				if (step)
 				begin
 					half <= !half;
@@ -200,15 +215,13 @@ module holly_ch2 #(
 			S_TRD:
 				if (rd_take)
 				begin
-					src_w <= src_w + {16'd0, n_q};
-					rd_left <= rd_left - {17'd0, n_q};
 					pend <= {1'b0, n_q};
 					cbeats <= {1'b0, n_q};
 					st <= S_TWAIT;
 				end
 			S_TWAIT:
 			begin
-				pend <= pend - {5'd0, m_rvalid};
+				pend <= pend_n;                         // (pend - m_rvalid: no burst is asked for here)
 				if (pend == 6'd1 && m_rvalid)
 				begin
 					wleft <= (path == P_T32) ? cbeats << 1 : cbeats;
@@ -236,12 +249,8 @@ module holly_ch2 #(
 			S_END:
 			begin
 				done <= 1'b1;
-				moved <= len;
-				case (path)
-					P_T64: stat_end <= 32'hA400_0000 + {8'd0, stat0[23:5], 5'd0} + len;
-					P_T32: stat_end <= 32'hA500_0000 + {8'd0, stat0[23:5], 5'd0} + len;
-					default: stat_end <= stat0;
-				endcase
+				// the texture paths' end above 0xA4000000 (T64) or 0xA5000000 (T32): one adder (2026-12-25, room: one each)
+				stat_end <= path[1] ? {7'h52, path[0], 24'd0} + {8'd0, stat0[23:5], 5'd0} + len : stat0;
 				st <= S_IDLE;
 			end
 			default: st <= S_IDLE;
