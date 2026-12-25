@@ -399,7 +399,7 @@ typedef struct packed {
 
     //Dedicated register and SR updates
     mac_cmd_t       mac_cmd;        //MACH/MACL command forwarded to the DSP unit
-    logic   [31:0]  mac_a;          //multiplicand, or load data for LDS to MACH/MACL
+                                    //(the multiplicand / LDS data is gpr0_data: 2026-12-25, room)
     logic   [31:0]  mac_b;          //multiplier operand
     logic           mac_saturate;   //captured SR.S for MAC.W/MAC.L saturation
     logic           pr_we;
@@ -428,7 +428,8 @@ typedef struct packed {
     logic   [2:0]   fault_cause;
     // Sideband address information for TEA and EXPEVT selection.
     logic           fault_write;
-    logic   [31:0]  fault_addr;
+    logic           fault_pc;    //the faulting address is pc, else mem_addr (MA forms mawb's fault_addr;
+                                 //2026-12-25, room: was a 32-bit copy of one of them)
 } exma_t;
 
 /*
@@ -460,7 +461,6 @@ typedef struct packed {
 
     //Final dedicated-register and SR values
     mac_cmd_t       mac_cmd;        //MACH/MACL command applied at writeback
-    logic   [31:0]  mac_a;          //multiplicand, or load data for LDS to MACH/MACL
     logic   [31:0]  mac_b;          //multiplier operand
     logic           mac_saturate;   //captured SR.S for MAC.W/MAC.L saturation
     logic           pr_we;
@@ -993,12 +993,13 @@ function automatic logic [63:0] accumulated_result(
         sum_full = accumulator + product;
 
         //MAC.W saturate: signed 32-bit accumulate of MACL with the 32-bit product. int32
-        //overflow shows up as the 33-bit guard bit differing from the sign bit; MACH is
+        //overflow: both operands of one sign, the sum's bit 31 the other; MACH is
         //preserved except bit 32 (the MACH[0] overflow flag). See pp.308-314.
-        sum_w       = $signed({accumulator[31], accumulator[31:0]}) +
-                      $signed({product[31],     product[31:0]});
-        w_pos       = ~sum_w[32] &  sum_w[31];          //operands positive, sum wrapped negative
-        w_neg       =  sum_w[32] & ~sum_w[31];          //operands negative, sum wrapped positive
+        //(The sum is sum_full's low half; 2026-12-25, room: was its own 33-bit adder, whose
+        //guard bit [32] differed from [31] exactly then.)
+        sum_w       = $signed({sum_full[31], sum_full[31:0]});
+        w_pos       = ~accumulator[31] & ~product[31] &  sum_full[31];   //operands positive, sum wrapped negative
+        w_neg       =  accumulator[31] &  product[31] & ~sum_full[31];   //operands negative, sum wrapped positive
         res_w       = accumulator;
         res_w[32]   = (w_pos | w_neg) ? 1'b1 : accumulator[32];
         res_w[31:0] = w_pos ? 32'h7FFF_FFFF :

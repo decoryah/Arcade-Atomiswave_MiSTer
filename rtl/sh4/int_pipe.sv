@@ -2484,6 +2484,13 @@ function automatic logic [32:0] add_c1(input logic [32:0] x, input logic [32:0] 
     s = {x, 1'b1} + {y, 1'b1};
     add_c1 = s[33:1];
 endfunction
+//DIV1's step: x + y (add) or x + ~y + 1 (subtract), 33 bits, y zero-extended (bit 32 of the
+//subtrahend stays 0, as {1'b0, ~y})
+function automatic logic [32:0] div_add_c(input logic [32:0] x, input logic [31:0] y, input logic add);
+    logic [33:0] s;
+    s = {x, !add} + {1'b0, y ^ {32{!add}}, !add};
+    div_add_c = s[33:1];
+endfunction
 logic   [1:0]   div_mq_we, div_mq_data;//SR.M/Q updates from divide instructions
 logic           div_add, div_event;    //DIV1 operation direction and carry/borrow event
 
@@ -2598,10 +2605,10 @@ always_comb begin
 
     div_result  = ex_a;
     div_add     = ex_q ^ ex_m;
-    div_wide_t0 = div_add ? {1'b0, ex_a[30:0], 1'b0} + {1'b0, ex_b} :
-                            add_c1({1'b0, ex_a[30:0], 1'b0}, {1'b0, ~ex_b});
-    div_wide_t1 = div_add ? {1'b0, ex_a[30:0], 1'b1} + {1'b0, ex_b} :
-                            add_c1({1'b0, ex_a[30:0], 1'b1}, {1'b0, ~ex_b});
+    //(one chain each: subtract as add of ~ex_b with carry-in, the inversion in the adder's
+    //own LUT; was an add and a subtract chain and a mux behind them: 2026-12-25, room)
+    div_wide_t0 = div_add_c({1'b0, ex_a[30:0], 1'b0}, ex_b, div_add);
+    div_wide_t1 = div_add_c({1'b0, ex_a[30:0], 1'b1}, ex_b, div_add);
     div_wide    = ex_t ? div_wide_t1 : div_wide_t0;
     div_event   = div_add ? div_wide[32] : !div_wide[32];
     div_mq_we   = 2'b00;
@@ -2643,18 +2650,20 @@ end
 always_comb begin
     //ARITH unit: the ADD/SUB family, NEG, and DT all reuse one carry chain.
     //ADDC/SUBC/NEGC fold SR.T into the carry; ADDV/SUBV detect signed overflow.
-    arith_result  = ex_a + ex_b;
-    arith_t_we    = 1'b0;
-    arith_t_value = 1'b0;
-    alu_wide      = 33'd0;
+    //ADD/ADDV, SUB/SUBV and NEG take the T=0 sums of ADDC, SUBC and NEGC (the same values:
+    //a+b, a+~b+1, ~a+1; 2026-12-25, room: were chains of their own)
     addc_wide_t0  = {1'b0, ex_a} + {1'b0, ex_b};
     addc_wide_t1  = add_c1({1'b0, ex_a}, {1'b0, ex_b});
     subc_wide_t0  = add_c1({1'b0, ex_a}, {1'b0, ~ex_b});
     subc_wide_t1  = {1'b0, ex_a} + {1'b0, ~ex_b};
     negc_wide_t0  = add_c1({1'b0, 32'd0}, {1'b0, ~ex_a});
     negc_wide_t1  = {1'b0, 32'd0} + {1'b0, ~ex_a};
+    arith_result  = addc_wide_t0[31:0];
+    arith_t_we    = 1'b0;
+    arith_t_value = 1'b0;
+    alu_wide      = 33'd0;
     case(idex.alu_op)
-        ALU_ADD: arith_result = ex_a + ex_b;
+        ALU_ADD: arith_result = addc_wide_t0[31:0];
         ALU_ADDC: begin
             //The 33rd sum bit becomes T; see ADDC in manual table 2.7.
             alu_wide      = ex_t ? addc_wide_t1 : addc_wide_t0;
@@ -2663,11 +2672,11 @@ always_comb begin
             arith_t_value = alu_wide[32];
         end
         ALU_ADDV: begin
-            arith_result  = ex_a + ex_b;
+            arith_result  = addc_wide_t0[31:0];
             arith_t_we    = 1'b1;
             arith_t_value = (~(ex_a[31] ^ ex_b[31])) & (ex_a[31] ^ arith_result[31]);
         end
-        ALU_SUB: arith_result = ex_a - ex_b;
+        ALU_SUB: arith_result = subc_wide_t0[31:0];
         ALU_SUBC: begin
             alu_wide      = ex_t ? subc_wide_t1 : subc_wide_t0;
             arith_result  = alu_wide[31:0];
@@ -2675,11 +2684,11 @@ always_comb begin
             arith_t_value = !alu_wide[32];
         end
         ALU_SUBV: begin
-            arith_result  = ex_a - ex_b;
+            arith_result  = subc_wide_t0[31:0];
             arith_t_we    = 1'b1;
             arith_t_value = (ex_a[31] ^ ex_b[31]) & (ex_a[31] ^ arith_result[31]);
         end
-        ALU_NEG:  arith_result = 32'd0 - ex_a;
+        ALU_NEG:  arith_result = negc_wide_t0[31:0];
         ALU_NEGC: begin
             alu_wide      = ex_t ? negc_wide_t1 : negc_wide_t0;
             arith_result  = alu_wide[31:0];
@@ -2692,7 +2701,7 @@ always_comb begin
             arith_t_value = arith_result == 32'd0;
         end
         ALU_DIV1: arith_result = div_result;
-        default: arith_result = ex_a + ex_b;
+        default: arith_result = addc_wide_t0[31:0];
     endcase
 end
 
@@ -2892,16 +2901,18 @@ always_comb begin
     //the case above, so the AGU runs en_mode=FORCE (i_USE_BASE=1, no PC+2 carry).
     effective_addr        = {ea_addr_sum[31:3], ea_addr_sum[2] | (idex_pair4_agu && !ma_second_pending_agu),
                              ea_addr_sum[1:0]};
-    //Equal MAC pointer registers expose the first increment to the second read.
+    address_update_second = ex_b + ea_step;    //(before its use just below)
+    //Equal MAC pointer registers expose the first increment to the second read. (Equal ids:
+    //ex_a is ex_b, the same register through the same forward, so ex_a + ea_step is
+    //address_update_second, and the low bits are ex_b's either way; 2026-12-25, room: was its
+    //own adder. The sim checks ex_a == ex_b there, below.)
     effective_addr_second = (idex.addr_op == ADDR_MAC &&
-                             idex.src_a_id == idex.src_b_id) ? ex_a + ea_step : ex_b;
-    ea2_low               = (idex.addr_op == ADDR_MAC &&
-                             idex.src_a_id == idex.src_b_id) ? ex_a[1:0] : ex_b[1:0];
+                             idex.src_a_id == idex.src_b_id) ? address_update_second : ex_b;
+    ea2_low               = ex_b[1:0];
     //Address updates: ONE bare adder each, no addr_op decode in EX. au_addend_q is the
     //ID-pre-decoded addend (PREDEC's old effective_addr leg == ex_a - step, base = src_a).
     //update_second is consumed only by a MAC gpr1 writeback, so it is unconditional.
     address_update        = ex_a + au_addend_q;
-    address_update_second = ex_b + ea_step;
 
     //Byte accesses are always aligned; word and longword accesses are constrained.
     //PREF addresses the line containing Rn, so it never raises an address error.
@@ -3199,8 +3210,9 @@ always_comb begin
     ex_result.store_wdata   = aligned_store_data;
     ex_result.store_wstrb   = store_strobe;
     ex_result.mac_cmd       = idex.mac_cmd;
-    ex_result.mac_a         = ex_a; //multiplicand for MUL; load data for LDS to MACH/MACL
-    ex_result.mac_b         = idex.addr_op == ADDR_GBR_INDEX ? ex_store : ex_b; //RMW immediate
+    //RMW immediate in [7:0] (the RMW and TST.B read only those; [31:8] only MUL's operand B:
+    //2026-12-25, room)
+    ex_result.mac_b         = {ex_b[31:8], idex.addr_op == ADDR_GBR_INDEX ? ex_store[7:0] : ex_b[7:0]};
     ex_result.mac_saturate  = ex_s;
     ex_result.pr_we         = idex.pr_we || idex.pr_link;
     ex_result.pr_data       = idex.pr_link ? idex.pc + 32'd4 : alu_result;
@@ -3220,26 +3232,26 @@ always_comb begin
     ex_result.event_ldtlb   = idex.event_ldtlb;
     // Address-error events need read/write and faulting address metadata.
     ex_result.fault_write   = idex.mem_op == MEM_STORE;
-    ex_result.fault_addr    = idex.mem_op == MEM_NONE ? idex.pc : effective_addr;
+    ex_result.fault_pc      = idex.mem_op == MEM_NONE;    //(pc, else effective_addr = mem_addr)
 
     //Fault priority follows pipeline age: fetch, decode legality, privilege, address.
     if(idex.fetch_fault) begin
         ex_result.fault       = 1'b1;
         ex_result.fault_cause = EXC_IFETCH;
         ex_result.fault_write = 1'b0;
-        ex_result.fault_addr  = idex.pc;
+        ex_result.fault_pc    = 1'b1;
     end
     else if(idex.illegal) begin
         ex_result.fault       = 1'b1;
         ex_result.fault_cause = EXC_ILLEGAL;
         ex_result.fault_write = 1'b0;
-        ex_result.fault_addr  = idex.pc;
+        ex_result.fault_pc    = 1'b1;
     end
     else if(idex.privileged && !ex_md_view) begin
         ex_result.fault       = 1'b1;
         ex_result.fault_cause = EXC_PRIVILEGE;
         ex_result.fault_write = 1'b0;
-        ex_result.fault_addr  = idex.pc;
+        ex_result.fault_pc    = 1'b1;
     end
     else if(address_error) begin
         ex_result.fault       = 1'b1;
@@ -3952,7 +3964,6 @@ always_comb begin
     ma_result.gpr1_dst      = exma.gpr1_dst;
     ma_result.gpr1_data     = exma.gpr1_data;
     ma_result.mac_cmd       = exma.mac_cmd;
-    ma_result.mac_a         = exma.mem_op == MEM_LOAD ? load_value : exma.mac_a;
     ma_result.mac_b         = exma.mac_b;
     ma_result.mac_saturate  = exma.mac_saturate;
     //PR/ctrl memory sources are LDS.L / LDC.L ONLY (longword, manual sec 6: no .B/.W memory
@@ -3994,7 +4005,7 @@ always_comb begin
     ma_result.fault         = exma.fault;
     ma_result.fault_cause   = exma.fault_cause;
     ma_result.fault_write   = exma.fault_write;
-    ma_result.fault_addr    = exma.fault_addr;
+    ma_result.fault_addr    = exma.fault_pc ? exma.pc : exma.mem_addr;
 
     //T commits in WB from the byte captured during the read slot (ma_first_value),
     //matching Fig 10.36/10.37 and keeping the live cache read off the commit path.
@@ -4415,7 +4426,10 @@ assign  mac_capture  = exma.valid && !exma.fault && mac_dsp_operation &&
                        (exma.mem_op != MEM_MAC ||
                         (ma_second_access && data_response && !d_rsp_fault));
 assign  mac_start     = mac_armed;
-assign  mac_operand_a = exma.mem_op == MEM_MAC ? ma_first_value : exma.mac_a;
+//The multiplicand and LDS Rm/@Rm+ data are gpr0_data: every instruction with a mac_cmd other
+//than MAC.L/MAC.W (MEM_MAC) has alu_op ALU_PASS_A, so its gpr0_data is ex_a, or the load word
+//for LDS.L (2026-12-25, room: the separate mac_a copy in exma and mawb, 64 registers).
+assign  mac_operand_a = exma.mem_op == MEM_MAC ? ma_first_value : exma.gpr0_data;
 assign  mac_operand_b = exma.mem_op == MEM_MAC ? mac_load_value : exma.mac_b;
 
 assign  mac_commit = !i_REDIRECT_VALID && wb_valid && !mawb.fault &&
@@ -4436,7 +4450,7 @@ mac_dsp u_mac_dsp (
     .i_WORD                 (dsp_word                                       ),
     .i_SIGNED               (dsp_signed                                     ),
     .i_SATURATE             (dsp_sat                                        ),
-    .i_LOAD_DATA            (mawb.mac_a                                     ),
+    .i_LOAD_DATA            (mawb.gpr0_data                                 ),
     .i_A                    (dsp_a                                          ),
     .i_B                    (dsp_b                                          ),
     .o_DONE                 (mac_dsp_done                                   ),
@@ -4819,6 +4833,10 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 exma             <= ex_result;
                 exma.valid       <= ex_advance;
             end
+            // synthesis translate_off
+            if(ex_advance && idex.addr_op == ADDR_MAC && idex.src_a_id == idex.src_b_id && ex_a !== ex_b)
+                $fatal(1, "MAC with equal pointers: ex_a %08x, ex_b %08x", ex_a, ex_b);
+            // synthesis translate_on
             //Latch the operands and the command as the multiply leaves MA (mac_capture
             //implies ma_complete); it launches from dsp_a/dsp_b the next cycle, when
             //exma already holds the next instruction.

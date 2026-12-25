@@ -155,16 +155,16 @@ wire    [31:0]  ccr_rdata = {16'd0, ccr_iix, 6'd0, ccr_ice, ccr_oix, 1'b0, ccr_o
     them); associative address-array writes and data array 2 are not kept. MMUCR.TI clears
     every V. Not modelled: SQMD (user-mode SQ access), and translation of anything else.
 */
-//The queues are two RAM copies (MLABs), both written by every store: sq read at the access's address (loads, the
-//store's merge), sqb at the drain's word. A PREF copies nothing: the line buffer's drain reads the queue from sqb, and a
-//word a store changes before the line is sent is first saved into the line buffer (sq_saved), so the line goes out as
-//the queue was at the PREF (2026-12-19, room: were 512 registers, and the PREF copied the 8 words in one clock).
-//Registers again, not MLABs (2026-12-20): the timing check has no path from an MLAB's write side, so a word read in the
-//clock after its write (a store's merge or a load right after a store to the same longword; sq_save's copy into the
-//line buffer) was never checked, and builds with them froze at 115.7 MHz where the same logic ran at 73.6.
+//The queues: sq, read at the access's address (loads, the store's merge) and at the drain's word. A PREF copies
+//nothing: the line buffer's drain reads the queue from sq, and a word a store changes before the line is sent is first
+//saved into the line buffer (sq_saved), so the line goes out as the queue was at the PREF (2026-12-19, room: were 512
+//registers, and the PREF copied the 8 words in one clock). Registers again, not MLABs (2026-12-20): the timing check
+//has no path from an MLAB's write side, so a word read in the clock after its write (a store's merge or a load right
+//after a store to the same longword; sq_save's copy into the line buffer) was never checked, and builds with them froze
+//at 115.7 MHz where the same logic ran at 73.6. As MLABs they were two copies (one read each), sq and sqb, written
+//alike; in registers the drain reads sq itself (2026-12-25, room: sqb's 512 registers).
 (* ramstyle = "logic" *) logic [31:0] sq  [0:15] /*verilator public_flat_rd*/;  //{queue, longword}
-(* ramstyle = "logic" *) logic [31:0] sqb [0:15];
-logic           dr_sq;              //the line buffer's line is store queue dr_qn's: words not in sq_saved are in sqb
+logic           dr_sq;              //the line buffer's line is store queue dr_qn's: words not in sq_saved are in sq
 logic           dr_qn;
 logic   [7:0]   sq_saved;
 logic   [2:0]   qacr0, qacr1;       //QACRn[4:2]
@@ -610,7 +610,7 @@ assign  I_BUS.req_addr  = dr_req                ? {wb_pa, wb_drain_word, 2'b00} 
                           disp_fi               ? {cur_iaddr[31:2], 2'b00} :
                           (st_fill || disp_fd)   ? (fill_base + {27'd0, fill_word, 2'b00}) :
                           (state == S_IBYP_REQ)  ? {cur_iaddr[31:2], 2'b00} : cur_addr;
-wire    [31:0]  wb_word = (dr_sq && !sq_saved[wb_drain_word]) ? sqb[{dr_qn, wb_drain_word}] :
+wire    [31:0]  wb_word = (dr_sq && !sq_saved[wb_drain_word]) ? sq[{dr_qn, wb_drain_word}] :
                           wb_drain_word[0] ? wb_o[wb_drain_word[2:1]] : wb_e[wb_drain_word[2:1]];
 assign  I_BUS.req_wdata = dr_req ? wb_word : cur_wdata;
 assign  I_BUS.req_wstrb = dr_req ? 4'b1111 : (st_fill || disp_req) ? 4'b0000 : cur_wstrb;
@@ -1405,7 +1405,6 @@ wire            cap_we   = cap_act && cap_v;
 always_ff @(posedge i_CLK) begin if(cen) begin
     if(sq_we) begin
         sq[sq_wa]  <= merge_word(sq_old, bram_wdata_q, bram_wstrb);
-        sqb[sq_wa] <= merge_word(sq_old, bram_wdata_q, bram_wstrb);
     end
     if(sq_take) sq_saved <= 8'd0;
     else if(sq_save) sq_saved[bram_addr[4:2]] <= 1'b1;
