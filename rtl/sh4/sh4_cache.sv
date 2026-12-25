@@ -254,7 +254,9 @@ logic   [9:0]   ifl_idx;        //its line
 logic           ic_poison;      //a beat of it faulted: the line stays shut until the flush that this asks for is done
 logic           redo_d, redo_i;
 logic           redo_res;       //this resolve is a second one
-logic   [31:0]  fill_base;
+//(No fill_base: a fill's line address is its access's own, which cur_* hold from the resolve to the fill's request:
+//the fetch's cur_iaddr for an instruction fill, the data access's cur_addr for an operand fill, and fill_word is
+//still their bits 4:2 there. 2026-12-25, room: 27 registers and their loads; checked below.)
 logic   [18:0]  victim_tag;     //tag of the line being written back
 
 //write-back buffer: one line, its even and odd longwords (a pair a clock from the fill's copy), written by one of the
@@ -606,10 +608,12 @@ assign  I_BUS.req_valid = fsm_req || dr_req || disp_req;
 assign  I_BUS.req_write = dr_req || (state == S_STORE_REQ) || (state == S_DBYP_REQ && cur_write);
 assign  I_BUS.req_size  = (!dr_req && (state == S_DBYP_REQ || state == S_STORE_REQ)) ? cur_size : 2'd2;
 assign  I_BUS.req_burst = dr_req || st_fill || disp_req;    //a line: 1 read / 8 write beats
-assign  I_BUS.req_addr  = dr_req                ? {wb_pa, wb_drain_word, 2'b00} :
-                          disp_fi               ? {cur_iaddr[31:2], 2'b00} :
-                          (st_fill || disp_fd)   ? (fill_base + {27'd0, fill_word, 2'b00}) :
-                          (state == S_IBYP_REQ)  ? {cur_iaddr[31:2], 2'b00} : cur_addr;
+//The fetch's line or longword (an instruction fill, in the dispatch clock or its request state; a non-cacheable fetch),
+//the data access's line read (its longword's address), else the data access as it is
+wire            req_ia  = disp_fi || (state == S_IFILL_REQ) || (state == S_IBYP_REQ);
+assign  I_BUS.req_addr  = dr_req ? {wb_pa, wb_drain_word, 2'b00} :
+                          req_ia ? {cur_iaddr[31:2], 2'b00} :
+                                   {cur_addr[31:2], (st_fill || disp_fd) ? 2'b00 : cur_addr[1:0]};
 wire    [31:0]  wb_word = (dr_sq && !sq_saved[wb_drain_word]) ? sq[{dr_qn, wb_drain_word}] :
                           wb_drain_word[0] ? wb_o[wb_drain_word[2:1]] : wb_e[wb_drain_word[2:1]];
 assign  I_BUS.req_wdata = dr_req ? wb_word : cur_wdata;
@@ -651,7 +655,7 @@ always_comb begin
     oc_dat_we = 1'b0; oc_dat_waddr = {cur_oc_idx, cur_addr[4:2]}; oc_dat_wdata = cur_wdata; oc_dat_bwe = cur_wstrb;
     oc_dat_two = 1'b0; oc_dat_wdata2 = I_BUS.rsp_rdata2;
     ic_tag_we = 1'b0; ic_tag_waddr = st_ifill ? ifl_idx : cur_ic_idx;
-    ic_tag_wdata = st_ifill ? tag_of(fill_base) : tag_of(cur_addr);
+    ic_tag_wdata = tag_of(cur_iaddr);       //a fill's line (S_IFILL_REQ, disp_fi); S_MMTAG_WR's below
     ic_v_we   = 1'b0; ic_v_waddr   = st_ifill ? ifl_idx : cur_ic_idx; ic_v_wdata  = 1'b0;
     ic_dat_we = 1'b0; ic_dat_waddr = {ifl_idx, fill_word}; ic_dat_wdata = I_BUS.rsp_rdata;
     unique case(state)
@@ -781,7 +785,6 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         redo_d        <= 1'b0;
         redo_i        <= 1'b0;
         redo_res      <= 1'b0;
-        fill_base     <= 32'd0;
         victim_tag    <= 19'd0;
         dr_sq         <= 1'b0;
         dr_qn         <= 1'b0;
@@ -862,7 +865,6 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                     state  <= disp_st;
                     disp_q <= 1'b0;
                     if(disp_st == S_IFILL_REQ) begin        //a fetch's fill: from its own address
-                        fill_base <= {cur_iaddr[31:5], 5'b00000};
                         fill_word <= cur_iaddr[4:2];
                         fill_h    <= cur_iaddr[1];
                         ifl_idx   <= cur_iaddr[14:5];
@@ -884,7 +886,6 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                     end
                     else begin
                         state     <= i_pend_st;
-                        fill_base <= {cur_iaddr[31:5], 5'b00000};
                         fill_word <= cur_iaddr[4:2];
                         if(i_pend_st == S_IFILL_REQ) begin
                             fill_h  <= cur_iaddr[1];
@@ -1308,7 +1309,6 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         //access's line; S_MMTAG sets victim_tag itself.
         if(run && !disp_q && !i_pend) begin         //held through the dispatch clock
             victim_tag  <= oc_tag_q;
-            fill_base   <= {bram_addr[31:5], 5'b00000};
             fill_word   <= bram_addr[4:2];
             mem_pending <= 1'b0;
         end
@@ -1446,6 +1446,29 @@ always @(posedge i_CLK) if(i_RST_n && cen) begin
                  bram_addr, bram_wdata_q);
     if(res_wr_lm && bram_is_ccr && (bram_wdata_q[5] || bram_wdata_q[7] || bram_wdata_q[15]))
         $display("sh4_cache: CCR <- %08h sets ORA, OIX or IIX, which are not modelled", bram_wdata_q);
+end
+//No fill_base (2026-12-25, room): the register as it was, kept here only to check that the bus address and the
+//instruction tag written are the same at every clock without it
+logic   [31:5]  fb_chk;
+always @(posedge i_CLK or negedge i_RST_n) begin
+    if(!i_RST_n) fb_chk <= 27'd0;
+    else if(cen) begin
+        if(state == S_IDLE && disp_q && disp_st == S_IFILL_REQ) fb_chk <= cur_iaddr[31:5];
+        if(state == S_IDLE && !disp_q && i_pend && !(i_pend_st == S_IFILL_REQ && i_I_SQUASH)) fb_chk <= cur_iaddr[31:5];
+        if(run && !disp_q && !i_pend) fb_chk <= bram_addr[31:5];
+    end
+end
+wire    [31:0]  req_addr_chk = dr_req                ? {wb_pa, wb_drain_word, 2'b00} :
+                               disp_fi               ? {cur_iaddr[31:2], 2'b00} :
+                               (st_fill || disp_fd)   ? ({fb_chk, 5'd0} + {27'd0, fill_word, 2'b00}) :
+                               (state == S_IBYP_REQ)  ? {cur_iaddr[31:2], 2'b00} : cur_addr;
+wire    [18:0]  ic_tag_chk   = (state == S_MMTAG_WR && !mm_oc) ? cur_wdata[28:10] : disp_fi ? tag_of(cur_iaddr) :
+                               st_ifill ? tag_of({fb_chk, 5'd0}) : tag_of(cur_addr);
+always @(posedge i_CLK) if(i_RST_n && cen) begin
+    if(I_BUS.req_addr != req_addr_chk)
+        $fatal(1, "sh4_cache: bus address %08h, with fill_base it was %08h (state %0d)", I_BUS.req_addr, req_addr_chk, state);
+    if(ic_tag_we && ic_tag_wdata != ic_tag_chk)
+        $fatal(1, "sh4_cache: instruction tag written %05h, with fill_base it was %05h (state %0d)", ic_tag_wdata, ic_tag_chk, state);
 end
 // synthesis translate_on
 
