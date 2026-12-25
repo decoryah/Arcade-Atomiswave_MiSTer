@@ -231,13 +231,12 @@ always_comb begin
         32'hFFE8_0014: rd = {24'd0, rxf[rx_rp]};        //SCFRDR2
         32'hFFE8_001C: rd = {27'd0, rx_n};              //SCFDR2 (nothing waits to be sent)
         32'hFFE0_0010: rd = {24'd0, scssr1 | 8'h84};    //TDRE, TEND
-        default:
-            if(a >= 32'hFFD8_0008 && a < 32'hFFD8_002C)         //TMU channels: 12 bytes apart
-                for(int n = 0; n < 3; n++) begin
-                    if(a == 32'hFFD8_0008 + 12 * n) rd = tcor[n];
-                    if(a == 32'hFFD8_000C + 12 * n) rd = tcnt[n];
-                    if(a == 32'hFFD8_0010 + 12 * n) rd = {16'd0, tcr[n]};
-                end
+        default:                                        //TMU channels: 12 bytes apart (no range check: the nine
+            for(int n = 0; n < 3; n++) begin            //addresses are all in FFD8_0008-0028, 2026-12-25, room)
+                if(a == 32'hFFD8_0008 + 12 * n) rd = tcor[n];
+                if(a == 32'hFFD8_000C + 12 * n) rd = tcnt[n];
+                if(a == 32'hFFD8_0010 + 12 * n) rd = {16'd0, tcr[n]};
+            end
     endcase
 end
 
@@ -298,11 +297,15 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         if(i_PCLK_TICK) presc <= presc + 10'd1;
         for(int n = 0; n < 3; n++)
             if(i_PCLK_TICK && tstr[n] && tmu_edge(tcr[n][2:0], presc)) begin
-                if(tcnt[n] == 32'd0) begin
+                //(at 0 the count's decrement borrows: the borrow is the zero test, 2026-12-25, room: a 32-bit
+                //compare a channel)
+                logic [32:0] dec;
+                dec = {1'b0, tcnt[n]} - 33'd1;
+                if(dec[32]) begin
                     tcnt[n]   <= tcor[n];
                     tcr[n][8] <= 1'b1;                          //UNF
                 end
-                else tcnt[n] <= tcnt[n] - 32'd1;
+                else tcnt[n] <= dec[31:0];
             end
 
         //the system's channel-2 engine finished
