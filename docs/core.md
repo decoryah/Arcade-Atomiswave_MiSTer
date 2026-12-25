@@ -251,8 +251,8 @@ Not checked: the stick's speed and the Y direction in play (the game's I/O TEST 
   held for the scene stretches both (board, attract, game frames a second without / with it: Metal Slug 6 40.5 / 21 to 27,
   as a player found on release 20261213; Dirty Pigskin 34.4 / 28.0; Victory Furlong, Fist of the North Star, Bass Fishing
   and Demolish Fist the same or a little faster with it). The DV1 / CRT build (the releases, `_DV1`) has no HDMI scaler, so it also leaves out what only the
-  scaler uses: the **HDMI deinterlace**, **Aspect ratio** and **Scale** lines, and MiSTer's scandoubler (480p is the
-  core's own). An HDMI build, later, keeps them (the scandoubler off in 480p).
+  scaler uses: the **HDMI deinterlace**, **Aspect ratio** and **Scale** lines. Neither build has MiSTer's scandoubler
+  (480p is the core's own). The HDMI build keeps the three lines.
 - **CPU clock (overclock)**, a page of its own (since 2026-11-30, the owner's wording): **Clock** with `73.6 MHz: No OC
   (Safe)` (the default: a game with no settings yet starts on the clock timing analysis signs off), `90 MHz: Min OC`,
   `101 MHz: Avg OC` and `115.7 MHz: Max OC`, **Reset to apply**, and under them the owner's warning: above 73.6 MHz
@@ -335,10 +335,16 @@ The LED is on while the game loads, then blinks with the fields drawn.
   0.16 ns, the CPU's 0.23 ns).
 - The CPU's clock is a build switch too: `AW_CPU_90=1` or `AW_CPU_101=1` as a `VERILOG_MACRO` in the qsf (see the
   builds' table for what that means).
-- Two builds come from one source: with `set_global_assignment -name VERILOG_MACRO "MISTER_DEBUG_NOHDMI=1"` in
-  `Atomiswave.qsf` (the line is there, commented out) the framework leaves the HDMI scaler out and the core is for
-  direct video and the analogue output only (79% of the FPGA's logic, 448 of 553 block RAMs); without it the
-  scaler is in (88%, 500 block RAMs).
+- Two builds come from one source. The DV1 build has `set_global_assignment -name VERILOG_MACRO
+  "MISTER_DEBUG_NOHDMI=1"` in `Atomiswave.qsf`: the framework leaves the HDMI scaler out and the core is for direct
+  video and the analogue output only. The HDMI build (since 2026-12-25, not yet built) has that line commented out and
+  `AW_HDMI_ONLY=1` and `AW_NO_SHADOWMASK=1` in (both lines are there, commented out): the scaler's picture on HDMI
+  only, as `sys_top.v` makes it with them. No direct video (MiSTer.ini's `direct_video` must be 0 for it) and no
+  analogue output (the VGA pins idle, without the VGA OSD, sync and output stages; CRT and VGA users take the DV1
+  build, which has 480p), no shadow mask (the MiSTer greys its line in the Video Processing menu), and the scaler
+  without the bilinear, sharp bilinear and bicubic interpolators (the MiSTer asks only for nearest or a filter
+  file), its input line buffer sized for 1024 pixels (the core's lines are 640). The low-latency mode
+  (`vsync_adjust=2`) stays.
 
 ## On the board so far (2026-11-24)
 

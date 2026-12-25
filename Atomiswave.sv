@@ -93,7 +93,7 @@ wire        fs_int = (ar == 2'd1) && (scale_sel != 3'd0) && (HDMI_WIDTH != 12'd0
 `include "build_id.v"
 // No file line: the games come from .mra files only. Service menu (T12) holds the Test button (the board's test menu).
 // The DV1 / CRT build (MISTER_DEBUG_NOHDMI: no HDMI scaler) leaves out what only the scaler uses: the HDMI deinterlace,
-// Aspect ratio and Scale lines and video_freak, and the scandoubler. The HDMI build keeps them.
+// Aspect ratio and Scale lines and video_freak. The HDMI build (AW_HDMI_ONLY, sys_top.v: HDMI only) keeps them.
 // Scan rate (bit 1, 2026-12-25): 15 kHz, the Video line's 480i or 240p (bit 2 as before 2026-12-24, so saved settings
 // keep their mode), or 31 kHz: 480p, the board's own VGA timing (aw2d_scanout.sv), shown on a second Video line,
 // greyed. 31 kHz is used only after the warning lines and Switch (bit 21), and kept only if the OSD is opened within
@@ -494,11 +494,7 @@ video_mixer #(.LINE_LENGTH(640), .HALF_DEPTH(0), .GAMMA(1)) video_mixer
 	.CLK_VIDEO(clk_sys),
 	.CE_PIXEL(CE_PIXEL),
 	.ce_pix(ce_pix),
-`ifdef MISTER_DEBUG_NOHDMI
-	.scandoubler(1'b0),
-`else
-	.scandoubler(forced_scandoubler & ~p480),
-`endif
+	.scandoubler(1'b0),         // none in either build: the DV1 build has 480p, the HDMI build has no analogue output
 	.hq2x(1'b0),
 	.gamma_bus(gamma_bus),
 	.R(ovl_rgb[23:16]),
