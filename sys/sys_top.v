@@ -459,6 +459,8 @@ always@(posedge clk_sys) begin
 `endif
 				end
 			end
+`ifndef AW_HDMI_ONLY
+			// (the HDMI build has no Linux frame buffer on the scaler, as the DV1 build has no scaler: LFB_* stay 0)
 			if(cmd == 'h2F) begin
 				case(cnt[3:0])
 					0: {LFB_EN,LFB_FLT,LFB_FMT} <= {io_din[15], io_din[14], io_din[5:0]};
@@ -473,6 +475,7 @@ always@(posedge clk_sys) begin
 					9: LFB_STRIDE      <= io_din[13:0];
 				endcase
 			end
+`endif
 			if(cmd == 'h25) {led_overtake, led_state} <= io_din;
 			if(cmd == 'h26) vol_att <= io_din[4:0];
 			if(cmd == 'h27) VSET <= io_din[11:0];
