@@ -752,8 +752,8 @@ module aw2d_core #(
     wire [31:0]   dst   = dq[64] ? dq[31:0] : bg_argb;
     wire [31:0]   dst_z = dq[64] ? dq[63:32] : bg_depth;
 
-    // the early depth check's copy of the tile's depths (see "pixels"): a row a word, a 16-bit code a pixel (each
-    // pixel's lane is a block memory of its own: 32 of them)
+    // the early depth check's copy of the tile's depths (see "pixels"): a row a word, a 16-bit code a pixel (two
+    // pixels a block memory: u_ezm below)
     function automatic [EZB-1:0] zcode(input [31:0] z);
         zcode = z[31] ? '0 : z[30:31-EZB];
     endfunction
@@ -769,17 +769,17 @@ module aw2d_core #(
     wire [8:0]    ez_ra = st == S_ENT ? s_ys : st == S_SETTLE ? ys :
                           (st != S_WALK || !line_end) ? wy : ez_fsw ? s_ys : wy + LINE_STEP[8:0];
     wire          ez_re = !(st == S_WALK && !fen);
-    reg  [31:0][EZB-1:0] ezm [0:(1 << ROWB) - 1];
-    reg  [31:0][EZB-1:0] ezq;
+    wire [31:0][EZB-1:0] ezq;
     wire          ez_we = ezc_busy || p9_we;
     wire [ROWB-1:0] ez_wa = ezc_busy ? ezc_i : p9_a[TA-1:5];
     wire [EZB-1:0] ez_wd = ezc_busy ? zcode(bg_depth) : zcode(p9_d[63:32]);
     integer       el;
-    always_ff @(posedge clk) begin
-        for (el = 0; el < 32; el = el + 1)
-            if (ez_we && (ezc_busy || p9_a[4:0] == el)) ezm[ez_wa][el] <= ez_wd;
-        if (ez_re) ezq <= ezm[ez_ra[ROWB + LINE_STEP - 2 : LINE_STEP - 1]];
-    end
+    reg  [63:0]   ez_be;                    // a pixel's two bytes: its own, or all of them in the clear
+    always_comb for (el = 0; el < 32; el = el + 1) ez_be[2 * el +: 2] = {2{ezc_busy || p9_a[4:0] == el}};
+    // two pixels a block memory, under their byte enables, the row read only where ez_re is set (the word kept, as
+    // the register it was): 16 blocks (2026-12-25, room: 32 of 16 x 16 bits, a block a pixel)
+    bram_be #(.W(32 * EZB), .D(1 << ROWB), .LANE(32), .RE(1)) u_ezm (.clk, .we(ez_we), .wa(ez_wa), .be(ez_be),
+        .wd({32{ez_wd}}), .ra(ez_ra[ROWB + LINE_STEP - 2 : LINE_STEP - 1]), .re(ez_re), .rq(ezq));
     reg  [31:0]   ez_f;
     always_comb for (el = 0; el < 32; el = el + 1) ez_f[el] = ez_zm <= {1'b0, ezq[el]};
     reg  [31:0]   ez_c4;                    // four in a row fail; eight are two fours (2026-12-25, room)
