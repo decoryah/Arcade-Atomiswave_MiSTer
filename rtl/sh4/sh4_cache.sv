@@ -162,10 +162,11 @@ wire    [31:0]  ccr_rdata = {16'd0, ccr_iix, 6'd0, ccr_ice, ccr_oix, 1'b0, ccr_o
 //has no path from an MLAB's write side, so a word read in the clock after its write (a store's merge or a load right
 //after a store to the same longword; sq_save's copy into the line buffer) was never checked, and builds with them froze
 //at 115.7 MHz where the same logic ran at 73.6. As MLABs they were two copies (one read each), sq and sqb, written
-//alike; in registers the drain reads sq itself (2026-12-25, room: sqb's 512 registers). The drain reads a copy in a
-//block RAM (u_sqd below), written with sq, read at the drain's next word (2026-12-25, room: sq's second read
-//multiplexer, 32 of 16 ways): unlike an MLAB its write and read are clocked and checked.
-(* ramstyle = "logic" *) logic [31:0] sq  [0:15] /*verilator public_flat_rd*/;  //{queue, longword}
+//alike; in registers the drain reads sq itself (2026-12-25, room: sqb's 512 registers). Now two block RAMs written
+//alike, {queue, longword} (2026-12-25, room: the 512 registers and their two read multiplexers, 32 of 16 ways), whose
+//writes and reads are clocked and checked, unlike an MLAB's: u_sqr read at the access's word (its address a clock
+//early, as the arrays', with a bypass for a store to that word in the clock before), u_sqd at the drain's next word.
+//(sq itself is now a copy in registers for simulation only, at the end, to check them against.)
 logic           dr_sq;              //the line buffer's line is store queue dr_qn's: words not in sq_saved are in sq
 logic           dr_qn;
 logic   [7:0]   sq_saved;
@@ -344,9 +345,10 @@ wire            exc_hit       = i_LMMIO_EXC_HIT && !redo_res;      //(latched of
 wire            bram_is_lmmio = bram_is_ccr || exc_hit || bram_is_sq || bram_is_qacr0 || bram_is_qacr1 ||
                                 bram_is_mmucr || bram_is_utlba || bram_is_utlbd;
 wire    [3:0]   sq_wa         = {bram_addr[5], bram_addr[4:2]};   //the store queues' word: one read port for loads and
-wire    [31:0]  sq_old        = sq[sq_wa];                       //a store's merge
-wire    [31:0]  lmmio_rdata   = bram_is_ccr   ? ccr_rdata :
-                                bram_is_sq    ? sq_old :
+logic   [31:0]  sq_old;                                          //a store's merge (u_sqr: sq[sq_wa], below)
+//(the store queues first, their word being a block RAM's now: the areas are apart, so the order changes nothing)
+wire    [31:0]  lmmio_rdata   = bram_is_sq    ? sq_old :
+                                bram_is_ccr   ? ccr_rdata :
                                 bram_is_qacr0 ? {27'd0, qacr0, 2'b00} :
                                 bram_is_qacr1 ? {27'd0, qacr1, 2'b00} :
                                 bram_is_mmucr ? mmucr :
@@ -1403,6 +1405,11 @@ wire            res_wr_lm   = res_d && bram_write;          //a local-register w
 //and never overlap, the last is only while it is not sent (dr_pend)
 wire            sq_we    = res_wr_lm && bram_is_sq;
 wire    [31:0]  sq_wd    = merge_word(sq_old, bram_wdata_q, bram_wstrb);
+//The store queues at the resolving access's word: read with its address a clock early (the live one, cur_* in S_REDO,
+//as bram_addr takes them), a store to that word at the same edge through the bypass, so sq_old is sq[sq_wa] at every clock
+sh4_ram_wt #(.AW(4), .DW(32), .BL(1), .LATE_BYP(1)) u_sqr (.i_CLK(i_CLK), .i_EN(cen),
+    .i_RADDR(st_redo ? cur_addr[5:2] : live_addr[5:2]), .i_WE(sq_we), .i_BWE(1'b1), .i_WADDR(sq_wa), .i_DI(sq_wd),
+    .o_DO(sq_old));
 //The drain's copy of the store queues: written with sq, read at the drain's next word. A store in the clock its word is
 //read here is to a word the drain takes from the line buffer from then on (sq_saved: such a store saves the word
 //first), so no bypass (checked below).
@@ -1413,9 +1420,6 @@ wire            sq_take  = state == S_SQ_REQ && !dr_busy;
 wire            wbc_we   = state == S_WBUF_CAP;
 wire            cap_we   = cap_act && cap_v;
 always_ff @(posedge i_CLK) begin if(cen) begin
-    if(sq_we) begin
-        sq[sq_wa]  <= sq_wd;
-    end
     if(sq_take) sq_saved <= 8'd0;
     else if(sq_save) sq_saved[bram_addr[4:2]] <= 1'b1;
     if(cap_we) begin
@@ -1442,6 +1446,15 @@ always_ff @(posedge i_CLK) begin if(cen) begin
 end end
 
 // synthesis translate_off
+//The store queues in registers as they were (2026-12-25, room: in two block RAMs now), kept only to check those against
+//them at every clock but the first after a reset (when bram_addr is still its reset value), and for the trace bench
+logic   [31:0]  sq  [0:15] /*verilator public_flat_rd*/;  //{queue, longword}
+logic           sq_chk_on;
+always @(posedge i_CLK) if(cen && sq_we) sq[sq_wa] <= sq_wd;
+always @(posedge i_CLK) sq_chk_on <= i_RST_n;
+always @(posedge i_CLK) if(i_RST_n && sq_chk_on && cen && sq_old != sq[sq_wa])
+    $fatal(1, "sh4_cache: store queue %0d word %0d reads %08h from its block RAM, %08h in the registers", sq_wa[3],
+           sq_wa[2:0], sq_old, sq[sq_wa]);
 always @(posedge i_CLK) if(i_RST_n && cen) begin
     if(cap_we + wbc_we + sq_save > 1)
         $fatal(1, "sh4_cache: two writers of the line buffer in one clock (cap %b, wbuf %b, sq save %b)", cap_we, wbc_we, sq_save);
