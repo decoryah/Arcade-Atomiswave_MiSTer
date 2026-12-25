@@ -215,28 +215,15 @@ module aw_sys
 	logic        lmmode0, lmmode1;
 	logic [31:0] unmapped;
 	// the DMA engines' write beats (the cartridge's, Maple's, the G2's; one write burst is on the port at a time), for
-	// the bus's second-level cache: each beat's DDR3 word
-	logic [25:0] fw_addr;
-	logic [7:0]  fw_left;
+	// the bus's second-level cache: each beat's DDR3 word. They are the video memory copy's follower's beats (vw_*,
+	// below) whose master is one of the three (2026-12-25, room: a follower of their own, with its own counter, adder
+	// and choice of master, gave the same beats and words; a flushed master's closing beats come only while rst_core
+	// holds, which keeps cpu_bridge's tokens off). The old follower is kept in simulation, to check that.
 `ifdef AW_SND_SDRAM
 	logic [N-1:0] to_sn;                // a master's access is sound RAM's: the SDRAM module's, not DDR3's (below)
-	wire  [2:0]  fw_t = m_we[11:9] & ~m_busy[11:9] & ~to_sn[11:9];
-`else
-	wire  [2:0]  fw_t = m_we[11:9] & ~m_busy[11:9];
 `endif
-	wire         fw_take = |fw_t;
-	wire  [25:0] fw_a0 = fw_t[0] ? m_addr[9] : fw_t[1] ? m_addr[10] : m_addr[11];
-	wire  [7:0]  fw_b0 = fw_t[0] ? m_burst[9] : fw_t[1] ? m_burst[10] : m_burst[11];
-	wire  [25:0] fw_cur = (fw_left == 8'd0) ? fw_a0 : fw_addr;
-	always_ff @(posedge clk)
-	begin
-		if (fw_take)
-		begin
-			fw_addr <= fw_cur + 26'd1;
-			fw_left <= (fw_left == 8'd0) ? fw_b0 - 8'd1 : fw_left - 8'd1;
-		end
-		if (rst_core) fw_left <= 8'd0;
-	end
+	logic        fw_take;
+	logic [25:0] fw_cur;
 	aw_bus #(.MAIN_BASE(MAIN_BASE), .VRAM_BASE(VRAM_BASE), .SND_BASE(SND_BASE), .BIOS_BASE(BIOS_BASE),
 		.SRAM_BASE(SRAM_BASE), .L2_EN(1'b0), .SDW(SDM), .AL(SD_AL)) u_bus (
 		.clk, .rst(rst_core), .q_valid, .q_take, .q_write, .q_burst, .q_size, .q_addr, .q_wdata, .q_wstrb, .a_push, .a_slow, .a_data, .a_pair, .a_data2,
@@ -434,6 +421,10 @@ module aw_sys
 	// from the masters' busy (m_we & ~m_busy), it was every master's request through the arbiter's choice into vw_left
 	// (r seed 4's worst system clock path, -0.716 ns, 2026-12-05). A flushed master's closing beats now count too (they
 	// write nothing; before, an unfinished burst left vw_left counting into the next one's beats)
+	// The choice of the owner's address and burst is over the masters that write (VW_M: 0, 4, 5 and 7 only read, so
+	// never own a write beat), and one decrement after it (2026-12-25, room: two decrements and all fifteen masters).
+	// vw_qa is used only with vw_q (vram_snap's, the AICA's and cpu_bridge's followers look at it only then).
+	localparam logic [N-1:0] VW_M = ~(N'(1) | (N'(1) << 4) | (N'(1) << 5) | (N'(1) << 7));
 	logic [25:0] vw_addr, vw_a0;
 	logic [7:0]  vw_left, vw_b0;
 	logic         a_wtake;
@@ -442,7 +433,7 @@ module aw_sys
 	always_comb
 	begin
 		vw_a0 = '0; vw_b0 = '0;
-		for (int i = 0; i < N; i++) if (a_wown[i]) begin vw_a0 = vw_a0 | m_addr[i]; vw_b0 = vw_b0 | m_burst[i]; end
+		for (int i = 0; i < N; i++) if (a_wown[i] && VW_M[i]) begin vw_a0 = vw_a0 | m_addr[i]; vw_b0 = vw_b0 | m_burst[i]; end
 	end
 	wire  [25:0] vw_cur = (vw_left == 8'd0) ? vw_a0 : vw_addr;
 	always_ff @(posedge clk)
@@ -450,10 +441,42 @@ module aw_sys
 		if (vw_take)
 		begin
 			vw_addr <= vw_cur + 26'd1;
-			vw_left <= (vw_left == 8'd0) ? vw_b0 - 8'd1 : vw_left - 8'd1;
+			vw_left <= ((vw_left == 8'd0) ? vw_b0 : vw_left) - 8'd1;
 		end
 		if (rst_mem) vw_left <= 8'd0;
 	end
+	// the DMA engines' (cartridge, Maple, G2) write beats for the second-level cache (above)
+	assign fw_take = vw_take && |a_wown[11:9];
+	assign fw_cur = vw_cur;
+`ifndef AW_MAIN_SDRAM
+	// synthesis translate_off
+	// their own follower as it was before 2026-12-25: the same beats and words while the machine runs
+	logic [25:0] fo_addr;
+	logic [7:0]  fo_left;
+`ifdef AW_SND_SDRAM
+	wire  [2:0]  fo_t = m_we[11:9] & ~m_busy[11:9] & ~to_sn[11:9];
+`else
+	wire  [2:0]  fo_t = m_we[11:9] & ~m_busy[11:9];
+`endif
+	wire         fo_take = |fo_t;
+	wire  [25:0] fo_a0 = fo_t[0] ? m_addr[9] : fo_t[1] ? m_addr[10] : m_addr[11];
+	wire  [7:0]  fo_b0 = fo_t[0] ? m_burst[9] : fo_t[1] ? m_burst[10] : m_burst[11];
+	wire  [25:0] fo_cur = (fo_left == 8'd0) ? fo_a0 : fo_addr;
+	always_ff @(posedge clk)
+	begin
+		if (fo_take)
+		begin
+			fo_addr <= fo_cur + 26'd1;
+			fo_left <= (fo_left == 8'd0) ? fo_b0 - 8'd1 : fo_left - 8'd1;
+		end
+		if (rst_core) fo_left <= 8'd0;
+		if (!rst_core && (fo_take != fw_take || (fo_take && fo_cur != fw_cur)))
+			$fatal(1, "aw_sys: the DMA engines' write beats differ from the follower's");
+		if (!rst_mem && vw_take && |(a_wown & ~VW_M))
+			$fatal(1, "aw_sys: a write beat of a master outside VW_M");
+	end
+	// synthesis translate_on
+`endif
 	logic        vw_q;
 	logic [25:0] vw_qa;
 	always_ff @(posedge clk) begin vw_q <= vw_take; vw_qa <= vw_cur; end
