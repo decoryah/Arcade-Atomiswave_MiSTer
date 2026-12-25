@@ -1053,6 +1053,16 @@ end endgenerate
 assign  o_FPR = '0;
 `endif
 
+//The PC-relative immediates of MOV.W @(disp,PC) (9), BRA/BSR (A, B), MOVA (C7) and MOV.L @(disp,PC) (D): one adder,
+//pc+4 (with bits 1:0 cleared for the longword forms, C and D) plus the form's displacement (2026-12-25, room: were
+//three adders). Two chains in series, as MOVA's and MOV.L's were; the displacement's choice is beside the first.
+wire            id_pcr_l   = ifid.inst[15:13] == 3'b110;
+wire    [31:0]  id_pcp4    = ifid.pc + 32'd4;
+wire    [31:0]  id_pcr_off = ifid.inst[15:12] == 4'h9 ? {23'd0, ifid.inst[7:0], 1'b0} :
+                             id_pcr_l                 ? {22'd0, ifid.inst[7:0], 2'b00} :
+                                                        {{19{ifid.inst[11]}}, ifid.inst[11:0], 1'b0};
+wire    [31:0]  id_pcr     = {id_pcp4[31:2], id_pcr_l ? 2'b00 : id_pcp4[1:0]} + id_pcr_off;
+
 always_comb begin
     //Defaults describe an illegal, side-effect-free instruction packet.
     id_decode               = '0;
@@ -1650,7 +1660,7 @@ always_comb begin
             id_decode.mem_op    = MEM_LOAD;
             id_decode.mem_size  = SIZE_WORD;
             id_decode.addr_op   = ADDR_PC_WORD;
-            id_decode.immediate = ifid.pc + 32'd4 + {23'd0, ifid.inst[7:0], 1'b0};
+            id_decode.immediate = id_pcr;               //pc+4 + zext(disp)*2 (id_pcr above)
             id_decode.gpr0_we   = 1'b1;
             id_decode.gpr0_dst  = dec_n_id;
         end
@@ -1661,7 +1671,7 @@ always_comb begin
             id_decode.branch_delayed = 1'b1;
             id_decode.pr_link        = ifid.inst[15:12] == 4'hB;
             //precompute full BRA/BSR target in ID (pc+4+disp); EX branch needs no adder
-            id_decode.immediate      = ifid.pc + 32'd4 + {{19{ifid.inst[11]}}, ifid.inst[11:0], 1'b0};
+            id_decode.immediate      = id_pcr;          //pc+4 + sext(disp)*2 (id_pcr above)
         end
         4'hC: begin
             //GBR accesses, TRAPA, MOVA, and R0 immediate logical operations.
@@ -1677,7 +1687,7 @@ always_comb begin
                     id_decode.immediate = {24'd0, ifid.inst[7:0]} << ifid.inst[9:8];
                     id_decode.gpr0_we = 1'b1; id_decode.gpr0_dst = dec_r0_id;
                 end
-                4'h7: begin id_decode.illegal = 1'b0; id_decode.alu_op = ALU_PASS_B; id_decode.immediate = (ifid.pc + 32'd4 & 32'hFFFF_FFFC) + {22'd0, ifid.inst[7:0], 2'b00}; id_decode.gpr0_we = 1'b1; id_decode.gpr0_dst = dec_r0_id; end
+                4'h7: begin id_decode.illegal = 1'b0; id_decode.alu_op = ALU_PASS_B; id_decode.immediate = id_pcr; /*((pc+4) & ~3) + zext(disp)*4*/ id_decode.gpr0_we = 1'b1; id_decode.gpr0_dst = dec_r0_id; end
                 4'h8, 4'h9, 4'hA, 4'hB: begin
                     id_decode.illegal = 1'b0; id_decode.src_a_used = 1'b1; id_decode.src_a_id = dec_r0_id; id_decode.immediate = {24'd0, ifid.inst[7:0]}; id_decode.gpr0_dst = dec_r0_id;
                     case(ifid.inst[9:8])
@@ -1712,8 +1722,7 @@ always_comb begin
             id_decode.mem_op    = MEM_LOAD;
             id_decode.mem_size  = SIZE_LONG;
             id_decode.addr_op   = ADDR_PC_LONG;
-            id_decode.immediate = ((ifid.pc + 32'd4) & 32'hFFFF_FFFC) +
-                                  {22'd0, ifid.inst[7:0], 2'b00};
+            id_decode.immediate = id_pcr;               //((pc+4) & ~3) + zext(disp)*4 (id_pcr above)
             id_decode.gpr0_we   = 1'b1;
             id_decode.gpr0_dst  = dec_n_id;
         end
