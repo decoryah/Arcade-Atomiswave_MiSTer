@@ -170,8 +170,12 @@ module sh4_l2 #(
 	wire  [2:0]  f_word = (fk[5:3] == 3'd0) ? b_word + fk[2:0] : fk[2:0];
 	wire         go_ahead = r_burst && !off && (r_addr[23:5] <= 19'(19'h80000 - AL));
 	wire  [18:0] r_line = r_addr[23:5];
+	// (reading down: the CPU's line is just below a recent read-ahead's first line, lb0 or lb1, 0 for none. Its line
+	// plus one, 20 bits wide so that it is never 0, is compared with both: one adder, 2026-12-25, room: were a
+	// decrement and a zero test each)
+	wire  [19:0] r_next = {1'b0, r_line} + 20'd1;
 	wire         go_down = r_burst && !off && (r_line >= 19'(AL - 1)) &&
-	                       ((lb0 != 19'd0 && r_line == lb0 - 19'd1) || (lb1 != 19'd0 && r_line == lb1 - 19'd1));
+	                       (r_next == {1'b0, lb0} || r_next == {1'b0, lb1});
 	wire  [10:0] tok_set = tok_idx[10:0];
 	logic [18:0] t_q;
 	logic [31:0] d0e_q, d0o_q, d1e_q, d1o_q;
