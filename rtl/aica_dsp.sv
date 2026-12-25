@@ -85,13 +85,8 @@ module aica_dsp (
 	logic [6:0]  tp_ra, tp_wa; logic [23:0] tp_q, tp_wd; logic tp_we; logic [1:0] tp_lane;
 	logic [4:0]  ms_ra, ms_wa; logic [23:0] ms_q, ms_wd; logic ms_we; logic [1:0] ms_lane;
 	logic        mpro_we, coef_we, madrs_we;
-	logic [15:0] mpro0 [0:127], mpro1 [0:127], mpro2 [0:127], mpro3 [0:127];
 	logic [12:0] coef_m [0:127];
 	logic [15:0] madrs_m [0:63];
-	logic [7:0]  temp_lo [0:127];
-	logic [15:0] temp_hi [0:127];
-	logic [7:0]  mems_lo [0:31];
-	logic [15:0] mems_hi [0:31];
 	wire  [6:0]  mpro_row = cpu_off[10:4] ^ 7'h40;          // (offset - 0x3400) >> 4
 	// MPRO cleared after a reset, a row a clock, the DSP not started meanwhile (2026-12-23): its block RAMs kept the
 	// program through MiSTer's reset while RBP went back to 0, so the old program's ring buffer writes landed on the
@@ -101,24 +96,26 @@ module aica_dsp (
 	wire         mp_cl = !mp_clr[7];
 	wire  [6:0]  mp_wa = mp_cl ? mp_clr[6:0] : mpro_row;
 	wire  [15:0] mp_wd = mp_cl ? 16'd0 : cpu_wdata;
+	// MPRO's four words a row in two blocks of two (byte enables: a word's two bytes), TEMP's and MEMS's two lanes in a
+	// block each (the low byte, the high two): 2026-12-25, room (were a block each of the eight)
+	logic [7:0]  mp_be;
+	always_comb for (int k = 0; k < 4; k++) mp_be[2 * k +: 2] = {2{mp_cl || cpu_off[3:2] == 2'(k)}};
+	bram_be #(.W(64), .D(128), .LANE(32)) u_mpro (.clk, .we(mp_cl || mpro_we), .wa(mp_wa), .be(mp_be), .wd({4{mp_wd}}),
+		.ra(ip_ra), .rq(mpro_q));
+	logic [31:0] tp_q32, ms_q32;
+	bram_be #(.W(32), .D(128), .LANE(32)) u_temp (.clk, .we(tp_we), .wa(tp_wa), .be({1'b0, {2{tp_lane[1]}}, tp_lane[0]}),
+		.wd({8'd0, tp_wd}), .ra(tp_ra), .rq(tp_q32));
+	bram_be #(.W(32), .D(32), .LANE(32)) u_mems (.clk, .we(ms_we), .wa(ms_wa), .be({1'b0, {2{ms_lane[1]}}, ms_lane[0]}),
+		.wd({8'd0, ms_wd}), .ra(ms_ra), .rq(ms_q32));
+	assign tp_q = tp_q32[23:0];
+	assign ms_q = ms_q32[23:0];
 	always_ff @(posedge clk) begin
-		mpro_q <= {mpro3[ip_ra], mpro2[ip_ra], mpro1[ip_ra], mpro0[ip_ra]};
-		if (mp_cl || (mpro_we && cpu_off[3:2] == 2'd0)) mpro0[mp_wa] <= mp_wd;
-		if (mp_cl || (mpro_we && cpu_off[3:2] == 2'd1)) mpro1[mp_wa] <= mp_wd;
-		if (mp_cl || (mpro_we && cpu_off[3:2] == 2'd2)) mpro2[mp_wa] <= mp_wd;
-		if (mp_cl || (mpro_we && cpu_off[3:2] == 2'd3)) mpro3[mp_wa] <= mp_wd;
 		if (mp_cl) mp_clr <= mp_clr + 8'd1;
 		if (rst) mp_clr <= 8'd0;
 		coef_q <= coef_m[cf_ra];
 		if (coef_we) coef_m[cpu_off[8:2]] <= cpu_wdata[15:3];
 		ma_q <= madrs_m[ma_ra];
 		if (madrs_we) madrs_m[cpu_off[7:2]] <= cpu_wdata;
-		tp_q <= {temp_hi[tp_ra], temp_lo[tp_ra]};
-		if (tp_we && tp_lane[0]) temp_lo[tp_wa] <= tp_wd[7:0];
-		if (tp_we && tp_lane[1]) temp_hi[tp_wa] <= tp_wd[23:8];
-		ms_q <= {mems_hi[ms_ra], mems_lo[ms_ra]};
-		if (ms_we && ms_lane[0]) mems_lo[ms_wa] <= ms_wd[7:0];
-		if (ms_we && ms_lane[1]) mems_hi[ms_wa] <= ms_wd[23:8];
 	end
 
 	// ---- the decoded instruction ----
