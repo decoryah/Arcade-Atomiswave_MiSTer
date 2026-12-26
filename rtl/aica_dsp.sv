@@ -172,8 +172,10 @@ module aica_dsp (
 		if (in.ira <= 6'h1F) inp_c = ms_q;
 		else if (in.ira <= 6'h2F) inp_c = {mixs_val, 4'd0};
 		else inp_c = 24'sd0;
+		// B, or its ones' complement with NEGB (the 1 comes in with the sum at t2: 2026-12-25, room, no negation of
+		// its own)
 		b = in.zero ? 26'sd0 : in.bsel ? acc : 26'(signed'(tp_q));
-		if (in.negb) b = -b;
+		if (in.negb) b = ~b;
 		x = in.xsel ? inp_c : tp_q;
 		case (in.ysel)
 			2'd0: y = 24'($signed(frc));
@@ -291,7 +293,7 @@ module aica_dsp (
 				end
 				2'd2: begin
 					inputs <= inp_c;
-					acc <= 26'((prod >>> 12) + 38'(b));
+					acc <= 26'(prod >>> 12) + b + 26'(in.negb);
 					if (in.yrl) yreg <= inp_c;
 				end
 				default: begin                                         // t3
