@@ -319,7 +319,13 @@ The LED is on while the game loads, then blinks with the fields drawn.
   when no newer picture waits, and when one does (a game drawing every frame), right after the first if both
   drawings and the newer picture's video memory copy fit before the next blank (estimated from the parity just drawn
   and the last copy, with a quarter more each: 2026-12-25). Until the second parity is there each missing row is the
-  mean of the rows above and below. So no picture shows half drawn and none later than in 480i, and the game's timing
+  mean of the rows above and below, and since 2026-12-26 the picture before's row (in the other buffer, from that
+  picture's drawing) where nothing moved: the renderer marks each pixel it writes in 480p whose colour is the one it
+  overwrote (its top byte; `aw2d_fbw.sv` reads a row's old pixels first), and the scan-out takes the other buffer's
+  pixel where it and the row above or below are marked (`aw2d_scanout.sv`). In heavy scenes only one parity a
+  picture is drawn and the drawn parity alternates, so the mean moved every still edge half a row each frame (the
+  owner on the board: FotNS's title and fights, Dolphin Blue's pre-stage picture, portraits and bars); still parts
+  now show as drawn. So no picture shows half drawn and none later than in 480i, and the game's timing
   is the same in all three modes (the sync generator counts a 13.5 MHz tick in every mode, and a 480p frame is as
   long as a 480i field).
 - The sync generator follows the scan-out's vertical blank. Until 2026-12-25 it was left alone within four lines

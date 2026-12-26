@@ -146,15 +146,15 @@ module aw2d_sys (
 	logic        wpar, dpar;            // 240p: the row parity drawn into, shown
 	logic        fbw_idle, vbl_start, fld, sc_late, sc_flt;
 	aw2d_fbw u_fbw (
-		.clk, .rst(hold), .fb_base(FB), .in_valid(fb_valid), .in_x(fb_x),
+		.clk, .rst(hold), .fb_base(FB), .cmp(1'b0), .in_valid(fb_valid), .in_x(fb_x),
 		.in_row(built_p240 ? {fb_y[8:1], wpar} : {1'b0, fb_y}), .in_rgb(fb_rgb), .ready(fb_ready), .idle(fbw_idle),
-		.mem_we(m_we[1]), .mem_addr(m_addr[1]), .mem_burst(m_burst[1]), .mem_wdata(m_wdata[1]), .mem_busy(m_busy[1])
+		.mem_we(m_we[1]), .mem_rd(m_rd[1]), .mem_addr(m_addr[1]), .mem_burst(m_burst[1]), .mem_wdata(m_wdata[1]), .mem_busy(m_busy[1]),
+		.mem_rvalid(m_rvalid[1]), .mem_rdata(m_rdata)
 	);
-	assign m_rd[1] = 1'b0;
 	assign m_be[1] = 8'hff;
 
 	aw2d_scanout u_scan (
-		.clk, .rst, .fb_base(FB), .p240(built_p240), .p480(1'b0), .pmask(2'b11), .swap, .filt, .flip(1'b0), .dpar, .vbl_start, .fld,
+		.clk, .rst, .fb_base(FB), .ob_base(FB), .p240(built_p240), .p480(1'b0), .pmask(2'b11), .swap, .filt, .flip(1'b0), .dpar, .vbl_start, .fld,
 		.late(sc_late), .flt(sc_flt), .ce_spg(), .ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
 		.mem_rd(m_rd[0]), .mem_addr(m_addr[0]), .mem_burst(m_burst[0]), .mem_busy(m_busy[0]), .mem_rvalid(m_rvalid[0]),
 		.mem_rdata(m_rdata)

@@ -6,6 +6,7 @@ module tb_scan2_top (
 	input  logic        clk,
 	input  logic        rst,
 	input  logic [24:0] fb_base,
+	input  logic [24:0] ob_base,
 	input  logic        p240, p480,
 	input  logic [1:0]  pmask,
 	input  logic        swap, filt, dpar, flip,
@@ -21,7 +22,7 @@ module tb_scan2_top (
 	output logic [24:0] r_mem_addr
 );
 	aw2d_scanout u_new (
-		.clk, .rst, .fb_base, .p240, .p480, .pmask, .swap, .filt, .dpar, .flip, .vbl_start, .fld, .flt, .late, .ce_spg,
+		.clk, .rst, .fb_base, .ob_base, .p240, .p480, .pmask, .swap, .filt, .dpar, .flip, .vbl_start, .fld, .flt, .late, .ce_spg,
 		.ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb, .mem_rd, .mem_addr, .mem_burst(), .mem_busy, .mem_rvalid,
 		.mem_rdata
 	);

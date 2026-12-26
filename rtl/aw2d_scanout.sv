@@ -16,12 +16,20 @@
 //         above and below it (row 0 as row 1, row 479 as row 478), so a picture the renderer had time to draw one
 //         parity of shows as a whole picture, not as half its rows. fb_base and pmask are taken at the vertical
 //         blank's first clock (vbl_start), the clock holly_pvr.sv decides its next drawing at.
+//         Since 2026-12-26 a missing row is also fetched from the other buffer (ob_base, taken with fb_base: the
+//         picture before, whose drawing gave it that parity), and shown from there where nothing moved: a pixel's top
+//         byte is 1 when the renderer wrote the colour it overwrote (aw2d_fbw.sv, 480p only). The other buffer's pixel
+//         is shown if it did not change and the row above or the row below did not either; else, if exactly one of
+//         those two changed, that one (the missing pixel changed, so it goes with the side that moves); else the
+//         mean. A still picture (a title, a portrait, a bar over a moving scene) so shows all its rows as drawn and
+//         stands still, where the mean moved its edges half a row each frame as the drawn parity alternated (the
+//         owner's report: FotNS's title and fights, Dolphin Blue's pre-stage picture and its bars).
 //   480i with the flicker filter (filt = 1): each line shown is a quarter of the row above, half its own row and a
 //         quarter of the row below (Holly's vertical filter with the games' Y_COEFF 0x8040; the top and bottom rows
 //         stand in for the missing ones), so a one-row detail shows in both fields and does not flicker at 30 Hz.
 // Active: 240 lines (480p: 480) from the field's first line, 640 samples from the line's first (15 kHz: centred where
 // a 720-sample picture would be; 480p: where the board has it). Lines are fetched (five bursts of 64 beats; with the filter the rows below and above too,
-// fifteen; in 480p a missing row's two neighbours, ten) up to three ahead of the one shown, into a four-line buffer, as
+// fifteen; in 480p a missing row's own from the other buffer and its two neighbours, fifteen) up to three ahead of the one shown, into a four-line buffer, as
 // in gaelco3d-mister's g3d_scanout.sv (the same owner): a stall of the DDR3 port (shared with the ARM and MiSTer's
 // scaler) up to about three lines long is absorbed. `late` pulses when a line starts to be shown before its fetch is
 // complete. The line buffer is read a beat (two pixels) at a time: its three rows (the line's, below, above) in the
@@ -36,6 +44,7 @@ module aw2d_scanout (
 	input  logic        clk,
 	input  logic        rst,
 	input  logic [24:0] fb_base,        // the frame buffer (DDR3 word address)
+	input  logic [24:0] ob_base,        // 480p: the other frame buffer (above); taken with fb_base
 	input  logic        p240,           // taken at a frame's start
 	input  logic        p480,           // taken at a frame's start (above)
 	input  logic [1:0]  pmask,          // 480p: the row parities the frame buffer holds; taken with fb_base
@@ -83,7 +92,7 @@ module aw2d_scanout (
 	logic        rpar, rflt;            // fetched on the last one); the row parity of the lines being fetched, and
 	                                    // whether their rows below and above are fetched too
 	logic        lmiss;                 // 480p: the line being fetched is a missing row's (its neighbours are fetched)
-	logic [24:0] base;
+	logic [24:0] base, obase;
 	assign tick = (cdiv == 3'd5) || (pp && cdiv == 3'd2);
 	wire  [9:0]  vact = pp ? 10'(VACTP) : 10'(VACT);
 	wire  [9:0]  vtot = pp ? 10'(VTOTP) : !il ? 10'd262 : fld ? 10'd262 : 10'd263;
@@ -152,6 +161,7 @@ module aw2d_scanout (
 		if (take)
 		begin
 			base <= fb_base;
+			obase <= ob_base;
 			nf <= 10'd0;
 			ndone <= 10'd0;
 			// the next field: 480i alternates; the mode and the 240p parity are taken for a new frame
@@ -184,7 +194,7 @@ module aw2d_scanout (
 					nf <= nf + 10'd1;
 					widx <= 9'd0;
 					lmiss <= nmiss;
-					fpart <= nmiss ? 2'd1 : 2'd0;
+					fpart <= 2'd0;
 					fst <= F_REQ;
 				end
 			F_REQ:
@@ -196,7 +206,7 @@ module aw2d_scanout (
 					widx <= widx + 9'd1;
 					if (widx == 9'd319)
 					begin
-						if ((rflt && fpart != 2'd2) || (lmiss && fpart == 2'd1))
+						if ((rflt || lmiss) && fpart != 2'd2)
 						begin
 							fpart <= fpart + 2'd1;  // the filter's (the missing row's) next row
 							widx <= 9'd0;
@@ -235,7 +245,7 @@ module aw2d_scanout (
 	always_comb
 	begin
 		mem_rd = (fst == F_REQ);
-		mem_addr = base + {6'd0, row, 9'd0} + {16'd0, widx};
+		mem_addr = ((lmiss && fpart == 2'd0) ? obase : base) + {6'd0, row, 9'd0} + {16'd0, widx};
 		mem_burst = 8'd64;
 	end
 
@@ -290,12 +300,16 @@ module aw2d_scanout (
 		if (tick)
 		begin
 			logic [23:0] cur, bel, abv, p;
+			logic        sc, sb, sa;      // 480p: the pixel did not change (its top byte)
 			logic        vs;
 			cur = hx[0] ? c_cur[55:32] : c_cur[23:0];
 			bel = hx[0] ? c_bel[55:32] : c_bel[23:0];
 			abv = hx[0] ? c_abv[55:32] : c_abv[23:0];
+			sc = hx[0] ? c_cur[56] : c_cur[24];
+			sb = hx[0] ? c_bel[56] : c_bel[24];
+			sa = hx[0] ? c_abv[56] : c_abv[24];
 			if (pp)
-				p = dmiss ? mean(abv, bel) : cur;
+				p = !dmiss ? cur : (sc && (sa || sb)) ? cur : (sa && !sb) ? bel : (sb && !sa) ? abv : mean(abv, bel);
 			else if (flt)
 				p = blend(abv, cur, bel);
 			else

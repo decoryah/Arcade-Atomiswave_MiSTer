@@ -7,6 +7,9 @@
 // few fields from that field on.
 // -p480: the 480p mode (aw2d_scanout.sv); then (and with -scan in 480i) the picture the scan-out sends is written too,
 // as <prefix>_s<field>.ppm (480i: the last two fields woven).
+// -scanstat n (2026-12-26): from field n on, at each vertical blank the scan-out's last frame against the one before:
+// the pixels and the rows that differ, and the renderer's last drawing's clocks (a still picture whose missing rows
+// moved half a row each frame differs in every frame; shown as drawn, in none).
 // -portlate n: the DDR3 port takes the commands of the first n system clocks and loses them (as the MiSTer's does until
 // Main_MiSTer opens it after the FPGA's configuration); -memhold n: rst_mem is held for n system clocks (Atomiswave.sv
 // holds it with RESET and 1,024 clocks after); -nomemrst: rst_mem is never up (the PLL locked before the FPGA's registers
@@ -40,7 +43,8 @@ static const u64 IMG = 0x24000000, FB = 0x3A000000;
 static const u8 *img;
 static size_t imgSize;
 static bool scanPic;                    // the scan-out's picture is kept (below)
-static std::vector<u32> scanBuf(640 * 480);
+static int scanStat = -1;
+static std::vector<u32> scanBuf(640 * 480), scanPrev(640 * 480);
 static int scLine, scX; static bool scInV = true;
 
 static void sysEdge()
@@ -129,6 +133,7 @@ int main(int argc, char **argv)
 		if (!strcmp(argv[i], "-nomemrst")) { noMemRst = true; continue; }
 		if (!strcmp(argv[i], "-p480")) { t_p480 = true; scanPic = true; continue; }
 		if (!strcmp(argv[i], "-scan")) { scanPic = true; continue; }
+		if (!strcmp(argv[i], "-scanstat")) { scanStat = atoi(argv[++i]); scanPic = true; continue; }
 		if (!strcmp(argv[i], "-fields")) fields = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "-ppm")) prefix = argv[++i];
 		else if (!strcmp(argv[i], "-every")) every = atoi(argv[++i]);
@@ -298,6 +303,13 @@ int main(int argc, char **argv)
 				for (u64 a = 0; a < 0x800000; a += 8) { const uint64_t w = ddr.word((u32)((0x39100000ull + a) >> 3)); fwrite(&w, 8, 1, df); }
 				fclose(df);
 				printf("field %d: VRAM written to %s\n", field, vdumpFile.c_str());
+			}
+			if (scanStat >= 0 && field >= scanStat)
+			{
+				long px = 0, rows = 0;
+				for (int r = 0; r < 480; r++) { bool d = false; for (int x = 0; x < 640; x++) if (scanBuf[r * 640 + x] != scanPrev[r * 640 + x]) { px++; d = true; } rows += d; }
+				printf("scanstat field %d: %ld pixels in %ld rows differ from the frame before; drawings %u, late %u, last drawing %u clocks\n", field, px, rows, t->dbg[3] >> 24, (t->dbg[3] >> 16) & 255, ((t->dbg[3] & 0xFFFFu) << 8) | (t->dbg[2] >> 24));
+				scanPrev = scanBuf;
 			}
 			if (every && field % every == 0)
 			{

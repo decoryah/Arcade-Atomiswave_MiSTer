@@ -280,13 +280,16 @@ module holly_pvr
 	// follows into the same buffer as in 480i (between blanks if no new picture waits; with one waiting, right after the
 	// first if both fit before the next blank: chain, below; else not at all), shown from the blank after it ends. Until
 	// then the scan-out shows the parity it has with the rows between them filled (aw2d_scanout.sv), so a picture is
-	// never shown half drawn and never later than in 480i.
+	// never shown half drawn and never later than in 480i. The rows are filled from the other buffer (ob_base: the
+	// picture before, whose drawing gave it that parity) where the pixels did not change, else from the rows above and
+	// below; aw2d_fbw.sv marks the unchanged pixels as it writes them in 480p (cmp; its reads on m_rd[1]). 2026-12-26.
 	localparam logic [24:0] FB2_OFF = 25'(FB2_BASE - FB_BASE);
 	logic        r480;                  // the renderer's mode: p480, taken at a vertical blank with no drawing running
 	logic        sb, tb;                // the buffer to show (taken by the scan-out at vbl_start), the one drawn into
 	logic [1:0]  bm0, bm1;              // the parities of its last picture buffer 0 / 1 holds (bit p: rows 2n + p)
 	aw2d_scanout u_scan (
-		.clk, .rst(rst_video), .fb_base((r480 && sb) ? FB2_OFF : 25'd0), .p240(built_p240), .p480(r480),
+		.clk, .rst(rst_video), .fb_base((r480 && sb) ? FB2_OFF : 25'd0), .ob_base((r480 && !sb) ? FB2_OFF : 25'd0),
+		.p240(built_p240), .p480(r480),
 		.pmask(!r480 ? 2'b11 : sb ? bm1 : bm0), .swap, .filt, .flip, .dpar, .vbl_start, .fld, .late(sc_late),
 		.flt(sc_flt), .ce_spg, .ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb(sc_rgb),
 		.mem_rd(m_rd[0]), .mem_addr(sc_addr), .mem_burst(m_burst[0]), .mem_busy(m_busy[0]), .mem_rvalid(m_rvalid[0]),
@@ -1069,15 +1072,16 @@ module holly_pvr
 	);
 	assign fb_ready = rtt_job ? rw_ready : fbw_ready;
 	logic [24:0] fbw_addr;
-	logic        fbw_we, rw_we;
+	logic        fbw_we, fbw_rd, rw_we;     // fbw_rd: 480p, a row's old pixels (aw2d_fbw.sv)
 	logic [7:0]  fbw_burst;
 	logic [63:0] fbw_wdata, rw_wdata;
 	logic [25:0] rw_addr;
 	logic [7:0]  rw_be;
 	aw2d_fbw u_fbw (
-		.clk, .rst, .fb_base((r480 && tb) ? FB2_OFF : 25'd0), .in_valid(fb_valid && !rtt_job), .in_x(fb_x),
+		.clk, .rst, .fb_base((r480 && tb) ? FB2_OFF : 25'd0), .cmp(r480), .in_valid(fb_valid && !rtt_job), .in_x(fb_x),
 		.in_row(built_p240 ? {fb_y[8:1], wpar} : {1'b0, fb_y}), .in_rgb(fb_rgb), .ready(fbw_ready), .idle(fbw_idle),
-		.mem_we(fbw_we), .mem_addr(fbw_addr), .mem_burst(fbw_burst), .mem_wdata(fbw_wdata), .mem_busy(m_busy[1])
+		.mem_we(fbw_we), .mem_rd(fbw_rd), .mem_addr(fbw_addr), .mem_burst(fbw_burst), .mem_wdata(fbw_wdata), .mem_busy(m_busy[1]),
+		.mem_rvalid(m_rvalid[1]), .mem_rdata(m_rdata)
 	);
 	aw2d_rttw #(.VRAM_BASE(VRAM_BASE)) u_rttw (
 		.clk, .rst, .base(rtt_cfg[60:41]), .pitch(rtt_cfg[40:32]), .xmax(rtt_cfg[31:22]), .ymax(rtt_cfg[21:12]),
@@ -1091,7 +1095,7 @@ module holly_pvr
 	assign m_addr[1] = rtt_job ? rw_addr : FB_BASE + {1'b0, fbw_addr};
 	assign m_burst[1] = rtt_job ? 8'd8 : fbw_burst;
 	assign m_wdata[1] = rtt_job ? rw_wdata : fbw_wdata;
-	assign m_rd[1] = 1'b0;
+	assign m_rd[1] = !rtt_job && fbw_rd;
 	assign m_be[1] = rtt_job ? rw_be : 8'hFF;
 	// textures: a codebook (256 beats) as four bursts
 	logic [1:0] tx_sub;

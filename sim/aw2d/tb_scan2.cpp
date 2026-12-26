@@ -9,6 +9,10 @@
 //     syncs and the frame's length (858 x 525 samples at 27 MHz, 1,351,350 clocks, the same as a 480i field's mean)
 //     checked; a memory busy a third of the time, then half of it with longer waits, `late` counted.
 //  3. 480i -> 480p -> 240p -> 480p -> 480i switches: each mode's picture right once it has settled.
+//  4. (2026-12-26) 480p with the renderer's marks: every pixel's top byte 1 or 0 (unchanged or not, aw2d_fbw.sv) by a
+//     hash of its buffer, row and column; a missing row's pixel is the other buffer's (ob_base) if it and the row
+//     above or below are marked, else the row below if only the row above is marked, the row above if only the row
+//     below is, else the mean. Without marks (1 and 2) a missing row is the mean as before.
 #include "Vtb_scan2_top.h"
 #include "verilated.h"
 #include <cstdio>
@@ -23,8 +27,11 @@ static uint64_t cyc;
 static int busyPct = 33, memWait = 8;
 static long reqAddr = -1; static int beats, waitc;
 static long lates, mismatches;
+static bool markOn;
 
 static uint32_t pix(int b, int row, int col) { return ((uint32_t)b << 20) | ((uint32_t)row << 10) | (uint32_t)col; }
+static int mark(int b, int row, int col) { return markOn && ((((uint32_t)row * 2654435761u) ^ ((uint32_t)col * 40503u) ^ ((uint32_t)b * 977u)) >> 9 & 1); }
+static uint32_t mpix(int b, int row, int col) { return pix(b, row, col) | ((uint32_t)mark(b, row, col) << 24); }
 static uint32_t mean(uint32_t a, uint32_t b) {
 	uint32_t r = 0;
 	for (int k = 0; k < 3; k++) { uint32_t x = (a >> (8 * k)) & 255, y = (b >> (8 * k)) & 255; r |= ((x + y + 1) >> 1) << (8 * k); }
@@ -42,7 +49,7 @@ static void step(bool compare) {
 			int b = (int)(a >> 20) - 1; long off = a & 0xFFFFF;
 			int row = (int)(off >> 9), beat = (int)(off & 511);
 			t->mem_rvalid = 1;
-			t->mem_rdata = ((uint64_t)pix(b, row, 2 * beat + 1) << 32) | pix(b, row, 2 * beat);
+			t->mem_rdata = ((uint64_t)mpix(b, row, 2 * beat + 1) << 32) | mpix(b, row, 2 * beat);
 			if (++beats == 64) reqAddr = -1;
 		}
 	}
@@ -103,13 +110,18 @@ template <class F> static Frame runFrames(int frames, F pick) {
 	return last;
 }
 
-static int check480(const Frame &f, int b, int mask, int flip, const char *name) {
+static int check480(const Frame &f, int b, int mask, int flip, const char *name, int ob = -1) {
 	int bad = 0;
 	for (int n = 0; n < 480; n++) for (int x = 0; x < 640; x++) {
 		int r = flip ? 479 - n : n, c = flip ? 639 - x : x;
 		uint32_t want;
 		if (mask >> (r & 1) & 1) want = pix(b, r, c);
-		else want = mean(pix(b, r == 0 ? 1 : r - 1, c), pix(b, r == 479 ? 478 : r + 1, c));
+		else {
+			int ra = r == 0 ? 1 : r - 1, rb = r == 479 ? 478 : r + 1;
+			uint32_t a = pix(b, ra, c), be = pix(b, rb, c);
+			int sa = mark(b, ra, c), sb = mark(b, rb, c), sc = ob >= 0 && mark(ob, r, c);
+			want = (sc && (sa || sb)) ? pix(ob, r, c) : (sa && !sb) ? be : (sb && !sa) ? a : mean(a, be);
+		}
 		uint32_t got = f.px[n * 640 + x];
 		if (got != (want & 0xFFFFFF) && bad++ < 5) printf("  %s: line %d x %d: %06x, %06x wanted\n", name, n, x, got, want);
 	}
@@ -129,7 +141,7 @@ int main(int argc, char **argv) {
 
 	// 1. 15 kHz: the new scan-out against the old
 	for (int run = 0; run < 6; run++) {
-		t->fb_base = 0x100000; t->p480 = 0; t->pmask = 3;
+		t->fb_base = 0x100000; t->ob_base = 0x200000; t->p480 = 0; t->pmask = 3;
 		t->p240 = run & 1; t->swap = (run >> 1) & 1; t->filt = run == 2 || run == 4; t->dpar = 0; t->flip = run >= 3;
 		mismatches = 0;
 		reset();
@@ -162,12 +174,12 @@ int main(int argc, char **argv) {
 		busyPct = pass ? 50 : 33; memWait = pass ? 24 : 8;
 		for (int flip = 0; flip < 2; flip++) for (int mi = 0; mi < 3; mi++) {
 			int m = masks[mi];
-			t->flip = flip; t->fb_base = 0x100000; t->pmask = m;
+			t->flip = flip; t->fb_base = 0x100000; t->ob_base = 0x200000; t->pmask = m;
 			lates = 0;
 			reset();
 			// buffer 1 (0x200000) from the third frame on; the parities held change only at vbl_start
 			int nvb = 0;
-			Frame f = runFrames(7, [&]() { if (++nvb == 3) t->fb_base = 0x200000; });
+			Frame f = runFrames(7, [&]() { if (++nvb == 3) { t->fb_base = 0x200000; t->ob_base = 0x100000; } });
 			char name[96];
 			snprintf(name, sizeof name, "480p mask %d flip %d (memory busy %d%%, %d-clock waits; %ld late)", m, flip, busyPct, memWait, lates);
 			fail |= check480(f, 1, m, flip, name);
@@ -178,7 +190,7 @@ int main(int argc, char **argv) {
 
 	// 3. mode switches
 	{
-		t->flip = 0; t->fb_base = 0x100000; t->pmask = 3; t->p480 = 0; t->p240 = 0; t->filt = 0; t->swap = 0;
+		t->flip = 0; t->fb_base = 0x100000; t->ob_base = 0x200000; t->pmask = 3; t->p480 = 0; t->p240 = 0; t->filt = 0; t->swap = 0;
 		reset();
 		const struct { int p480, p240; } seq[] = { {1, 0}, {0, 1}, {1, 0}, {0, 0} };
 		for (auto &s : seq) {
@@ -212,6 +224,25 @@ int main(int argc, char **argv) {
 			}
 		}
 	}
+	// 4. 480p with the marks
+	markOn = true;
+	t->p240 = 0; t->swap = 0; t->filt = 0; t->dpar = 0; t->p480 = 1;
+	for (int pass = 0; pass < 2; pass++) {
+		busyPct = pass ? 50 : 33; memWait = pass ? 24 : 8;
+		for (int flip = 0; flip < 2; flip++) for (int mi = 0; mi < 3; mi++) {
+			int m = masks[mi];
+			t->flip = flip; t->fb_base = 0x100000; t->ob_base = 0x200000; t->pmask = m;
+			lates = 0;
+			reset();
+			int nvb = 0;
+			Frame f = runFrames(7, [&]() { if (++nvb == 3) { t->fb_base = 0x200000; t->ob_base = 0x100000; } });
+			char name[112];
+			snprintf(name, sizeof name, "480p marked, mask %d flip %d (memory busy %d%%, %d-clock waits; %ld late)", m, flip, busyPct, memWait, lates);
+			fail |= check480(f, 1, m, flip, name, 0);
+			if (lates && !pass) { printf("  late lines with the normal memory\n"); fail = 1; }
+		}
+	}
+	markOn = false;
 	delete t;
 	printf(fail ? "FAILED\n" : "all passed\n");
 	return fail;
