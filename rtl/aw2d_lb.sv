@@ -390,6 +390,16 @@ module aw2d_lb (
     reg   [7:0]  zE_r;
     reg   [9:0]  x0p, x1p;
     reg   [8:0]  y0p, y1p;
+    // E_START's dx1 (x1 - x0) and E_DET1's ex (the first pixel's x - x0) from one subtractor, its first operand picked
+    // by a register: st was E_BOX (E_DET1's only way in; E_START never follows E_BOX) (2026-12-25, room: there were two)
+    reg          dt1_r;
+    always_ff @(posedge clk) dt1_r <= st == E_BOX;
+    wire signed [24:0] d_x0 = (dt1_r ? $signed({7'd0, x0p, 8'h80}) : $signed({vx[1][23], vx[1]}))
+                              - $signed({vx[0][23], vx[0]});
+    // synthesis translate_off
+    always_ff @(posedge clk) if (!rst && (st == E_DET1 || st == E_START) && dt1_r != (st == E_DET1))
+        $fatal(1, "aw2d_lb: dt1_r is not st == E_DET1");
+    // synthesis translate_on
     // det, the triangle's doubled area, is ny's low bits from E_DET3 until E_CHK, which reads it: ny is the y divider's
     // numerator, taken at go only, and no division is waiting or starting then (2026-12-19, room: det was a register and
     // a subtractor of its own; A_M5's makes it)
@@ -1113,7 +1123,7 @@ module aw2d_lb (
             // ---------------------------------------------------------------------------------------- a primitive
             // the triangle of vertices 0..2, or the rectangle they and the arriving vertex make
             E_START: begin
-                dx1 <= vx[1] - vx[0]; dy1 <= vy[1] - vy[0];
+                dx1 <= d_x0; dy1 <= vy[1] - vy[0];
                 dx2 <= vx[2] - vx[0]; dy2 <= vy[2] - vy[0];
                 xl01 <= x01_lt ? kx(vx[0]) : kx(vx[1]); xh01 <= x01_lt ? kx(vx[1]) : kx(vx[0]);
                 yl01 <= y01_lt ? ky(vy[0], p240) : ky(vy[1], p240); yh01 <= y01_lt ? ky(vy[1], p240) : ky(vy[0], p240);
@@ -1161,7 +1171,7 @@ module aw2d_lb (
                 st <= E_DET1;
             end
             E_DET1: begin
-                ex <= $signed({7'd0, x0p, 8'h80}) - $signed({vx[0][23], vx[0]});
+                ex <= d_x0;
                 ey <= (p240 ? $signed({7'd0, {1'b0, y0p} + 10'd1, 8'h00}) : $signed({8'd0, y0p, 8'h80}))
                       - $signed({vy[0][23], vy[0]});
                 ma <= {{2{dx2[24]}}, dx2}; mb <= dy1;
