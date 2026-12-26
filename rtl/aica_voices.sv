@@ -158,7 +158,11 @@ module aica_voices (
     // what the registers mean, and the LFO (with this voice's pending reload)
     logic [9:0]  g_lcnt;
     logic [7:0]  g_lst, g_alfo;
-    logic [10:0] g_plfo;
+    // The pitch LFO's step without its bit 8, which is bit 9 in every step (the table's: sim/aica/gentables.cpp checks
+    // it), and bit 8 put back after the register: the table goes into a block RAM ROM 10 bits wide, each of its bits
+    // into one of these registers (2026-12-25, room: two blocks, not three)
+    logic [9:0]  g_plfo10;
+    wire  [10:0] g_plfo = {g_plfo10[9:8], g_plfo10[8], g_plfo10[7:0]};
     logic [2:0]  g_fmt;
     logic        g_sa0;                     // (SA's bit 0, masked for PCM16)
     logic        g_kyonb, g_fegon;
@@ -207,7 +211,7 @@ module aica_voices (
         g_lcnt <= r_lcnt;
         g_lst <= r_lst;
         g_alfo <= r_alfo;
-        g_plfo <= r_plfo;
+        g_plfo10 <= {r_plfo[10:9], r_plfo[7:0]};
         g_fmt <= r_fmt;
         g_sa0 <= r_sa[0];
         g_kyonb <= r_kyonb;
@@ -383,7 +387,9 @@ module aica_voices (
                     {ca, frac, s0, s1, lsp, q, lsq, inl, noise, aegv, fs, aegs, fegs, fegv, p1, p2, lcnt, lst} <= sq;
                     pv <= kx ? fold(pend[v], kb[v]) : pend[v]; pend[v] <= P_NONE;    // (with this clock's KYONEX)
                     lfo_now_rel <= lfo_rel[v] || (lw && wv == v);
-                    lfo_now_res <= lfo_res[v] || (lw && wv == v && (wbe[1] ? wdata[15] : lfore[v]));
+                    // (lfore[wv], as the write's own test above has it: wv is v where it counts; 2026-12-25, room, one
+                    // 64-to-1 select fewer)
+                    lfo_now_res <= lfo_res[v] || (lw && wv == v && (wbe[1] ? wdata[15] : lfore[wv]));
                     lfo_rel[v] <= 1'b0; lfo_res[v] <= 1'b0;
                     kyonb_clr <= 1'b0;
                     qs <= Q_REGS;
@@ -483,6 +489,7 @@ module aica_voices (
         if (!rst && (d_start || dp_run) && (aegs != aegs_q || fegs != fegs_q))
             $fatal(1, "aica_voices: an envelope's state changed under its rate (aegs %0d/%0d fegs %0d/%0d)", aegs_q, aegs,
                    fegs_q, fegs);
+        if (r_plfo[8] !== r_plfo[9]) $fatal(1, "aica_voices: a pitch LFO step %0d with bit 8 other than bit 9", r_plfo);
     end
     // synthesis translate_on
 endmodule

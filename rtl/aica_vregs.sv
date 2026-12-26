@@ -130,13 +130,13 @@ module aica_vregs (
             start = 10'(({2'd0, g} - 10'd1) << 2) + 10'(g) * 10'({1'b0, m} + 3'd1);
         end
     end
-    function automatic [7:0] wave(input logic [1:0] ws, input logic [7:0] s);
-        logic [31:0] t;
+    // (the noise, nz, made once for both waves: 2026-12-25, room; its low byte of s * 0x41C64E6D + 0x3039)
+    function automatic [7:0] wave(input logic [1:0] ws, input logic [7:0] s, input logic [7:0] nz);
         case (ws)
             2'd0: wave = s;
             2'd1: wave = s[7] ? 8'd255 : 8'd0;
             2'd2: wave = {(s[6:0] ^ (s[7] ? 7'h7f : 7'h00)), 1'b0};
-            default: begin t = {24'd0, s} * 32'h41C64E6D + 32'h3039; wave = t[7:0]; end
+            default: wave = nz;
         endcase
     endfunction
     always_comb begin
@@ -148,8 +148,12 @@ module aica_vregs (
             if (lfo_cnt == 10'd1) begin n_lfo_st = lfo_st + 8'd1; n_lfo_cnt = start; end
             else n_lfo_cnt = lfo_cnt - 10'd1;
         end
-        alfo = wave(alfows, n_lfo_st) >> (4'd8 - {1'b0, alfos});
-        plfo = plfo_scale(plfos, wave(plfows, n_lfo_st));
+        begin
+            logic [31:0] t;
+            t = {24'd0, n_lfo_st} * 32'h41C64E6D + 32'h3039;
+            alfo = wave(alfows, n_lfo_st, t[7:0]) >> (4'd8 - {1'b0, alfos});
+            plfo = plfo_scale(plfos, wave(plfows, n_lfo_st, t[7:0]));
+        end
     end
 endmodule
 `default_nettype wire
