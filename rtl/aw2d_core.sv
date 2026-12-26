@@ -384,7 +384,7 @@ module aw2d_core #(
     reg  [35:0]  q3_t;
     reg signed [44:0] q4_rd;
     reg signed [50:0] q5_uu, q5_vvv, q6_uu, q6_vvv;
-    reg signed [7:0]  q5_su, q5_sv, q6_su, q6_sv;
+    reg signed [6:0]  q5_su, q5_sv, q6_su, q6_sv;     // (p + 21 - sh lies in -42..52; 2026-12-25, room: were 8 bits)
     reg  [23:0]  q8_u, q8_vv;
     // q7 keeps the 25 bits psat needs; a value beyond them is kept as one beyond psat's clamp, which gives the same
     // result (2026-12-19, room: the 59-bit values, the shifter's upper outputs and psat's 60-bit compares went; the shift
@@ -392,21 +392,26 @@ module aw2d_core #(
     reg signed [24:0] q7_wu, q7_wv;
     wire signed [25:0] q3_d  = 36'sh400000000 - $signed({1'b0, q3_t});
     wire signed [18:0] q4_r1 = $signed({1'b0, q4_r0}) + $signed(q4_rd >>> 34);
-    function automatic signed [7:0] pshs(input [4:0] p, input [5:0] sh);    // the shift: p + 21 - sh
+    function automatic signed [6:0] pshs(input [4:0] p, input [5:0] sh);    // the shift: p + 21 - sh
         begin
-            pshs = $signed({3'd0, p}) + 8'sd21 - $signed({2'd0, sh});
+            pshs = $signed({2'd0, p}) + 7'sd21 - $signed({1'd0, sh});
         end
     endfunction
-    function automatic signed [24:0] pshw(input signed [50:0] x, input signed [7:0] s);
+    // The shift s + 8 of an s from -8 up is 0..60, six bits; a value that fits has its sign in bit 24 (x's bit s + 24,
+    // or above x) (2026-12-25, room: s was 8 bits, the shift 8, with the shifter's two stages for 64 and 128 that no
+    // value takes, and bit 24 came out of the shifter)
+    function automatic signed [24:0] pshw(input signed [50:0] x, input signed [6:0] s);
         reg signed [58:0] w;
         reg   [33:0] m;
+        reg    [5:0] k;
         begin
-            w = $signed({x, 8'd0}) >>> (s + 8'sd8);
+            k = s[5:0] + 6'd8;
+            w = $signed({x, 8'd0}) >>> k;
             // x / 2^s fits in 25 bits when no bit of x from s + 24 up to 49 differs from its sign
             for (int i = 0; i < 34; i++) m[i] = x[16 + i] != x[50];
-            if (s < -8'sd8) pshw = (x == 51'sd0) ? 25'sd0 : x[50] ? -25'sd8388608 : 25'sd8388607;
-            else if ((m & (34'h3ffffffff << (s + 8'sd8))) != 34'd0) pshw = x[50] ? -25'sd16777215 : 25'sd16777215;
-            else pshw = w[24:0];
+            if (s < -7'sd8) pshw = (x == 51'sd0) ? 25'sd0 : x[50] ? -25'sd8388608 : 25'sd8388607;
+            else if ((m & (34'h3ffffffff << k)) != 34'd0) pshw = x[50] ? -25'sd16777215 : 25'sd16777215;
+            else pshw = {x[50], w[23:0]};
         end
     endfunction
     function automatic [23:0] psat(input signed [24:0] w, input half);
