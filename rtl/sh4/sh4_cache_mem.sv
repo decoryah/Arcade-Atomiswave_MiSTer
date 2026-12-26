@@ -18,8 +18,8 @@
     ones, which takes the 10-bit compare off the address's path. The same logic, a clock's registers moved: the
     registered compare is done long before the RAM's own data comes out, which the bypass is muxed over.
     OLD = 1 (BL = 1 only): no bypass; a read in the clock its word is written gives the word as it was before, the
-    RAM's own OLD_DATA (altsyncram, as for BL > 1). For the store queues' drain copy (sh4_cache.sv), which never uses
-    such a read.
+    RAM's own OLD_DATA (altsyncram, as for BL > 1). For the store queues' drain copy and the line buffer (sh4_cache.sv),
+    whose drain wants just that or never uses such a read.
 */
 
 module sh4_ram_wt #(

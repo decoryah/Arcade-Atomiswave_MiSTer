@@ -263,9 +263,11 @@ logic           redo_res;       //this resolve is a second one
 logic   [18:0]  victim_tag;     //tag of the line being written back
 
 //write-back buffer: one line, its even and odd longwords (a pair a clock from the fill's copy), written by one of the
-//copies at a time (2026-12-19, room: were 256 registers in one array)
-(* ramstyle = "logic" *) logic [31:0] wb_e [0:3];      //(registers: see sq above)
-(* ramstyle = "logic" *) logic [31:0] wb_o [0:3];
+//copies at a time (2026-12-19, room: were 256 registers in one array). Two block RAMs, u_wbe and u_wbo below
+//(2026-12-25, room: were 256 registers again, and their writers' and reader's multiplexers).
+logic   [31:0]  wbe_q, wbo_q;       //u_wbe, u_wbo: the drain's word wherever it takes it from them (below)
+logic           sv_q;               //a store queue's word was saved into the line buffer at the last edge (sq_save)
+logic   [2:0]   sv_w;               //... which
 logic   [31:5]  wb_pa;
 logic   [2:0]   wb_load_word;
 logic   [2:0]   wb_drain_word;
@@ -619,8 +621,10 @@ assign  I_BUS.req_addr  = dr_req ? {wb_pa, wb_drain_word, 2'b00} :
                           req_ia ? {cur_iaddr[31:2], 2'b00} :
                                    {cur_addr[31:2], (st_fill || disp_fd) ? 2'b00 : cur_addr[1:0]};
 logic   [31:0]  sqd_q;              //u_sqd: sq[{dr_qn, wb_drain_word}] wherever the drain takes it (below)
-wire    [31:0]  wb_word = (dr_sq && !sq_saved[wb_drain_word]) ? sqd_q :
-                          wb_drain_word[0] ? wb_o[wb_drain_word[2:1]] : wb_e[wb_drain_word[2:1]];
+//(a queue's word saved at the last edge, which the drain read at that edge: u_sqd gave it as it was, as the line
+//buffer got it, and the line buffer's own read of it is not used)
+wire    [31:0]  wb_word = (dr_sq && (!sq_saved[wb_drain_word] || (sv_q && sv_w == wb_drain_word))) ? sqd_q :
+                          wb_drain_word[0] ? wbo_q : wbe_q;
 assign  I_BUS.req_wdata = dr_req ? wb_word : cur_wdata;
 assign  I_BUS.req_wstrb = dr_req ? 4'b1111 : (st_fill || disp_req) ? 4'b0000 : cur_wstrb;
 assign  I_BUS.req_lock  = !dr_req && (state == S_DBYP_REQ) && cur_lock;
@@ -1412,28 +1416,32 @@ sh4_ram_wt #(.AW(4), .DW(32), .BL(1), .LATE_BYP(1)) u_sqr (.i_CLK(i_CLK), .i_EN(
     .o_DO(sq_old));
 //The drain's copy of the store queues: written with sq, read at the drain's next word. A store in the clock its word is
 //read here is to a word the drain takes from the line buffer from then on (sq_saved: such a store saves the word
-//first), so no bypass (checked below).
+//first), but for the clock after it (sv_q): the read gives the word as it was before the store (OLD), the word saved.
 sh4_ram_wt #(.AW(4), .DW(32), .BL(1), .OLD(1)) u_sqd (.i_CLK(i_CLK), .i_EN(cen), .i_RADDR({dr_qn, dr_nw}),
     .i_WE(sq_we), .i_BWE(1'b1), .i_WADDR(sq_wa), .i_DI(sq_wd), .o_DO(sqd_q));
 wire            sq_save  = sq_we && dr_sq && dr_pend && bram_addr[5] == dr_qn && !sq_saved[bram_addr[4:2]];
 wire            sq_take  = state == S_SQ_REQ && !dr_busy;
 wire            wbc_we   = state == S_WBUF_CAP;
 wire            cap_we   = cap_act && cap_v;
+//The line buffer's two halves: one writer a clock, in the order the registers had (the fill's copy writes a pair, a
+//longword into each), read at the drain's next word like u_sqd. The first two writers are done by the edge that hands
+//the line to the write engine (dr_pend), so the drain never reads a word in the clock they write it; a queue's word
+//saved in that clock is u_sqd's (sv_q, above).
+wire            wbe_we = cap_we || (wbc_we ? !wb_load_word[0] : sq_save && !bram_addr[2]);
+wire            wbo_we = cap_we || (wbc_we ?  wb_load_word[0] : sq_save &&  bram_addr[2]);
+wire    [1:0]   wb_wa  = cap_we ? cap_qw[2:1] : wbc_we ? wb_load_word[2:1] : bram_addr[4:3];
+sh4_ram_wt #(.AW(2), .DW(32), .BL(1), .OLD(1)) u_wbe (.i_CLK(i_CLK), .i_EN(cen), .i_RADDR(dr_nw[2:1]),
+    .i_WE(wbe_we), .i_BWE(1'b1), .i_WADDR(wb_wa), .i_DI(cap_we ? oc_de_q : wbc_we ? oc_data_q : sq_old), .o_DO(wbe_q));
+sh4_ram_wt #(.AW(2), .DW(32), .BL(1), .OLD(1)) u_wbo (.i_CLK(i_CLK), .i_EN(cen), .i_RADDR(dr_nw[2:1]),
+    .i_WE(wbo_we), .i_BWE(1'b1), .i_WADDR(wb_wa), .i_DI(cap_we ? oc_do_q : wbc_we ? oc_data_q : sq_old), .o_DO(wbo_q));
+always_ff @(posedge i_CLK or negedge i_RST_n) begin
+    if(!i_RST_n) sv_q <= 1'b0;
+    else if(cen) sv_q <= sq_save;
+end
 always_ff @(posedge i_CLK) begin if(cen) begin
+    sv_w <= bram_addr[4:2];
     if(sq_take) sq_saved <= 8'd0;
     else if(sq_save) sq_saved[bram_addr[4:2]] <= 1'b1;
-    if(cap_we) begin
-        wb_e[cap_qw[2:1]] <= oc_de_q;
-        wb_o[cap_qw[2:1]] <= oc_do_q;
-    end
-    else if(wbc_we) begin
-        if(wb_load_word[0]) wb_o[wb_load_word[2:1]] <= oc_data_q;
-        else                wb_e[wb_load_word[2:1]] <= oc_data_q;
-    end
-    else if(sq_save) begin
-        if(bram_addr[2]) wb_o[bram_addr[4:3]] <= sq_old;
-        else             wb_e[bram_addr[4:3]] <= sq_old;
-    end
     if(res_wr_lm && bram_is_utlba && !bram_addr[7])
         utlb_a_mem[bram_ent] <= bram_wdata_q & 32'hFFFF_FCFF;
     if(res_wr_lm && bram_is_utlbd && !bram_addr[23])
@@ -1449,6 +1457,28 @@ end end
 //The store queues in registers as they were (2026-12-25, room: in two block RAMs now), kept only to check those against
 //them at every clock but the first after a reset (when bram_addr is still its reset value), and for the trace bench
 logic   [31:0]  sq  [0:15] /*verilator public_flat_rd*/;  //{queue, longword}
+//The line buffer in registers as it was (2026-12-25, room: in two block RAMs now), to check the drain's word against
+logic   [31:0]  wb_e [0:3];
+logic   [31:0]  wb_o [0:3];
+always @(posedge i_CLK) if(cen) begin
+    if(cap_we) begin
+        wb_e[cap_qw[2:1]] <= oc_de_q;
+        wb_o[cap_qw[2:1]] <= oc_do_q;
+    end
+    else if(wbc_we) begin
+        if(wb_load_word[0]) wb_o[wb_load_word[2:1]] <= oc_data_q;
+        else                wb_e[wb_load_word[2:1]] <= oc_data_q;
+    end
+    else if(sq_save) begin
+        if(bram_addr[2]) wb_o[bram_addr[4:3]] <= sq_old;
+        else             wb_e[bram_addr[4:3]] <= sq_old;
+    end
+end
+wire    [31:0]  wb_word_chk = (dr_sq && !sq_saved[wb_drain_word]) ? sq[{dr_qn, wb_drain_word}] :
+                              wb_drain_word[0] ? wb_o[wb_drain_word[2:1]] : wb_e[wb_drain_word[2:1]];
+always @(posedge i_CLK) if(i_RST_n && cen && dr_req && wb_word != wb_word_chk)
+    $fatal(1, "sh4_cache: the drain's word %0d is %08h, from the registers %08h (queue %b, saved %b)", wb_drain_word,
+           wb_word, wb_word_chk, dr_sq, sq_saved[wb_drain_word]);
 logic           sq_chk_on;
 always @(posedge i_CLK) if(cen && sq_we) sq[sq_wa] <= sq_wd;
 always @(posedge i_CLK) sq_chk_on <= i_RST_n;
@@ -1459,9 +1489,6 @@ always @(posedge i_CLK) if(i_RST_n && cen) begin
     if(cap_we + wbc_we + sq_save > 1)
         $fatal(1, "sh4_cache: two writers of the line buffer in one clock (cap %b, wbuf %b, sq save %b)", cap_we, wbc_we, sq_save);
     if(sq_we && sq_take) $fatal(1, "sh4_cache: a store queue write at a PREF's copy");
-    if(dr_req && dr_sq && !sq_saved[wb_drain_word] && sqd_q != sq[{dr_qn, wb_drain_word}])
-        $fatal(1, "sh4_cache: the drain copy of store queue %0d word %0d is %08h, the queue's %08h", dr_qn, wb_drain_word,
-               sqd_q, sq[{dr_qn, wb_drain_word}]);
     //the answers' choice above: a registered one and the array's never in the same clock
     if(hit_rsp_d && rsp_valid_d) $fatal(1, "sh4_cache: a data answer registered and one resolving in the same clock");
     if(hit_rsp_i && rsp_valid_i) $fatal(1, "sh4_cache: a fetch's answer registered and one resolving in the same clock");
