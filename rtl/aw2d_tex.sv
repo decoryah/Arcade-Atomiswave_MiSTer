@@ -242,11 +242,16 @@ module aw2d_tex #(
     wire [17:0] d_line;
     wire        f_miss;             // the front asks for a line
     wire [17:0] f_line;
-    wire        cb_start;           // a codebook is to be loaded
+    wire        cb_want;            // a codebook is asked for (to be loaded when it is not there: !w_hit)
     wire [20:0] w_addr;
+    wire        w_hit;
+    // The codebook lookup (w_hit) arrives last, so it comes last into the grants: each is written as its value with
+    // the codebook there and without (build 20261226c missed the system clock from cb_need through the tags to rq).
     wire        d_grant  = d_req && can_alloc;
-    wire        cb_grant = cb_start && !rq_full && !d_grant;
-    wire        f_grant  = f_miss && can_alloc && !d_req && !cb_grant;
+    wire        f_free   = f_miss && can_alloc && !d_req;      // the front's grant when no codebook is started
+    wire        cb_take  = cb_want && !rq_full && !d_grant;     // a codebook's grant when it is not there
+    wire        cb_grant = cb_take && !w_hit;
+    wire        f_grant  = f_free && (w_hit || !cb_want);
     wire        alloc    = d_grant || f_grant;
     wire [17:0] al       = d_req ? d_line : f_line;
 
@@ -267,8 +272,10 @@ module aw2d_tex #(
                 clr_i <= clr_i + 10'd1;
                 if (clr_i == 10'd1023) clr <= 1'b0;
             end
-            if (alloc)         begin rq[rq_wp[2:0]] <= {1'b0, al, 2'b00};    rq_wp <= rq_wp + 4'd1; end
-            else if (cb_grant) begin rq[rq_wp[2:0]] <= {1'b1, w_addr[19:0]}; rq_wp <= rq_wp + 4'd1; end
+            if (alloc || cb_grant) begin    // never both
+                rq[rq_wp[2:0]] <= cb_grant ? {1'b1, w_addr[19:0]} : {1'b0, al, 2'b00};
+                rq_wp <= rq_wp + 4'd1;
+            end
             if (tx_req && tx_ack) rq_tp <= rq_tp + 4'd1;
             if (tx_valid) begin
                 beat <= beat + 8'd1;
@@ -284,16 +291,21 @@ module aw2d_tex #(
     reg         cb_loading;
     reg   [3:0] cb_next, cb_cur, cb_ld;
     assign      w_addr = cb_need ? c_addr : cb_hint_addr;
-    reg         w_hit;
-    reg   [3:0] w_slot;
+    // both addresses looked up side by side and the one wanted chosen after (not before) the sixteen compares
+    reg         h_c, h_h;
+    reg   [3:0] w_slot;             // c_addr's place (used only with cb_ready)
     always_comb begin
-        w_hit  = 1'b0;
+        h_c    = 1'b0;
+        h_h    = 1'b0;
         w_slot = 4'd0;
-        for (int i = 0; i < 16; i = i + 1)
-            if (cb_ok[i] && cb_tag[i] == w_addr) begin w_hit = 1'b1; w_slot = i[3:0]; end
+        for (int i = 0; i < 16; i = i + 1) begin
+            if (cb_ok[i] && cb_tag[i] == c_addr) begin h_c = 1'b1; w_slot = i[3:0]; end
+            if (cb_ok[i] && cb_tag[i] == cb_hint_addr) h_h = 1'b1;
+        end
     end
+    assign      w_hit    = cb_need ? h_c : h_h;
     assign      cb_ready = cb_need && w_hit;
-    assign      cb_start = (cb_need || cb_hint) && !w_hit && !cb_loading && !clr;
+    assign      cb_want  = (cb_need || cb_hint) && !cb_loading && !clr;
     wire  [3:0] victim   = cb_next == cb_cur ? cb_next + 4'd1 : cb_next;
     always_ff @(posedge clk) begin
         if (rst || flush) begin
