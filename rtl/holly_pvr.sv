@@ -151,10 +151,11 @@ module holly_pvr
 
 	(* ramstyle = "M10K, no_rw_check" *) logic [31:0] store [0:2047];
 	logic [31:0] store_q;
-	// Room (2026-12-25): eight registers the CPU reads back come from store, as written, once written since the reset
+	// Room (2026-12-25): nine registers the CPU reads back come from store, as written, once written since the reset
 	// (wr_*), else as reset; the flops below keep only the bits the logic uses (synthesis drops the rest). A read and a
-	// write never meet: the bus asks one access at a time and waits for r_ack.
-	logic        wr_pb, wr_bt, wr_hbi, wr_vbi, wr_sc, wr_sl, wr_sv, wr_tib;
+	// write never meet: the bus asks one access at a time and waits for r_ack. (ISP_BACKGND_D's flop keeps all its
+	// bits, the background's depth; its read went to store too, 2026-12-25, room: one source less in the read's choice)
+	logic        wr_pb, wr_bt, wr_bd, wr_hbi, wr_vbi, wr_sc, wr_sl, wr_sv, wr_tib;
 	logic        rd_pend;
 	logic [10:0] rd_i;
 	logic        startrender, list_init;
@@ -193,7 +194,7 @@ module holly_pvr
 			case (ri)
 				A_STARTRENDER: startrender <= 1'b1;
 				A_PARAM_BASE: begin param_base <= r_wdata; wr_pb <= 1'b1; end
-				A_ISP_BACKGND_D: isp_backgnd_d <= r_wdata;
+				A_ISP_BACKGND_D: begin isp_backgnd_d <= r_wdata; wr_bd <= 1'b1; end
 				A_ISP_BACKGND_T: begin isp_backgnd_t <= r_wdata; wr_bt <= 1'b1; end
 				A_REGION_BASE: region_base <= {r_wdata[22:2], 2'd0};
 				A_FPU_PARAM_CFG: rg_type2 <= r_wdata[21];
@@ -241,7 +242,7 @@ module holly_pvr
 				A_REVISION: r_rdata <= 32'h0000_0011;
 				A_SPG_STATUS: r_rdata <= {18'd0, vflag, 1'b0, 1'b0, fieldnum, scanline};
 				A_PARAM_BASE: r_rdata <= wr_pb ? store_q : 32'd0;
-				A_ISP_BACKGND_D: r_rdata <= isp_backgnd_d;
+				A_ISP_BACKGND_D: r_rdata <= wr_bd ? store_q : 32'd0;
 				A_ISP_BACKGND_T: r_rdata <= wr_bt ? store_q : 32'd0;
 				A_SPG_TRIGGER_POS: r_rdata <= {6'd0, lg_tline, 6'd0, lg_tpos};
 				A_SPG_HBLANK_INT: r_rdata <= wr_hbi ? store_q & 32'h03FF_33FF : 32'h031D_0000;
@@ -262,7 +263,7 @@ module holly_pvr
 			region_base <= '0; rg_type2 <= 1'b0; feed_presort <= 1'b0;
 			spg_hblank_int <= 32'h031D_0000; spg_vblank_int <= 32'h0015_0104; spg_control <= '0;
 			spg_load <= 32'h0106_0359; spg_vblank <= 32'h0150_0104; pal_ctrl <= '0; ta_isp_base <= '0; ta_itp <= '0;
-			{wr_pb, wr_bt, wr_hbi, wr_vbi, wr_sc, wr_sl, wr_sv, wr_tib} <= '0;
+			{wr_pb, wr_bt, wr_bd, wr_hbi, wr_vbi, wr_sc, wr_sl, wr_sv, wr_tib} <= '0;
 			vo_blank <= 1'b1;
 			fb_r_ctrl <= '0; fb_r_sof1 <= '0; fb_r_sof2 <= '0; fb_r_size <= '0; fb_w_tex <= 1'b0;
 			fb_w_ctrl <= '0; fb_w_stride <= '0; fb_x_max <= '0; fb_y_max <= '0;
