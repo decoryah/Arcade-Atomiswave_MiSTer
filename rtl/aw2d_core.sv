@@ -809,15 +809,19 @@ module aw2d_core #(
     // stage 9: depth test and blend
     reg           zpass;
     wire [31:0]   pz = c_zg ? p8_zf : depth;
+    // one less-than and the equality give every test (2026-12-25, room: "greater" and "less or equal" were a second
+    // comparison, dst_z < pz; the test's choice already waited for the equality)
+    wire          z_lt = pz < dst_z;
+    wire          z_eq = pz == dst_z;
     always_comb begin
         case (c_zmode)
             3'd0:    zpass = 1'b0;
-            3'd1:    zpass = pz <  dst_z;
-            3'd2:    zpass = pz == dst_z;
-            3'd3:    zpass = pz <= dst_z;
-            3'd4:    zpass = pz >  dst_z;
-            3'd5:    zpass = pz != dst_z;
-            3'd6:    zpass = pz >= dst_z;
+            3'd1:    zpass = z_lt;
+            3'd2:    zpass = z_eq;
+            3'd3:    zpass = z_lt || z_eq;
+            3'd4:    zpass = !z_lt && !z_eq;
+            3'd5:    zpass = !z_eq;
+            3'd6:    zpass = !z_lt;
             default: zpass = 1'b1;
         endcase
     end
@@ -849,7 +853,7 @@ module aw2d_core #(
         // (nor does a translucent pixel behind what is there, drawn with the test "always": the chip tests a translucent
         // layer against the opaque depth only; Victory Furlong's flash at 0.02 on the horse at 0.043 let the red veil at
         // 0.025 through the horse, 2026-12-11)
-        p9_z  <= (c_nozw || (c_trl && pz < dst_z)) ? dst_z : pz;
+        p9_z  <= (c_nozw || (c_trl && z_lt)) ? dst_z : pz;
         p9_dz <= dst_z;
         p9_dk <= 1'b1;
         p9_ft <= c_trl;
