@@ -65,9 +65,10 @@ set_global_assignment -name VERILOG_MACRO "MISTER_DEBUG_NOHDMI=1"
 # register: its output cannot sit in the HDMI_TX_D pins' I/O registers (FAST_OUTPUT_REGISTER, sys.tcl), so the data's
 # timing against HDMI_TX_CLK depends on the placement, and an unlucky one shows through direct video as colour fringes
 # (a green shadow by the OSD's letters) and a shaky 480i picture. The chain's last stage is kept a register, packed
-# into the pins: the line below. It costs about 650 ALMs (95% of the chip) and none of five seeds built with it ran
-# every game at 115.7 MHz, so the release is built without it, its direct video checked on the owner's RetroTINK 4K.
-#set_instance_assignment -name AUTO_SHIFT_REGISTER_RECOGNITION OFF -to hdmi_out_d[*]
+# into the pins: the line below. Left out from the first release to 20261224 (one fit at 95% of the chip measured
+# about 650 ALMs more), the 480p build 20261225c showed it again as a red shadow (0 of 24 bits in the pins; 480p's
+# pixel is 3 clocks, 480i's 6, so a late bit shows far sooner). Back on 2026-12-26: the fit report must say 24 of 24.
+set_instance_assignment -name AUTO_SHIFT_REGISTER_RECOGNITION OFF -to hdmi_out_d[*]
 
 # disable bilinear filtering when downscaling
 set_global_assignment -name VERILOG_MACRO "MISTER_DOWNSCALE_NN=1"
