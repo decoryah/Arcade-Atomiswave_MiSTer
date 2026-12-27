@@ -28,6 +28,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sh4asm  # noqa: E402
+import strip_ports  # noqa: E402
 
 AT, END = 0x8C31B2A0, 0x8C31B3B4        # the routine and its literal pool (0x8C31B3B4 is another routine)
 
@@ -183,12 +184,13 @@ t_sent:
 """
 
 
-def patches():
-    """[(RAM address, words)]: the routine in the game's routine's place"""
-    w = sh4asm.assemble(SRC, AT)
-    if AT + 2 * len(w) > END:
+def patches(game='dolphin'):
+    """[(RAM address, words)]: the routine in the game's routine's place (another game's: strip_ports.py)"""
+    at = strip_ports.reloc(game)
+    w = sh4asm.assemble(strip_ports.longs(SRC, game), at(AT))
+    if 2 * len(w) > END - AT:
         raise ValueError('the routine does not fit: %d of %d bytes' % (2 * len(w), END - AT))
-    return [(AT, w)]
+    return [(at(AT), w)]
 
 
 if __name__ == '__main__':

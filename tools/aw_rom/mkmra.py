@@ -29,7 +29,8 @@ Some games' cartridges carry patches the same way (CART_PATCHES, 2026-12-16), en
 awcrypt.py: Extreme Hunting 2 past its network-board check (Flycast's patches), Sports Shooting USA's gun tables
 when its own calibration has not been done, Victory Furlong's network play off, Fist of the North Star's
 texture decompressors made faster (fotns_dec.py), Dolphin Blue's triangle-strip routines and clipper made faster
-(dolphin_vtx.py, dolphin_twin.py, dolphin_clip.py) and Knights of Valour's vertex lighting, colour packing and lit
+(dolphin_vtx.py, dolphin_twin.py, dolphin_clip.py; the same library in Demolish Fist, Maximum Speed, the Rumble
+Fishes and Faster Than Speed, strip_ports.py) and Knights of Valour's vertex lighting, colour packing and lit
 strip senders made faster (kov_light.py, kov_send.py).
 
 mkmra.py --check <MAME ROM dir> <game> <image.aw>: loads the game's .mra as Main_MiSTer would (in Python) and compares
@@ -187,6 +188,11 @@ def _at(load, ram):
     return load + ram - 0x8C010000
 
 
+def _strips(game):
+    """the triangle-strip library's three rewritten routines in the game's places"""
+    return dolphin_vtx.patches(game) + dolphin_clip.patches(game) + dolphin_twin.patches(game)
+
+
 # Cartridge patches (2026-12-16), each (cartridge byte offset, plaintext SH-4 words): written into the .mra encrypted
 # for the word's place (awcrypt.py), as <part>s that split the ROM file around them, as the BIOS patch does. The
 # programs as awcrypt.py decrypts them, checked against the board's and Flycast's main RAM.
@@ -260,8 +266,15 @@ CART_PATCHES = {
     # Rewritten in its place, the same results bit for bit (2026-12-22, dolphin_vtx.py). Its near-plane clipper
     # (0x8C31AD7C) and second strip routine (0x8C31B2A0, no depth tests) the same way (2026-12-23, dolphin_clip.py,
     # dolphin_twin.py)
-    'dolphin': [(_at(0x100, at), words)
-                for at, words in dolphin_vtx.patches() + dolphin_clip.patches() + dolphin_twin.patches()],
+    'dolphin': [(_at(0x100, at), words) for at, words in _strips('dolphin')],
+    # The same three routines, the same bytes but for their literal addresses, in five more games (2026-12-27,
+    # strip_ports.py): about a fourth of Demolish Fist's and Maximum Speed's CPU work and an eighth of the Rumble
+    # Fishes' (Flycast profiles of their attract play)
+    'demofist': [(_at(0x100, at), words) for at, words in _strips('demofist')],
+    'maxspeed': [(_at(0x100, at), words) for at, words in _strips('maxspeed')],
+    'rumblef': [(_at(0x100, at), words) for at, words in _strips('rumblef')],
+    'rumblef2': [(_at(0x100, at), words) for at, words in _strips('rumblef2')],
+    'ftspeed': [(_at(0x100, at), words) for at, words in _strips('ftspeed')],
     # Knights of Valour lights its 3D vertices (0x8C22C23C, its directional light 0x8C22BEB4) and packs their colours
     # (0x8C2B1970) in about 616 of the core's clocks a vertex: in the IGS logo two thirds of the CPU, so the logo took
     # 3 fields a step instead of 2 and its sounds and music came late. Rewritten in their places, the same results bit

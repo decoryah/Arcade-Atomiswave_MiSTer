@@ -31,6 +31,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sh4asm  # noqa: E402
+import strip_ports  # noqa: E402
 
 AT, END = 0x8C31AB58, 0x8C31AD20        # the routine, up to the game's clipper call
 CLIP, CLIP_BACK = 0x8C31AD20, 0x8C31AD5C  # the game's clipper call and its branch back (bra; mov r0,r7 in the slot)
@@ -296,23 +297,37 @@ s_out_a:
     bra p_b
     fmul fr3,fr15
 """
-SRC = ENTRY + LOOP + SLOW + '\n    .org 0x%X\n' % (END - 2 * sum(1 for k, _ in sh4asm._lines(OUT) if k == 'ins')) + OUT
 
 
-def patches():
-    """[(RAM address, words)]: the routine in the game's routine's place, and the clipper call's branch back"""
-    w, labels = sh4asm.assemble_labels(SRC, AT, KNOWN)
-    if AT + 2 * len(w) != END:
+def _src(end):
+    """the source, its exit code ending at end (the clipper call)"""
+    return ENTRY + LOOP + SLOW + '\n    .org 0x%X\n' % (end - 2 * sum(1 for k, _ in sh4asm._lines(OUT) if k == 'ins')) + OUT
+
+
+SRC = _src(END)
+
+
+def _assemble(game):
+    at = strip_ports.reloc(game)
+    return sh4asm.assemble_labels(strip_ports.longs(_src(at(END)), game), at(AT), {k: at(v) for k, v in KNOWN.items()})
+
+
+def patches(game='dolphin'):
+    """[(RAM address, words)]: the routine in the game's routine's place, and the clipper call's branch back
+    (another game's: strip_ports.py)"""
+    at = strip_ports.reloc(game)
+    w, labels = _assemble(game)
+    if 2 * len(w) != END - AT:
         raise ValueError('the routine does not end at the clipper call: %d of %d bytes' % (2 * len(w), END - AT))
-    d = (labels['shift'] - (CLIP_BACK + 4)) // 2
+    d = (labels['shift'] - (at(CLIP_BACK) + 4)) // 2
     if not -2048 <= d < 2048:
         raise ValueError('branch back too far')
-    return [(AT, w), (CLIP_BACK, [0xA000 | (d & 0xFFF)])]
+    return [(at(AT), w), (at(CLIP_BACK), [0xA000 | (d & 0xFFF)])]
 
 
-def _labels():
+def _labels(game='dolphin'):
     """the source's labels and their addresses"""
-    return sh4asm.assemble_labels(SRC, AT, KNOWN)[1]
+    return _assemble(game)[1]
 
 
 if __name__ == '__main__':
