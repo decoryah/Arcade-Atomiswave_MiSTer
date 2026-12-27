@@ -30,8 +30,8 @@ awcrypt.py: Extreme Hunting 2 past its network-board check (Flycast's patches), 
 when its own calibration has not been done, Victory Furlong's network play off, Fist of the North Star's
 texture decompressors made faster (fotns_dec.py), Dolphin Blue's triangle-strip routines and clipper made faster
 (dolphin_vtx.py, dolphin_twin.py, dolphin_clip.py; the same library in Demolish Fist, Maximum Speed, the Rumble
-Fishes and Faster Than Speed, strip_ports.py) and Knights of Valour's vertex lighting, colour packing and lit
-strip senders made faster (kov_light.py, kov_send.py).
+Fishes and Faster Than Speed, strip_ports.py, and its lit-vertex routine in all six, strip_v3.py) and Knights of
+Valour's vertex lighting, colour packing and lit strip senders made faster (kov_light.py, kov_send.py).
 
 mkmra.py --check <MAME ROM dir> <game> <image.aw>: loads the game's .mra as Main_MiSTer would (in Python) and compares
 every byte written with an image mkgame.py made.
@@ -48,6 +48,7 @@ from mkgame import GAMES, BIOS, PARENT  # noqa: E402
 from awcrypt import encrypt  # noqa: E402
 import dolphin_vtx  # noqa: E402
 import dolphin_twin  # noqa: E402
+import strip_v3  # noqa: E402
 import dolphin_clip  # noqa: E402
 import kov_light  # noqa: E402
 import kov_send  # noqa: E402
@@ -189,8 +190,8 @@ def _at(load, ram):
 
 
 def _strips(game):
-    """the triangle-strip library's three rewritten routines in the game's places"""
-    return dolphin_vtx.patches(game) + dolphin_clip.patches(game) + dolphin_twin.patches(game)
+    """the triangle-strip library's four rewritten routines in the game's places"""
+    return dolphin_vtx.patches(game) + dolphin_clip.patches(game) + dolphin_twin.patches(game) + strip_v3.patches(game)
 
 
 # Cartridge patches (2026-12-16), each (cartridge byte offset, plaintext SH-4 words): written into the .mra encrypted
@@ -269,7 +270,9 @@ CART_PATCHES = {
     'dolphin': [(_at(0x100, at), words) for at, words in _strips('dolphin')],
     # The same three routines, the same bytes but for their literal addresses, in five more games (2026-12-27,
     # strip_ports.py): about a fourth of Demolish Fist's and Maximum Speed's CPU work and an eighth of the Rumble
-    # Fishes' (Flycast profiles of their attract play)
+    # Fishes' (Flycast profiles of their attract play). In all six the library's routine that takes lit vertices to
+    # screen space (Maximum Speed's busiest, 22% of its work), the same way (2026-12-27, strip_v3.py): 1.33 times
+    # faster in the core's clocks
     'demofist': [(_at(0x100, at), words) for at, words in _strips('demofist')],
     'maxspeed': [(_at(0x100, at), words) for at, words in _strips('maxspeed')],
     'rumblef': [(_at(0x100, at), words) for at, words in _strips('rumblef')],

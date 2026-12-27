@@ -38,7 +38,8 @@ RR = {
     'exts.b': (0x600E, 'rm,rn'), 'exts.w': (0x600F, 'rm,rn'), 'swap.b': (0x6008, 'rm,rn'), 'swap.w': (0x6009, 'rm,rn'),
     'tst': (0x2008, 'rm,rn'), 'and': (0x2009, 'rm,rn'), 'xor': (0x200A, 'rm,rn'), 'or': (0x200B, 'rm,rn'),
     'cmp/eq': (0x3000, 'rm,rn'), 'cmp/hs': (0x3002, 'rm,rn'), 'cmp/ge': (0x3003, 'rm,rn'), 'cmp/hi': (0x3006, 'rm,rn'),
-    'cmp/gt': (0x3007, 'rm,rn'), 'sub': (0x3008, 'rm,rn'), 'add': (0x300C, 'rm,rn'),
+    'cmp/gt': (0x3007, 'rm,rn'), 'sub': (0x3008, 'rm,rn'), 'add': (0x300C, 'rm,rn'), 'subc': (0x300A, 'rm,rn'),
+    'addc': (0x300E, 'rm,rn'),
 }
 ONE = {  # one-register forms, n at 8
     'shll': 0x4000, 'shlr': 0x4001, 'dt': 0x4010, 'cmp/pz': 0x4011, 'cmp/pl': 0x4015, 'shal': 0x4020, 'shar': 0x4021,
@@ -73,6 +74,8 @@ def _fpu(op, a):
     if op == 'fipr':                    # FIPR FVm,FVn: FR(n+3) = FVm . FVn
         m, n = (re.fullmatch(r'fv(0|4|8|12)', x.strip()) for x in a)
         return 0xF0ED | (int(n.group(1)) // 4 << 10) | (int(m.group(1)) // 4 << 8)
+    if op == 'ftrv' and a[0] == 'xmtrx':  # FTRV XMTRX,FVn (2026-12-27)
+        return 0xF1FD | (int(re.fullmatch(r'fv(0|4|8|12)', a[1]).group(1)) // 4 << 10)
     if op == 'lds' and a[1] == 'fpul': return 0x405A | (_reg(a[0]) << 8)
     if op == 'sts' and a[0] == 'fpul': return 0x005A | (_reg(a[1]) << 8)
     if op == 'fmov' and re.fullmatch(FR, a[0]) and re.fullmatch(FR, a[1]): return 0xF00C | (_fr(a[1]) << 8) | (_fr(a[0]) << 4)
@@ -93,6 +96,7 @@ def _encode(op, args, pc, labels):
     f = _fpu(op, a)
     if f is not None: return f
     if op == 'pref': return 0x0083 | (int(re.fullmatch('@' + R, a[0]).group(1)) << 8)
+    if op == 'ocbi': return 0x0093 | (int(re.fullmatch('@' + R, a[0]).group(1)) << 8)
     if op == 'movt': return 0x0029 | (_reg(a[0]) << 8)
     if op == 'shld': return 0x400D | (_reg(a[1]) << 8) | (_reg(a[0]) << 4)
     if op == 'nop': return 0x0009
