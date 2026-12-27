@@ -19,7 +19,7 @@ arcade cores load), with nothing converted:
 | File | Where on the SD card |
 |---|---|
 | `releases/AtomiswaveDV1_<date>.rbf` | `/media/fat/_Arcade/cores/`, its name kept (it must start with `AtomiswaveDV1_`) |
-| (or the release zip, `dist/Atomiswave_MiSTer_<date>.zip` from `tools/package.py`: unzipped over the SD card's root it puts the core in `_Arcade/cores/` and the MRAs in `_Arcade/_Atomiswave/_DV1/`) | |
+| (or the release zip, `dist/Atomiswave_MiSTer_DV1_<date>.zip` from `tools/package.py`: unzipped over the SD card's root it puts the core in `_Arcade/cores/` and the MRAs in `_Arcade/_Atomiswave/_DV1/`) | |
 | the folder `mra/_DV1/` (28 games; `_alternatives/` with six clones) | a folder of `/media/fat/_Arcade/` whose name starts with `_`, for example `/media/fat/_Arcade/_Atomiswave/_DV1/` |
 | your `kofxi.zip`, `mslug6.zip`, ... and `awbios.zip` | `/media/fat/games/mame/` |
 

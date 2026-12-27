@@ -4,7 +4,8 @@
 > with known faults (below). Four unreleased prototypes play too, built by a converter
 > from their Dreamcast ports and your own sets (below). **Only direct video (DV1) and the analogue output
 > to a 15 kHz CRT are supported at this point**: the core puts out 480i or 240p at 15 kHz and has no HDMI scaler. An
-> HDMI build is planned for later. **An SDRAM module is needed** since release 20261213 (any size).
+> HDMI build is planned for later, for HDMI displays only, in a zip of its own. **An SDRAM module is needed** since
+> release 20261213 (any size).
 
 **Requires an SDRAM module** (any of MiSTer's sizes), since release 20261213: the sound chip's memory is in it. The
 earlier releases needed none.
@@ -195,8 +196,9 @@ their routines rewritten to run faster on the core's CPU).
 ## Install
 
 0. An **SDRAM module** on the MiSTer (any size): required since release 20261213.
-1. Unzip `Atomiswave_MiSTer_<date>.zip` (from the GitHub release) over the root of the SD card: it puts the core in
+1. Unzip `Atomiswave_MiSTer_DV1_<date>.zip` (from the GitHub release) over the root of the SD card: it puts the core in
    `_Arcade/cores/AtomiswaveDV1_<date>.rbf` and the MRAs in `_Arcade/_Atomiswave/_DV1/` (with `_alternatives/`).
+   (Up to release 20261224 the zip was `Atomiswave_MiSTer_<date>.zip`.)
    From the repository instead: `releases/AtomiswaveDV1_<date>.rbf` to `/media/fat/_Arcade/cores/`, the
    folder `mra/_DV1/` to a folder of `/media/fat/_Arcade/` whose name starts with `_`. Keep the RBF's `AtomiswaveDV1_` name
    and date: MiSTer finds the core by the MRA's `<rbf>` name plus the date. Use the MRAs of the same release as the RBF, and
@@ -206,6 +208,15 @@ their routines rewritten to run faster on the core's CPU).
    RetroTINK) or by the analogue output of an I/O board to a 15 kHz CRT. For this core only: `direct_video=1` in a
    `[AtomiswaveDV1]` section of `MiSTer.ini` (the core's name since 2026-12-27).
 4. Start a game from the Arcade menu.
+
+**The HDMI build** (in the releases that have it) comes as a zip of its own, `Atomiswave_MiSTer_HDMI_<date>.zip`: the
+core `_Arcade/cores/AtomiswaveHDMI_<date>.rbf` and the same games' MRAs in `_Arcade/_Atomiswave/_HDMI/`. **It is for HDMI
+displays only.** It always puts out 480p through MiSTer's scaler on HDMI, at whatever HDMI mode `MiSTer.ini` sets
+(31 kHz or more). It ignores `direct_video` and its analogue output stays off. **Don't install it on a MiSTer that drives
+a CRT**, by direct video through an HDMI-to-VGA converter or by an I/O board: a 15 kHz-only CRT would get 31 kHz or
+more, which it can't show and which can damage some older ones. CRT, VGA, OSSC and RetroTINK users take the DV1 zip
+above, which has 480p too. With both builds on one SD card, the `_HDMI` folder's games start the HDMI build; the two
+share the games' settings and high scores.
 
 ## Controls
 
@@ -309,10 +320,13 @@ core, `architecture.md`, `workload.md` and `other_games.md`.
 ## Release
 
 `python tools/release.py <build dir or RBF> <YYYYMMDDx>` copies a finished build into `releases/` with its fitter and
-timing summaries; `python tools/package.py` writes `dist/Atomiswave_MiSTer_<date>.zip` (the SD card structure:
-`_Arcade/_Atomiswave/_DV1/`, `_Arcade/cores/`; no ROMs), copies the prototype converter to `dist/awproto.py`, and prints
-the checksums for `dist/RELEASE_NOTES_<date>.md`. `dist/` keeps only the latest release and is not in the repository:
-attach the zip and `awproto.py` to the GitHub release.
+timing summaries; `python tools/package.py` writes one zip per build in the SD card structure (no ROMs):
+`dist/Atomiswave_MiSTer_DV1_<date>.zip` (`_Arcade/_Atomiswave/_DV1/`, `_Arcade/cores/AtomiswaveDV1_<date>.rbf`) and,
+when `releases/` has an HDMI build, `dist/Atomiswave_MiSTer_HDMI_<date>.zip` (`_Arcade/_Atomiswave/_HDMI/`,
+`_Arcade/cores/AtomiswaveHDMI_<date>.rbf`), each named after its own core's date. Two zips, so that a CRT user never gets
+the HDMI build by accident. It checks that each set's MRAs ask for their own core, copies the prototype converter to
+`dist/awproto.py`, and prints the checksums for `dist/RELEASE_NOTES_<date>.md` (the DV1 build's date). `dist/` keeps
+only the latest release and is not in the repository: attach the zips and `awproto.py` to the GitHub release.
 
 ## Credits
 
