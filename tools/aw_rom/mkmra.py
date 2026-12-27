@@ -51,6 +51,8 @@ import dolphin_vtx  # noqa: E402
 import dolphin_twin  # noqa: E402
 import strip_v3  # noqa: E402
 import strip_v2  # noqa: E402
+import rf_flag  # noqa: E402
+import rf_find  # noqa: E402
 import dolphin_clip  # noqa: E402
 import kov_light  # noqa: E402
 import kov_send  # noqa: E402
@@ -191,6 +193,11 @@ def _at(load, ram):
     return load + ram - 0x8C010000
 
 
+def _rf(game):
+    """the Rumble Fishes' table scan and list search rewritten (rf_flag.py, rf_find.py)"""
+    return rf_flag.patches(game) + rf_find.patches(game)
+
+
 def _strips(game):
     """the triangle-strip library's five rewritten routines in the game's places (strip_v2.py's partly in the clipper's
     unreached tail, dolphin_clip.py's)"""
@@ -280,14 +287,18 @@ CART_PATCHES = {
     # strip_v2.py): 1.17 times faster, a loop for each of its modes, two of them in the clipper's unreached tail
     'demofist': [(_at(0x100, at), words) for at, words in _strips('demofist')],
     'maxspeed': [(_at(0x100, at), words) for at, words in _strips('maxspeed')],
-    'rumblef': [(_at(0x100, at), words) for at, words in _strips('rumblef')],
-    'rumblef2': [(_at(0x100, at), words) for at, words in _strips('rumblef2')],
+    'rumblef': [(_at(0x100, at), words) for at, words in _strips('rumblef') + _rf('rumblef')],
+    'rumblef2': [(_at(0x100, at), words) for at, words in _strips('rumblef2') + _rf('rumblef2')],
     'ftspeed': [(_at(0x100, at), words) for at, words in _strips('ftspeed')],
+    # In the Rumble Fishes (above) and their prototypes (below) two more of their own routines (2026-12-27): one
+    # clears a flag in a table of 4,096 entries by comparing every entry's address (rf_flag.py, about 9% of The Rumble
+    # Fish's work, 3% of the second's), now without the loop; the other searches a list of 68-byte entries (rf_find.py,
+    # about 4%), now with fewer instructions an entry
     # the same library, all five routines, in Ranger Mission and the Rumble Fishes' prototypes too (Knights of Valour's
     # and Sports Shooting USA's with theirs; 2026-12-27, work/exp/scan/rscan.py found them)
     'rangrmsn': [(_at(0x100, at), words) for at, words in _strips('rangrmsn')],
-    'rumblefp': [(_at(0x100, at), words) for at, words in _strips('rumblefp')],
-    'rumblf2p': [(_at(0x100, at), words) for at, words in _strips('rumblf2p')],
+    'rumblefp': [(_at(0x100, at), words) for at, words in _strips('rumblefp') + _rf('rumblefp')],
+    'rumblf2p': [(_at(0x100, at), words) for at, words in _strips('rumblf2p') + _rf('rumblf2p')],
     # Knights of Valour lights its 3D vertices (0x8C22C23C, its directional light 0x8C22BEB4) and packs their colours
     # (0x8C2B1970) in about 616 of the core's clocks a vertex: in the IGS logo two thirds of the CPU, so the logo took
     # 3 fields a step instead of 2 and its sounds and music came late. Rewritten in their places, the same results bit

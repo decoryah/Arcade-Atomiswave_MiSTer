@@ -100,6 +100,8 @@ def _encode(op, args, pc, labels):
     if op == 'movt': return 0x0029 | (_reg(a[0]) << 8)
     if op == 'shld': return 0x400D | (_reg(a[1]) << 8) | (_reg(a[0]) << 4)
     if op == 'nop': return 0x0009
+    if op == 'sett': return 0x0018
+    if op == 'clrt': return 0x0008
     if op == 'rts': return 0x000B
     if op in ('bra', 'bsr'):
         d = (labels[a[0]] - (pc + 4)) // 2
