@@ -31,8 +31,9 @@ when its own calibration has not been done, Victory Furlong's network play off, 
 texture decompressors made faster (fotns_dec.py), Dolphin Blue's triangle-strip routines and clipper made faster
 (dolphin_vtx.py, dolphin_twin.py, dolphin_clip.py; the same library in Demolish Fist, Maximum Speed, the Rumble
 Fishes and Faster Than Speed, strip_ports.py, and its lit-vertex and vertex-blend routines in all six, strip_v3.py,
-strip_v2.py) and Knights of Valour's vertex lighting, colour packing and lit strip senders made faster (kov_light.py,
-kov_send.py).
+strip_v2.py) Knights of Valour's vertex lighting, colour packing and lit strip senders made faster (kov_light.py,
+kov_send.py), the Rumble Fishes' table scan and list search (rf_flag.py, rf_find.py) and Guilty Gear X ver. 1.5's
+table search (gg_find.py).
 
 mkmra.py --check <MAME ROM dir> <game> <image.aw>: loads the game's .mra as Main_MiSTer would (in Python) and compares
 every byte written with an image mkgame.py made.
@@ -53,6 +54,7 @@ import strip_v3  # noqa: E402
 import strip_v2  # noqa: E402
 import rf_flag  # noqa: E402
 import rf_find  # noqa: E402
+import gg_find  # noqa: E402
 import dolphin_clip  # noqa: E402
 import kov_light  # noqa: E402
 import kov_send  # noqa: E402
@@ -290,6 +292,10 @@ CART_PATCHES = {
     'rumblef': [(_at(0x100, at), words) for at, words in _strips('rumblef') + _rf('rumblef')],
     'rumblef2': [(_at(0x100, at), words) for at, words in _strips('rumblef2') + _rf('rumblef2')],
     'ftspeed': [(_at(0x100, at), words) for at, words in _strips('ftspeed')],
+    # Guilty Gear X ver. 1.5 searches a table of 68-byte entries for an id one entry at a time, 13 instructions an
+    # entry (0x8C0D9082): 56% of its CPU work in its attract's heaviest stretch. Rewritten in its place, the same
+    # results and registers, 6 instructions an entry (2026-12-28, gg_find.py)
+    'ggx15': [(_at(0x100, at), words) for at, words in gg_find.patches('ggx15')],
     # In the Rumble Fishes (above) and their prototypes (below) two more of their own routines (2026-12-27): one
     # clears a flag in a table of 4,096 entries by comparing every entry's address (rf_flag.py, about 9% of The Rumble
     # Fish's work, 3% of the second's), now without the loop; the other searches a list of 68-byte entries (rf_find.py,
