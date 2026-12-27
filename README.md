@@ -203,7 +203,8 @@ their routines rewritten to run faster on the core's CPU).
    delete older `AtomiswaveDV1_*.rbf` files.
 2. Your MAME 0.289 romsets in `/media/fat/games/mame/`: `awbios.zip` and the games' zips (merged or split sets).
 3. Connect the MiSTer by direct video (`direct_video=1` in `MiSTer.ini`, to a 15 kHz-capable display or a scaler such as a
-   RetroTINK) or by the analogue output of an I/O board to a 15 kHz CRT.
+   RetroTINK) or by the analogue output of an I/O board to a 15 kHz CRT. For this core only: `direct_video=1` in a
+   `[AtomiswaveDV1]` section of `MiSTer.ini` (the core's name since 2026-12-27).
 4. Start a game from the Arcade menu.
 
 ## Controls

@@ -749,9 +749,10 @@ wire         bob_deint;
 	`ifdef AW_HDMI_ONLY
 		// the MiSTer asks only for nearest or polyphase (mode below: |scaler_flt, 0, 0), so the bilinear, sharp
 		// bilinear and bicubic interpolators are left out; the core's lines are 640 pixels, so the input line buffer
-		// is sized for 1024
+		// is sized for 1024; the core gives it 480p only (Atomiswave.sv), so no interlace handling (bob or weave)
 		.MASK(8'h11),
 		.IHRES(1024),
+		.INTER("false"),
 	`endif
 		.FRAC(8),
 `ifdef MENU_CORE

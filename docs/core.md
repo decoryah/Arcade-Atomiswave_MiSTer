@@ -252,7 +252,14 @@ Not checked: the stick's speed and the Y direction in play (the game's I/O TEST 
   as a player found on release 20261213; Dirty Pigskin 34.4 / 28.0; Victory Furlong, Fist of the North Star, Bass Fishing
   and Demolish Fist the same or a little faster with it). The DV1 / CRT build (the releases, `_DV1`) has no HDMI scaler, so it also leaves out what only the
   scaler uses: the **HDMI deinterlace**, **Aspect ratio** and **Scale** lines. Neither build has MiSTer's scandoubler
-  (480p is the core's own). The HDMI build keeps the three lines.
+  (480p is the core's own). The HDMI build (since 2026-12-27, the owner's plan) is always 480p into the scaler: it
+  has no Scan rate, Video, 480i fields, 480i flicker filter, HDMI deinterlace or 31 kHz lines, and its menu begins
+  with **Aspect ratio** and **Scale**, then Flip screen and the rest as above. Every line keeps the DV1 build's bit
+  and the `_HDMI` set the same set names, so both builds share each game's settings file, button maps and NVRAM; the
+  HDMI build does not use the DV1 build's scan-rate bits (1-4, 6, 21-23), so neither can switch the other's mode.
+  The core's own name (CONF_STR's first field, since 2026-12-27) is the build's, `AtomiswaveDV1` or `AtomiswaveHDMI`:
+  MiSTer.ini sections go by it (or by the set name), so each build can have its own `direct_video`; the files above go
+  by the set name, so the name does not split them.
 - **CPU clock (overclock)**, a page of its own (since 2026-11-30, the owner's wording): **Clock** with `73.6 MHz: No OC
   (Safe)` (the default: a game with no settings yet starts on the clock timing analysis signs off), `90 MHz: Min OC`,
   `101 MHz: Avg OC` and `115.7 MHz: Max OC`, **Reset to apply**, and under them the owner's warning: above 73.6 MHz
@@ -345,11 +352,12 @@ The LED is on while the game loads, then blinks with the fields drawn.
   "MISTER_DEBUG_NOHDMI=1"` in `Atomiswave.qsf`: the framework leaves the HDMI scaler out and the core is for direct
   video and the analogue output only. The HDMI build (since 2026-12-25, not yet built) has that line commented out and
   `AW_HDMI_ONLY=1` and `AW_NO_SHADOWMASK=1` in (both lines are there, commented out): the scaler's picture on HDMI
-  only, as `sys_top.v` makes it with them. No direct video (MiSTer.ini's `direct_video` must be 0 for it) and no
+  only, as `sys_top.v` makes it with them. No direct video (MiSTer.ini's `direct_video` must be 0 for it: in an `[AtomiswaveHDMI]` section if `[MiSTer]` has 1) and no
   analogue output (the VGA pins idle, without the VGA OSD, sync and output stages; CRT and VGA users take the DV1
   build, which has 480p), no shadow mask (the MiSTer greys its line in the Video Processing menu), and the scaler
   without the bilinear, sharp bilinear and bicubic interpolators (the MiSTer asks only for nearest or a filter
-  file), its input line buffer sized for 1024 pixels (the core's lines are 640). The low-latency mode
+  file), its input line buffer sized for 1024 pixels (the core's lines are 640), and (since 2026-12-27) without the
+  interlace handling (`INTER` off: the core gives it 480p only, `Atomiswave.sv`). The low-latency mode
   (`vsync_adjust=2`) stays.
 
 ## On the board so far (2026-11-24)

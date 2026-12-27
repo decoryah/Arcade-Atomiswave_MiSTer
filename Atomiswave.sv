@@ -99,8 +99,28 @@ wire        fs_int = (ar == 2'd1) && (scale_sel != 3'd0) && (HDMI_WIDTH != 12'd0
 // greyed. 31 kHz is used only after the warning lines and Switch (bit 21), and kept only if the OSD is opened within
 // 15 s (the I line's countdown); a kept switch is bit 22 (aw_scanrate.sv). Bit 23 is the greyed line's (always 0).
 // Bits 5, 7, 13 and 15 were older lines' (Diagnostics, Memory cache, Test clock, Elastic vblank): not reused.
+// The HDMI build is always 480p into the scaler (the owner, 2026-12-27): no Scan rate, Video, 480i, HDMI deinterlace or
+// I lines, Aspect ratio and Scale first. Every line keeps the DV1 build's bit, and its _HDMI MRAs the same set names, so
+// both builds share each game's settings file (and button maps); the DV1 build's scan-rate bits (1-4, 6, 21-23) are not
+// used by the HDMI build.
+// The core's name (CONF_STR's first field, the owner, 2026-12-27) is the build's: AtomiswaveDV1 or AtomiswaveHDMI. The
+// MiSTer names the settings file, button maps and gun calibration by the .mra's set name, not by this, so both builds
+// still share them; MiSTer.ini sections go by either name, so [AtomiswaveHDMI] can have direct_video=0 while
+// [MiSTer] or [AtomiswaveDV1] has 1 ([Atomiswave*] is both), and the OSD's help line shows it.
 localparam CONF_STR = {
+`ifdef AW_HDMI_ONLY
+	"AtomiswaveHDMI;;",
+`else
+`ifdef MISTER_DEBUG_NOHDMI
+	"AtomiswaveDV1;;",
+`else
 	"Atomiswave;;",
+`endif
+`endif
+`ifdef AW_HDMI_ONLY
+	"O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
+	"O[34:32],Scale,Normal,V-Integer,HV-Integer,Narrower HV-Integer,HV-Integer+;",
+`else
 	"O[1],Scan rate,15 kHz,31 kHz;",
 	"h6-,31 kHz is for VGA monitors;",
 	"h6-,scalers (RT4K or OSSC) and;",
@@ -117,10 +137,13 @@ localparam CONF_STR = {
 	"h5D5O[23],Video,480p;",
 	"D1O[3],480i fields,Normal,Swapped;",
 	"D1O[6],480i flicker filter,On,Off;",
+`endif
 	"O[14],Flip screen,Off,On;",
 	"O[20:19],Elastic vblank,Auto,On,Off;",
 `ifndef MISTER_DEBUG_NOHDMI
+`ifndef AW_HDMI_ONLY
 	"O[4],HDMI deinterlace,Weave,Bob;",
+`endif
 `endif
 	"P1,CPU clock (overclock);",
 	"P1O[9:8],Clock,73.6 MHz: No OC (Safe),90 MHz: Min OC,101 MHz: Avg OC,115.7 MHz: Max OC;",
@@ -148,17 +171,21 @@ localparam CONF_STR = {
 	"H4O[52:51],Mouse aims,P1,P2,Off;",
 	"H4-;",
 `ifndef MISTER_DEBUG_NOHDMI
+`ifndef AW_HDMI_ONLY
 	"O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
 	"O[34:32],Scale,Normal,V-Integer,HV-Integer,Narrower HV-Integer,HV-Integer+;",
 	"-;",
 `endif
+`endif
 	"R0,Reset;",
 	"J1,A,B,C,D,E,Start,Coin,Test,Service;",
 	"jn,A,B,X,Y,R,Start,Select,L,R2;",
+`ifndef AW_HDMI_ONLY
 	"I,Keep 31 kHz? Press OSD: 1,Keep 31 kHz? Press OSD: 2,Keep 31 kHz? Press OSD: 3,Keep 31 kHz? Press OSD: 4,",
 	"Keep 31 kHz? Press OSD: 5,Keep 31 kHz? Press OSD: 6,Keep 31 kHz? Press OSD: 7,Keep 31 kHz? Press OSD: 8,",
 	"Keep 31 kHz? Press OSD: 9,Keep 31 kHz? Press OSD: 10,Keep 31 kHz? Press OSD: 11,Keep 31 kHz? Press OSD: 12,",
 	"Keep 31 kHz? Press OSD: 13,Keep 31 kHz? Press OSD: 14,Keep 31 kHz? Press OSD: 15,Back to 15 kHz;",
+`endif
 	"V,v",`BUILD_DATE
 };
 
@@ -247,11 +274,27 @@ hps_io #(.CONF_STR(CONF_STR), .CONF_STR_BRAM(1)) hps_io
 	.ioctl_wait(nv_stall)
 );
 
+`ifdef AW_HDMI_ONLY
+// the HDMI build: always 480p (no scan rate switch; the DV1 build's scan-rate bits in the shared settings file unused)
+assign p480        = 1'b1;
+assign sr_pend     = 1'b0;
+assign sr_status   = 128'd0;
+assign sr_set      = 1'b0;
+assign sr_info_req = 1'b0;
+assign sr_info     = 8'd0;
+wire   v_p240      = 1'b0;
+wire   v_swap      = 1'b0;
+wire   v_filt      = 1'b0;
+`else
 aw_scanrate #(.TRIG((128'd1 << 0) | (128'd1 << 11) | (128'd1 << 12)), .SEC(27'd81_000_000)) u_scanrate
 (
 	.clk(clk_sys), .status(status), .osd(OSD_STATUS), .out31(p480), .pend(sr_pend),
 	.status_in(sr_status), .status_set(sr_set), .info_req(sr_info_req), .info(sr_info)
 );
+wire   v_p240      = status[2] & ~p480;
+wire   v_swap      = status[3];
+wire   v_filt      = ~status[6];
+`endif
 
 ///////////////////////   LOAD   ///////////////////////
 
@@ -442,7 +485,7 @@ aw_sys #(.PCLK_NUM(55), .PCLK_DEN(81), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
 (
 	.clk_cpu(clk_cpu), .clk(clk_sys), .rst_mem(rst_mem), .rst(hold), .hdr_ok(hdr_ok), .pclk_num(cpu_pclk),
 	.pad(pad), .pad_present(4'b0011), .coin(coin), .gun_aim(gun_aim), .gun_trig(gun_trig), .pad_axis(pad_axis), .trk_take(trk_take), .tch_pos(pdl_pos[0]), .tch_on(gun_trig[0]), .hdr_flags(hdr_flags),
-	.p240(status[2] & ~p480), .p480(p480), .swap(status[3]), .filt(~status[6]), .flip(status[14]), .elastic(elastic), .ta_late(`AW_TA_LATE), .ddr_wovr(`AW_DDR_WOVR), .spg_fast(1'b0), .l2_dis(1'b0),
+	.p240(v_p240), .p480(p480), .swap(v_swap), .filt(v_filt), .flip(status[14]), .elastic(elastic), .ta_late(`AW_TA_LATE), .ddr_wovr(`AW_DDR_WOVR), .spg_fast(1'b0), .l2_dis(1'b0),
 	.ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
 	.audio_l, .audio_r,
 	.ld_we(1'b0), .ld_addr(26'd0), .ld_data(64'd0), .ld_be(8'd0), .ld_busy(),
@@ -488,7 +531,11 @@ wire        vga_de_mix;
 assign CLK_VIDEO = clk_sys;
 assign VGA_F1 = field;
 assign VGA_SL = 2'd0;
+`ifdef AW_HDMI_ONLY
+assign HDMI_BOB_DEINT = 1'b0;           // 480p only: nothing to deinterlace (the scaler's INTER is off, sys_top.v)
+`else
 assign HDMI_BOB_DEINT = status[4];
+`endif
 video_mixer #(.LINE_LENGTH(640), .HALF_DEPTH(0), .GAMMA(1)) video_mixer
 (
 	.CLK_VIDEO(clk_sys),
