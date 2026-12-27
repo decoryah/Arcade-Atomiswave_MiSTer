@@ -19,8 +19,10 @@ How: each port's program is its cartridge's program with the porter's changes fo
 ROM is on the disc as it was. Every changed place is put back as the cartridge had it: the original code comes from
 the same Sammy library code in your released games (their cartridges decrypted here; a few addresses in it adjusted),
 the rest are addresses and bit masks. The disc's program, every copied piece and the rebuilt program are checked by
-CRC, so a different disc or set is refused rather than made into a broken game. Plain Python 3.5 or later (numpy, if
-present, makes it faster); under a minute a game on a PC.
+CRC, so a different disc or set is refused rather than made into a broken game. Kenju, Force Five and Premier Eleven
+then get the core's speed rewrites of their 3D strip library, as the released games' MRAs do (the same results bit for
+bit, in fewer of the core's clocks). Plain Python 3.5 or later (numpy, if present, makes it faster); under a minute a
+game on a PC.
 """
 import io
 import os
@@ -184,6 +186,8 @@ PROTOS = {
         'low': None,
         'dc_crc': 0x17A150F,
         'prog_crc': 0xD9AB1B62,
+        'strips': (0x8C107238, 0x8C17FE5C, 0x8C123770),
+        'fast_crc': 0x72378092,
         'table_from': None,
         'runs': [
             (0x04FF40, 2, [('salmankt', 0x79BB0, 0xD32D4554, ()), ('demofist', 0x8DD54, 0xD32D4554, ()), ('anmlbskt', 0xEBF8, 0xD32D4554, ()), ('blokpong', 0x9294, 0xD32D4554, ())]),
@@ -218,6 +222,8 @@ PROTOS = {
         'low': 0x3896000,
         'dc_crc': 0xE292A15C,
         'prog_crc': 0x450E28DB,
+        'strips': (0x8C0788B8, 0x8C11FD3C, 0x8C0A1E94),
+        'fast_crc': 0x23B27AC4,
         'table_from': None,
         'runs': [
             (0x0196A6, 4, '93d40b4a'),
@@ -252,6 +258,8 @@ PROTOS = {
         'low': None,
         'dc_crc': 0xE631FEA5,
         'prog_crc': 0x33D32885,
+        'strips': (0x8C1E1774, 0x8C35EAC4, 0x8C257870),
+        'fast_crc': 0xB05EC2DB,
         'table_from': [('salmankt', 1168328), ('demofist', 1185048), ('anmlbskt', 336344), ('basschal', 1657636), ('blokpong', 441156), ('claychal', 1189884)],
         'runs': [
             (0x081004, 2, [('demofist', 0x92320, 0x72F70DF5, ()), ('ggx15', 0x83928, 0x72F70DF5, ()), ('maxspeed', 0x25D94, 0x72F70DF5, ()), ('sprtshot', 0x316AC, 0x72F70DF5, ())]),
@@ -279,6 +287,7 @@ PROTOS = {
         'low': None,
         'dc_crc': 0x11CB4FD5,
         'prog_crc': 0xA830E719,
+        'strips': None,
         'table_from': [('salmankt', 1168328), ('demofist', 1185048), ('anmlbskt', 336344), ('basschal', 1657636), ('blokpong', 441156), ('claychal', 1189884)],
         'runs': [
             (0x00D51C, 4, 'ac11078c'),
@@ -322,6 +331,67 @@ MRA_DIR = '_Arcade/_Atomiswave/_DV1/'
 BIOS = ('bios0.ic23', 0x719B2B0B)
 BIOS_PATCH = (0x7B0, b'\x09\x00')     # as every MRA of the core (tools/aw_rom/mkmra.py)
 
+# The core's speed rewrites of the 3D strip library (Sammy's, in Kenju, Force Five and Premier Eleven as in the
+# released games), which mkmra.py writes into the released games' MRAs: its strip routine, near-plane clipper, second
+# strip routine, lit-vertex and vertex-blend routines, the same results bit for bit in fewer of the core's clocks. The
+# words they change in Dolphin Blue's program, each run (offset from its strip routine, the bytes), written by
+# tools/aw_rom/strip_ports.py; a game's literal addresses into the library's code and its two data areas moved by
+# the game's own places (its 'strips': the strip routine and the two data words), and the result checked by CRC.
+STRIP_FROM = (0x8C31AB58, 0x8C3F21D0, 0x8C36BB0C)
+STRIP_AREAS = ((0x8C31AB58, 0x8C31B3B8), (0x8C3F2000, 0x8C3F3000), (0x8C36BB0C, 0x8C36BB10))
+STRIP_RUNS = [
+    (0x0018,
+     '224f63631923f2e22d4603e22926004600e100e277d878d94cf39df2456a456b4560084b5a40084b45602dfa5c3b5a40114a0089ab6a32fa'
+     'ac3208e0b6f52dfb456cfe7a4560084c32fb5a40084c45602dfc5c3c5a4008e032fcc6f700ee2dfd32fd0900456d4560084d5a4045602dfe'
+     '084d5a405c3d08e0d6f932fee82e5689c36009f42dff09f6047008f808f11c7732ff8bf7dbf705f9cbf721f17bf7718b6bf74bf725f918e0'
+     '17f76f89862783072077017e6c34ccfa4360c36b0670d36c8300dcfbecfcfcfd7cf5104aca8f9cf7e82e1489d36009f409f6047008f808f1'
+     '1c7721f18bf7fbf7ebf79bf76bf74bf718e017f79627ec3183070171207710438c8b3ed33ed4326542661c352c36522362247360264ff668'
+     'f669f66af66bf66cf66df66ef9fcf9fdf9fe0b00f9ff8df005f5218b05f71c8b05f91a8b25f5188925f7168925f91489b36009f409f60470'
+     '08f808f11c7721f18bf7bbf7abf75bf76bf74bf718e017f786278307207787af01ee2dff10a032ff2dff11a032ff0900090009006bf74bf7'
+     '18e017f7962783072077ec31017100ee05f5018b55f2078905f7018b75f2038905f9838b95f2818b'),
+    (0x0204, '62af0367'),
+    (0x0234, 'ebffad90'),
+    (0x023C, '0c3f56d156d31262'),
+    (0x0248,
+     'b5a1090008e046f39df253de33f253d3e8fa53d238f1acff28f012ff979dacfdfc3dd36b247b02fdb36c247c0ce0e6fe10e0e6fc08e047fd'
+     '48f167fb87fc04e0e1f157fd9dfa77fbf3fa97fc46f343514252c1f3101d4151231d426258f4141d251de1f453515252101b56f55151231b'
+     'c1f55262141b9dfb251bd3fb68f663516252e1f6101c6151231c66f76262141cc1f7251c20e027fd22f108e056f09df830d322f33263f368'
+     '0c78a2f1836900ee03f866f0b2f39df918e017fd1ce037fd03f982f420e087fb82f59df005f22901a2f405f82902b2f502ea3360238892f6'
+     '290320e097fc92f705f918e047fb29066b2a004aa2f62b2a004a1b2ab2f763611ce057fb18e067fc1ce077fcc36bd36c336d014a29021032'
+     '268b2822078b2361c36ba3600188f48f247cb2a00900c263c154c2553229c3534119c4545219c555331944195519017ee9af2479f8fe9c00'
+     'a0213f8c0000010058213f8c8c213f8c90213f8c882e3f8c20e0b6f4c6f14cf09df34df041f118e0b6f5c6f61ce030f0b6f7c6f808e0b6f9'
+     'c6fa13f051f604e0b6fbc6f1b26371f8c2643365294591fad82d1e8fb1f16ef5b8f2c8f38ef7b11faef921f31efbecf4ccf63ef2fcf008e0'
+     '5ef4dcf097f97ef604e0b7f99df10ce017f92af914e047f910e067f9017e9caf24796ef54366294619458ef719465a455836aef933652945'
+     '1efb5c652df15a46436629462df46c665a4558362df6336519455a465c652df8436619465a456c662dfa583608e097f95a4604e02df9b7f9'
+     '3c654c605a4503662dfb58365a462df25a402df34ef13aff08e08ef637ffecf89efaccf92efbfcf03df15ef8dcf05a033df628437ef91843'
+     '5a053dfa28455b235a053dfb18455b239df20ce027f95a0514e087f95b2310e097f93229017e44af24793fd3326228220489b26348e03608'
+     '6ce0360888f49df54df53ad54cf350f381518252151783512417845213178551221724e086f61117736620766cf73bf650f74bf652278307'
+     '83642474207741514252151743512417445213174551221748e086f81117736620768cf97bf650f96bf652278307e3600388178d20776ce0'
+     '86fa83646c74acfb50fb415142521517435124174452131745512217111773662076bbf6abf6522783072077836448744151425215174351'
+     '24174452131745512217111710d3736620769bf68bf6322783070ed420774262b366ec3222240d9173601c3ff9fcf9fdf9fef9fff668f669'
+     'f66af66bf66cf66d0b00f66e080109000cbb368c000000e0000000f0d0213f8c9df739f439f539f63350fdf50f652940084508457c358305'
+     '39f039f139f204738df35a402df9336082f91b7092f6830092f50c7592f45364edf36bf55bf54bf59df739f439f539f633500f6529400845'
+     '08457c3592f31041fdf5dc8f3af44365f4755ca3f4739df739f439f539f68df3fdf539f039f139f236644f6508450845edf37c3529448305'
+     '5a4428f7336059f11b702df072f059f259f74ef159f483006ef75ef23ef44bf57bf52bf51041da8f1bf534a309003bf7'),
+    (0x074C,
+     '862f40d163631923f2e22d4603e22926004600e13cda1ce09dfb1c7745624568456908485a4908482df645695c385a4989f189f242f689f3'
+     '88f811422df7456800892b6245698cf9084842f75a49084845695c38b1f983082c318bf7fe727bf76bf73bf72bf72dfa1bf7a62797f75a49'
+     '830742fa3c772df7acf642f789f189f289f388f88cf9b1f94568456908488bf75a4908482dfa45697bf75c3883086bf76c343bf75a492bf7'
+     '42fa1bf7a62797f783072df73c77acf6104242f789f189f289f388f88cf9df8fb1f9a36921498bf77bf76bf73bf72bf71bf7962797f78307'
+     '10439b8f3c77e47708d22363fc73226432651c341c35422252237360f668f6690b00f66aff3f0000000000e0d0213f8c'),
+    (0x0C7C,
+     '00e6018803890088038bafac28f8e0ac09009df739f439f539f6fdf539f039f139f236648df34f6508450845edf37c35294483055a4428f7'
+     '336059f11b702df072f059f259f76ef79df665f773f64ef158f48300008901765ef253643ef482f1f0f4f5f492f26bf562f262f1b0f2a0f1'
+     '0089fcf44af49df739f439f539f61041fdf52bf5ca8f1bf5f4735a04f9fcf9fdf9fef9ff0b00636009000900090009000900090009000900'
+     '0900090009000900'),
+    (0x0F2C,
+     '49f049f149f28df3fdf3ebffcbff1cf43cf6edf45cf87cfaedf89cfcbcfeedfc49fc466146634667466249f8fdf3c2f7c2fbc2ff7cfcbcfe'
+     '49fa49fb00e000e639f439f539f639f039f239f39df19df7fdf533658305edf39df0acf29df718758305017063f0d5f382f4018d1072dcf3'
+     '15f692f5018d3bf20176bcf34ef20bf239f45ef339f539f639f0fdf53bf22bf239f239f301c8038f1041930720778302d98f107201c80189'
+     '93078302e873f9fc'),
+]
+
+
 
 def crc(b):
     return zlib.crc32(b) & 0xFFFFFFFF
@@ -352,6 +422,21 @@ class Sets:
             return None
         cipher, data = self.carts[name]
         return cipher.decrypt(data, 0x100 + at, n)
+
+
+def strip_rewrites(prog, places, runs=None):
+    """the strip library's rewrites written into a program (its bytes from 0x8C010000) whose library is at places"""
+    shift = [p - f for p, f in zip(places, STRIP_FROM)]
+    for off, hx in runs or STRIP_RUNS:
+        w = bytearray(bytes.fromhex(hx))
+        for i in range(0, len(w), 4):
+            v = struct.unpack_from('<I', w, i)[0]
+            for (lo, hi), d in zip(STRIP_AREAS, shift):
+                if lo <= v < hi:
+                    struct.pack_into('<I', w, i, v + d)
+                    break
+        o = places[0] + off - 0x8C010000
+        prog[o:o + len(w)] = w
 
 
 def restore(spec, prog, sets):
@@ -398,6 +483,10 @@ def cartridge(disc, sets):
     restore(spec, prog, sets)
     if crc(prog) != spec['prog_crc']:
         raise ValueError('%s: the rebuilt program does not check out (CRC %08x)' % (name, crc(prog)))
+    if spec['strips'] is not None:
+        strip_rewrites(prog, spec['strips'])
+        if crc(prog) != spec['fast_crc']:
+            raise ValueError('%s: the program with the strip rewrites does not check out (CRC %08x)' % (name, crc(prog)))
     # the data ROM: the G1ROM file system to its last file
     head = disc.read(IP_LBA + FS_OFF // 2048, 64)
     if head[:16] != b'G1ROM FILESYSTEM':

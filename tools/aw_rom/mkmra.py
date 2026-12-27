@@ -243,7 +243,7 @@ CART_PATCHES = {
             0xA00F, 0x0009] +                           # bra to the end (0x8C028FD2)
             [w for v in SS_DEFAULT for w in (v & 0xFFFF, v >> 16)] +    # 0x8C028FB4: the default dot, line
             [0x0009] * 3),
-    ],
+    ] + [(_at(0x100, at), words) for at, words in _strips('sprtshot')],     # and the strip library's (below)
     # Victory Furlong's network settings (20 bytes; the first a mask, bit 0 the AW card, bit 1 the network: the test
     # menu's NETWORK PLAY) asked for an AW card before a game, and its test menu hung (the owner, 2026-12-21): with
     # the network bit its network library (0x8C316AA8) retries a transfer whose timeout never passes, as its clock
@@ -283,13 +283,19 @@ CART_PATCHES = {
     'rumblef': [(_at(0x100, at), words) for at, words in _strips('rumblef')],
     'rumblef2': [(_at(0x100, at), words) for at, words in _strips('rumblef2')],
     'ftspeed': [(_at(0x100, at), words) for at, words in _strips('ftspeed')],
+    # the same library, all five routines, in Ranger Mission and the Rumble Fishes' prototypes too (Knights of Valour's
+    # and Sports Shooting USA's with theirs; 2026-12-27, work/exp/scan/rscan.py found them)
+    'rangrmsn': [(_at(0x100, at), words) for at, words in _strips('rangrmsn')],
+    'rumblefp': [(_at(0x100, at), words) for at, words in _strips('rumblefp')],
+    'rumblf2p': [(_at(0x100, at), words) for at, words in _strips('rumblf2p')],
     # Knights of Valour lights its 3D vertices (0x8C22C23C, its directional light 0x8C22BEB4) and packs their colours
     # (0x8C2B1970) in about 616 of the core's clocks a vertex: in the IGS logo two thirds of the CPU, so the logo took
     # 3 fields a step instead of 2 and its sounds and music came late. Rewritten in their places, the same results bit
     # for bit, in about 429 clocks (2026-12-22, kov_light.py). Its two lit strip senders (0x8C27EF78, 0x8C2711DC),
     # compiled without optimisation, the same way (2026-12-23, kov_send.py): the logo's second part still took a
     # little over 2 fields of work a step
-    'kov7sprt': [(_at(0x100, at), words) for at, words in kov_light.patches() + kov_send.patches()],
+    'kov7sprt': [(_at(0x100, at), words)
+                 for at, words in kov_light.patches() + kov_send.patches() + _strips('kov7sprt')],
 }
 
 

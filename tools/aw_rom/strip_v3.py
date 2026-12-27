@@ -38,6 +38,15 @@ AT = {
     'rumblef': 0x8C1EAD64,
     'rumblef2': 0x8C1DC3E4,
     'ftspeed': 0x8C102DA4,
+    # the same bytes in these (work/exp/scan/rscan.py, 2026-12-27)
+    'kov7sprt': 0x8C25C6B0,
+    'rangrmsn': 0x8C0D3EF4,
+    'sprtshot': 0x8C16EFE8,
+    'rumblefp': 0x8C1CB024,
+    'rumblf2p': 0x8C1F2814,
+    'kenjup': 0x8C108164,
+    'ffivep': 0x8C0797E4,
+    'premierp': 0x8C1E26A0,
 }
 SIZE = 188          # the routine (186 bytes) and the NOP after it; an RTS / NOP stub follows
 

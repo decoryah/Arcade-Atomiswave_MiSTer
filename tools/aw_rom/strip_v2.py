@@ -42,6 +42,15 @@ AT = {
     'rumblef': 0x8C1EAA64,
     'rumblef2': 0x8C1DC0E4,
     'ftspeed': 0x8C102AA4,
+    # the same bytes in these (work/exp/scan/rscan.py, 2026-12-27)
+    'kov7sprt': 0x8C25C3B0,
+    'rangrmsn': 0x8C0D3BF4,
+    'sprtshot': 0x8C16ECE8,
+    'rumblefp': 0x8C1CAD24,
+    'rumblf2p': 0x8C1F2514,
+    'kenjup': 0x8C107E64,
+    'ffivep': 0x8C0794E4,
+    'premierp': 0x8C1E23A0,
 }
 SIZE = 0x100        # the routine and the NOP after it; its literal (1/255) at +0x100 stays, then an RTS / NOP stub
 CAVE_OFF = 0x644    # the clipper's unreached tail at AT - CAVE_OFF in each game (strip_ports.reloc of 0x8C31B140)
