@@ -210,7 +210,8 @@ their routines rewritten to run faster on the core's CPU).
 4. Start a game from the Arcade menu.
 
 **The HDMI build** (in the releases that have it) comes as a zip of its own, `Atomiswave_MiSTer_HDMI_<date>.zip`: the
-core `_Arcade/cores/AtomiswaveHDMI_<date>.rbf` and the same games' MRAs in `_Arcade/_Atomiswave/_HDMI/`. **It is for HDMI
+core `_Arcade/cores/AtomiswaveHDMI_<date>.rbf` and the same games' MRAs in `_Arcade/_Atomiswave/_HDMI/` (`mra/_DV1/`'s,
+asking for `AtomiswaveHDMI` in their `<rbf>` line: the repository has only the one set). **It is for HDMI
 displays only.** It always puts out 480p through MiSTer's scaler on HDMI, at whatever HDMI mode `MiSTer.ini` sets
 (31 kHz or more). It ignores `direct_video` and its analogue output stays off. **Don't install it on a MiSTer that drives
 a CRT**, by direct video through an HDMI-to-VGA converter or by an I/O board: a 15 kHz-only CRT would get 31 kHz or
@@ -324,7 +325,9 @@ timing summaries; `python tools/package.py` writes one zip per build in the SD c
 `dist/Atomiswave_MiSTer_DV1_<date>.zip` (`_Arcade/_Atomiswave/_DV1/`, `_Arcade/cores/AtomiswaveDV1_<date>.rbf`) and,
 when `releases/` has an HDMI build, `dist/Atomiswave_MiSTer_HDMI_<date>.zip` (`_Arcade/_Atomiswave/_HDMI/`,
 `_Arcade/cores/AtomiswaveHDMI_<date>.rbf`), each named after its own core's date. Two zips, so that a CRT user never gets
-the HDMI build by accident. It checks that each set's MRAs ask for their own core, copies the prototype converter to
+the HDMI build by accident. Both zips' MRAs come from `mra/_DV1/`: in the HDMI zip only their `<rbf>` line changes, so
+the file and set names (and with them each game's settings and NVRAM) are the same in both. It stops if an MRA does not
+ask for `AtomiswaveDV1` exactly once, copies the prototype converter to
 `dist/awproto.py`, and prints the checksums for `dist/RELEASE_NOTES_<date>.md` (the DV1 build's date). `dist/` keeps
 only the latest release and is not in the repository: attach the zips and `awproto.py` to the GitHub release.
 
