@@ -20,8 +20,8 @@ ROM is on the disc as it was. Every changed place is put back as the cartridge h
 the same Sammy library code in your released games (their cartridges decrypted here; a few addresses in it adjusted),
 the rest are addresses and bit masks. The disc's program, every copied piece and the rebuilt program are checked by
 CRC, so a different disc or set is refused rather than made into a broken game. Kenju, Force Five and Premier Eleven
-then get the core's speed rewrites of their 3D strip library, as the released games' MRAs do (the same results bit for
-bit, in fewer of the core's clocks). Plain Python 3.5 or later (numpy, if present, makes it faster); under a minute a
+then get the core's speed rewrites of their 3D strip library, as the released games' MRAs do, and Force Five a faster
+lighting routine (the same results bit for bit, in fewer of the core's clocks). Plain Python 3.5 or later (numpy, if present, makes it faster); under a minute a
 game on a PC.
 """
 import io
@@ -224,6 +224,7 @@ PROTOS = {
         'prog_crc': 0x450E28DB,
         'strips': (0x8C0788B8, 0x8C11FD3C, 0x8C0A1E94),
         'fast_crc': 0x23B27AC4,
+        'light_crc': 0x839C5A1A,
         'table_from': None,
         'runs': [
             (0x0196A6, 4, '93d40b4a'),
@@ -424,6 +425,24 @@ class Sets:
         return cipher.decrypt(data, 0x100 + at, n)
 
 
+# Force Five's vertex lighting routine rewritten for the lamp set it uses (tools/aw_rom/ffive_light.py, which writes
+# these runs: the same results bit for bit in fewer of the core's clocks), as (program offset, the bytes), after the
+# strip rewrites, the result checked by CRC
+LIGHT_RUNS = {
+    'T0020M': [
+        (0x064658,
+         '58d159d012620032028b43501fc8028956d02b400900fbffebffdbffcbff862f466346654666466700e851d159fc59fd59fe9dfffdfd59f8'
+         '59f959fa8dfbfdf9136229f429f529f6147218758305e8759df08dfbe5f0edf929000c388df729f429f529f61472bcf18dfb15f7edf92900'
+         '29f429f529f61472bcf28dfb25f7edf9244029f429f529f6bcf38dfb35f7edf924408df88df98dfa9dff13621472b5f7e3ff49f449f542fc'
+         '244052fd08c808891cf029f44df029f54ef829f65ef9f4726efa207204c808892cf029f44df029f54ef829f65ef9f4726efa207202c80889'
+         '3cf029f44df029f54ef829f65ef9f4726efa207201c80789bcf029f44df029f54ef829f65ef96efa49f649f2f074fcf0def2cef69df12077'
+         'abf79bf78bf71bf70bf72bf76bf7ebf710430d8959fc59fd59fe9dfffdfd93062076830759f859f959fa8dfb7baf20779306207683072077'
+         '8360f668f9fcf9fdf9fe06d106d20b00f9ff0900d073168c490a000030a8078ce073168c6074168c000090a4'),
+        (0x05A624,
+         '5846078c'),
+    ],
+}
+
 def strip_rewrites(prog, places, runs=None):
     """the strip library's rewrites written into a program (its bytes from 0x8C010000) whose library is at places"""
     shift = [p - f for p, f in zip(places, STRIP_FROM)]
@@ -487,6 +506,11 @@ def cartridge(disc, sets):
         strip_rewrites(prog, spec['strips'])
         if crc(prog) != spec['fast_crc']:
             raise ValueError('%s: the program with the strip rewrites does not check out (CRC %08x)' % (name, crc(prog)))
+    if product in LIGHT_RUNS:
+        for off, hx in LIGHT_RUNS[product]:
+            prog[off:off + len(hx) // 2] = bytes.fromhex(hx)
+        if crc(prog) != spec['light_crc']:
+            raise ValueError('%s: the program with the lighting rewrite does not check out (CRC %08x)' % (name, crc(prog)))
     # the data ROM: the G1ROM file system to its last file
     head = disc.read(IP_LBA + FS_OFF // 2048, 64)
     if head[:16] != b'G1ROM FILESYSTEM':
