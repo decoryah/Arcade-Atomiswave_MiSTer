@@ -33,7 +33,8 @@ texture decompressors made faster (fotns_dec.py), Dolphin Blue's triangle-strip 
 Fishes and Faster Than Speed, strip_ports.py, and its lit-vertex and vertex-blend routines in all six, strip_v3.py,
 strip_v2.py) Knights of Valour's vertex lighting, colour packing and lit strip senders made faster (kov_light.py,
 kov_send.py), the Rumble Fishes' table scan and list search (rf_flag.py, rf_find.py) and Guilty Gear X ver. 1.5's
-table search (gg_find.py) and Demolish Fist's vertex step (df_adv.py).
+table search (gg_find.py), Demolish Fist's vertex step (df_adv.py), Fist of the North Star's division by 100
+(fotns_div.py) and The King of Fighters NeoWave's table search (kofnw_find.py).
 
 mkmra.py --check <MAME ROM dir> <game> <image.aw>: loads the game's .mra as Main_MiSTer would (in Python) and compares
 every byte written with an image mkgame.py made.
@@ -60,6 +61,8 @@ import dolphin_clip  # noqa: E402
 import kov_light  # noqa: E402
 import kov_send  # noqa: E402
 import fotns_dec  # noqa: E402
+import fotns_div  # noqa: E402
+import kofnw_find  # noqa: E402
 
 NAMES = {
     'anmlbskt': 'Animal Basket', 'ggisuka': 'Guilty Gear Isuka', 'kofnw': 'The King of Fighters NeoWave',
@@ -274,8 +277,16 @@ CART_PATCHES = {
     # that keep every variable in memory: 2.3 fields of CPU in one go every 11 fields or so at 115.7 MHz, so those
     # pictures took three fields or more, the intro ran 4.7 s long and its title song ended early and started again
     # (2026-12-22). Both rewritten in their own places, the same results bit for bit and 2.7 times faster in the
-    # core's clocks (fotns_dec.py)
-    'fotns': [(_at(0x100, at), words) for at, words in fotns_dec.patches()],
+    # core's clocks (fotns_dec.py). And its routine that turns hundredths into 128ths (0x8C15A722), about 1,650 calls a
+    # field, each two divisions and a remainder by 100 in the compiler's 32-step library: most of the 39% of its CPU
+    # work that the library takes. Rewritten in its place with two multiplies by the reciprocal, the same results for
+    # every input and 10.8 times fewer instructions (2026-12-28, fotns_div.py)
+    'fotns': [(_at(0x100, at), words) for at, words in fotns_dec.patches() + fotns_div.patches()],
+    # The King of Fighters NeoWave searches a table of 7,700 entries for each of the 5,300 objects it registers when
+    # it loads its attract's fights (0x8C01C310), working out every entry's address again from the index: some 300
+    # fields at three times the field's budget, this search 29% of it. Rewritten in its place, the same reads in the
+    # same order and the same registers, 13 instructions an entry instead of 18 (2026-12-28, kofnw_find.py)
+    'kofnw': [(_at(0x100, at), words) for at, words in kofnw_find.patches()],
     # Dolphin Blue sends its 3D models' triangle strips with a routine (0x8C31AB58) that takes about 100 of the
     # core's clocks a triangle: pair moves after FSCHG, and a branch waiting for T after each of six depth compares.
     # Rewritten in its place, the same results bit for bit (2026-12-22, dolphin_vtx.py). Its near-plane clipper

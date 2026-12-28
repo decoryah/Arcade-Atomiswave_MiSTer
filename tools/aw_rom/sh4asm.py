@@ -40,6 +40,7 @@ RR = {
     'cmp/eq': (0x3000, 'rm,rn'), 'cmp/hs': (0x3002, 'rm,rn'), 'cmp/ge': (0x3003, 'rm,rn'), 'cmp/hi': (0x3006, 'rm,rn'),
     'cmp/gt': (0x3007, 'rm,rn'), 'sub': (0x3008, 'rm,rn'), 'add': (0x300C, 'rm,rn'), 'subc': (0x300A, 'rm,rn'),
     'addc': (0x300E, 'rm,rn'),
+    'mul.l': (0x0007, 'rm,rn'), 'dmulu.l': (0x3005, 'rm,rn'), 'dmuls.l': (0x300D, 'rm,rn'),   # (2026-12-28)
 }
 ONE = {  # one-register forms, n at 8
     'shll': 0x4000, 'shlr': 0x4001, 'dt': 0x4010, 'cmp/pz': 0x4011, 'cmp/pl': 0x4015, 'shal': 0x4020, 'shar': 0x4021,
@@ -99,6 +100,7 @@ def _encode(op, args, pc, labels):
     if op == 'ocbi': return 0x0093 | (int(re.fullmatch('@' + R, a[0]).group(1)) << 8)
     if op == 'movt': return 0x0029 | (_reg(a[0]) << 8)
     if op == 'shld': return 0x400D | (_reg(a[1]) << 8) | (_reg(a[0]) << 4)
+    if op == 'sts' and a[0] in ('mach', 'macl'): return (0x000A if a[0] == 'mach' else 0x001A) | (_reg(a[1]) << 8)
     if op == 'nop': return 0x0009
     if op == 'sett': return 0x0018
     if op == 'clrt': return 0x0008
