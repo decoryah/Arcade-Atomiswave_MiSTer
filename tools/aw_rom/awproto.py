@@ -21,9 +21,9 @@ the same Sammy library code in your released games (their cartridges decrypted h
 the rest are addresses and bit masks. The disc's program, every copied piece and the rebuilt program are checked by
 CRC, so a different disc or set is refused rather than made into a broken game. Kenju, Force Five and Premier Eleven
 then get the core's speed rewrites of their 3D strip library, as the released games' MRAs do, Force Five a faster
-lighting routine and strip sender and Kenju a faster decoder for its packed data (the same results bit for bit, in
-fewer of the core's clocks). Plain Python 3.5 or later (numpy, if present, makes it faster); under a minute a game on
-a PC.
+lighting routine, strip sender and vertex blend and Kenju a faster decoder for its packed data (the same results bit
+for bit, in fewer of the core's clocks). Plain Python 3.5 or later (numpy, if present, makes it faster); under a
+minute a game on a PC.
 """
 import io
 import os
@@ -228,6 +228,7 @@ PROTOS = {
         'fast_crc': 0x23B27AC4,
         'light_crc': 0x839C5A1A,
         'send_crc': 0xD3343D8F,
+        'blend_crc': 0x6E5ABC51,
         'table_from': None,
         'runs': [
             (0x0196A6, 4, '93d40b4a'),
@@ -461,6 +462,24 @@ SEND_RUNS = {
     ],
 }
 
+# Force Five's vertex blend routine rewritten for the lamp set it uses (tools/aw_rom/ffive_blend.py, which writes
+# these runs: the same results bit for bit in fewer of the core's clocks), after SEND_RUNS, the result checked by CRC
+BLEND_RUNS = {
+    'T0020M': [
+        (0x024088,
+         '53601940fec8078960d0026049caffc8028b19400a8802895dd02b400900fbffebffdbffcbffb62fa62f962f862f46634667466604741945'
+         '5c6500e855db56d179fc79fd79fe9dfffdfd79f879f979fa8dfb76699f6a29495a49b8f12df0084a084a12f0004afdf96c3aa9f1a9f2a9f3'
+         '047acef1a9f4a9f5def2a9f6047aeef313628ef49ef5aef64cf829f45cf929f56cfa29f614728dfb9df035f0edf929000c388df729f429f5'
+         '29f61472bcfc8dfbc5f7edf9290029f429f529f61472bcfd8dfbd5f7edf9244029f429f529f6bcfe8dfbe5f7edf924408df88df98dfa9dff'
+         '13621472b5f733ff49f449f542f1244052f208c80889ccf029f44df029f54ef829f65ef9f4726efa207204c80889dcf029f44df029f54ef8'
+         '29f65ef9f4726efa207202c80889ecf029f44df029f54ef829f65ef9f4726efa207201c80789bcf029f44df029f54ef829f65ef96efa49f6'
+         '49f4f074fcf02ef41ef69df5abfa9bfa8bfa5bfa0bfa4bfa6bfa3bfa1043018966af09008360f668f669f66af66bf9fcf9fdf9fe05d106d2'
+         '0b00f9ffd073168c70a6078c28a8078ce073168c6074168c000090a4'),
+        (0x05A628,
+         '8840038c'),
+    ],
+}
+
 # Kenju's Huffman decoder rewritten in its place (tools/aw_rom/kj_huff.py, which writes these runs: the same bytes
 # unpacked, the bit reader's state kept in registers), after the strip rewrites, the result checked by CRC
 HUFF_RUNS = {
@@ -544,6 +563,11 @@ def cartridge(disc, sets):
             prog[off:off + len(hx) // 2] = bytes.fromhex(hx)
         if crc(prog) != spec['send_crc']:
             raise ValueError('%s: the program with the sender rewrite does not check out (CRC %08x)' % (name, crc(prog)))
+    if product in BLEND_RUNS:
+        for off, hx in BLEND_RUNS[product]:
+            prog[off:off + len(hx) // 2] = bytes.fromhex(hx)
+        if crc(prog) != spec['blend_crc']:
+            raise ValueError('%s: the program with the blend rewrite does not check out (CRC %08x)' % (name, crc(prog)))
     if product in HUFF_RUNS:
         for off, hx in HUFF_RUNS[product]:
             prog[off:off + len(hx) // 2] = bytes.fromhex(hx)
