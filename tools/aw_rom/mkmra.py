@@ -34,7 +34,8 @@ Fishes and Faster Than Speed, strip_ports.py, and its lit-vertex and vertex-blen
 strip_v2.py) Knights of Valour's vertex lighting, colour packing and lit strip senders made faster (kov_light.py,
 kov_send.py), the Rumble Fishes' table scan and list search (rf_flag.py, rf_find.py) and Guilty Gear X ver. 1.5's
 table search (gg_find.py), Demolish Fist's vertex step (df_adv.py), Fist of the North Star's division by 100
-(fotns_div.py) and The King of Fighters NeoWave's table search (kofnw_find.py).
+(fotns_div.py), The King of Fighters NeoWave's table search (kofnw_find.py) and Sega Bass Fishing Challenge's vertex
+lighting (bass_light.py).
 
 mkmra.py --check <MAME ROM dir> <game> <image.aw>: loads the game's .mra as Main_MiSTer would (in Python) and compares
 every byte written with an image mkgame.py made.
@@ -63,6 +64,7 @@ import kov_send  # noqa: E402
 import fotns_dec  # noqa: E402
 import fotns_div  # noqa: E402
 import kofnw_find  # noqa: E402
+import bass_light  # noqa: E402
 
 NAMES = {
     'anmlbskt': 'Animal Basket', 'ggisuka': 'Guilty Gear Isuka', 'kofnw': 'The King of Fighters NeoWave',
@@ -287,6 +289,12 @@ CART_PATCHES = {
     # fields at three times the field's budget, this search 29% of it. Rewritten in its place, the same reads in the
     # same order and the same registers, 13 instructions an entry instead of 18 (2026-12-28, kofnw_find.py)
     'kofnw': [(_at(0x100, at), words) for at, words in kofnw_find.patches()],
+    # Sega Bass Fishing Challenge lights every vertex of its play scenes with one routine (0x8C02FF10, most of its CPU
+    # work in play): it walks the lamp mask with a branch a lamp and works out each point lamp's 1 / distance whether
+    # the lamp reaches the vertex or not, about 325 of the core's clocks a vertex. A routine for the lamp set play uses
+    # (0x15B) in the room of two library functions the game never calls, the caller's literal pointed at it; any other
+    # set goes on to the original. The same results bit for bit, 214 clocks a vertex (2026-12-28, bass_light.py)
+    'basschal': [(_at(0x100, at), words) for at, words in bass_light.patches()],
     # Dolphin Blue sends its 3D models' triangle strips with a routine (0x8C31AB58) that takes about 100 of the
     # core's clocks a triangle: pair moves after FSCHG, and a branch waiting for T after each of six depth compares.
     # Rewritten in its place, the same results bit for bit (2026-12-22, dolphin_vtx.py). Its near-plane clipper

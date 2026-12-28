@@ -45,6 +45,7 @@ RR = {
 ONE = {  # one-register forms, n at 8
     'shll': 0x4000, 'shlr': 0x4001, 'dt': 0x4010, 'cmp/pz': 0x4011, 'cmp/pl': 0x4015, 'shal': 0x4020, 'shar': 0x4021,
     'shll2': 0x4008, 'shlr2': 0x4009, 'shll8': 0x4018, 'shlr8': 0x4019, 'shll16': 0x4028, 'shlr16': 0x4029,
+    'rotl': 0x4004, 'rotr': 0x4005, 'rotcl': 0x4024, 'rotcr': 0x4025,   # (2026-12-28)
 }
 BR8 = {'bt': 0x8900, 'bf': 0x8B00, 'bt/s': 0x8D00, 'bf/s': 0x8F00}
 IMM0 = {'tst': 0xC800, 'and': 0xC900, 'xor': 0xCA00, 'or': 0xCB00, 'cmp/eq': 0x8800}
@@ -52,7 +53,7 @@ IMM0 = {'tst': 0xC800, 'and': 0xC900, 'xor': 0xCA00, 'or': 0xCB00, 'cmp/eq': 0x8
 
 FR = r'fr(1[0-5]|[0-9])'
 FRR = {'fadd': 0xF000, 'fsub': 0xF001, 'fmul': 0xF002, 'fdiv': 0xF003, 'fcmp/eq': 0xF004, 'fcmp/gt': 0xF005}
-FONE = {'fldi0': 0xF08D, 'fldi1': 0xF09D, 'fneg': 0xF04D, 'fabs': 0xF05D, 'fsqrt': 0xF06D}
+FONE = {'fldi0': 0xF08D, 'fldi1': 0xF09D, 'fneg': 0xF04D, 'fabs': 0xF05D, 'fsqrt': 0xF06D, 'fsrra': 0xF07D}
 
 
 def _fr(s):
