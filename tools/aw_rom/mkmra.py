@@ -37,7 +37,8 @@ the Rumble Fishes' table scan and list search (rf_flag.py, rf_find.py) and Guilt
 (gg_find.py), Demolish Fist's vertex step, shape sender and vertex-and-normal routine (df_adv.py, df_send.py,
 strip_vn.py), Fist of the North Star's division by 100 (fotns_div.py), The King of Fighters NeoWave's table search
 (kofnw_find.py) and Sega Bass Fishing Challenge's and Extreme Hunting's vertex lighting and strip sender
-(bass_light.py, xh_light.py, ff_send.py).
+(bass_light.py, xh_light.py, ff_send.py), and Dirty Pigskin Football's two skinning loops and its vertex lighting
+(dp_skin.py, dp_light.py).
 
 mkmra.py --check <MAME ROM dir> <game> <image.aw>: loads the game's .mra as Main_MiSTer would (in Python) and compares
 every byte written with an image mkgame.py made.
@@ -73,6 +74,8 @@ import kofnw_find  # noqa: E402
 import bass_light  # noqa: E402
 import xh_light  # noqa: E402
 import ff_send  # noqa: E402
+import dp_skin  # noqa: E402
+import dp_light  # noqa: E402
 
 NAMES = {
     'anmlbskt': 'Animal Basket', 'ggisuka': 'Guilty Gear Isuka', 'kofnw': 'The King of Fighters NeoWave',
@@ -364,6 +367,12 @@ CART_PATCHES = {
     # little over 2 fields of work a step
     'kov7sprt': [(_at(0x100, at), words)
                  for at, words in kov_light.patches() + kov_send.patches() + _strips('kov7sprt')],
+    # Dirty Pigskin Football's play takes a little over two fields of the CPU's work a picture; its 3D module's two
+    # skinning loops (0x8C086500, 0x8C08680E) prefetch the next output line while FTRV works (dp_skin.py), and its
+    # vertex lighting (0x8C086610) is moved into a function it never calls (0x8C0845F0) and pipelined: the next
+    # vertex's square root and record prefetch while this one's dot products and powers run (dp_light.py). The same
+    # results bit for bit (2026-12-29)
+    'dirtypig': [(_at(0x100, at), words) for at, words in dp_skin.patches() + dp_light.patches()],
 }
 
 

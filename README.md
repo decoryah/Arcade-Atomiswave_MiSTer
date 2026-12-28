@@ -189,10 +189,12 @@ Known in every game for now:
 Every release is first run at 115.7 MHz on the owner's MiSTer in all 28 games (each watched for two and a half minutes or
 more), and all 28 games' MRAs load byte for byte what MAME's driver loads (`tools/aw_rom/mkmra.py --check`), but for
 the BIOS's one patched branch that keeps the settings and high scores (the BIOS otherwise wipes its backup memory at every
-start) and the cartridge patches in eleven games' MRAs: Extreme Hunting 2 (its network-board check), Sports Shooting USA
-(its calibration), Victory Furlong (network play off), and Demolish Fist, Dolphin Blue, Faster Than Speed, Fist of the
-North Star, Knights of Valour, Maximum Speed, The Rumble Fish and The Rumble Fish 2 (some of their routines rewritten to
-run faster on the core's CPU, with the same results).
+start) and the cartridge patches in eighteen games' MRAs: Extreme Hunting 2 (its network-board check), Sports Shooting
+USA (its calibration), Victory Furlong (network play off), and Demolish Fist, Dirty Pigskin Football, Dolphin Blue,
+Extreme Hunting, Faster Than Speed, Fist of the North Star, Guilty Gear X ver. 1.5, Knights of Valour, Maximum Speed,
+Ranger Mission, Sega Bass Fishing Challenge (both versions), Sports Shooting USA, The King of Fighters NeoWave, The
+Rumble Fish and The Rumble Fish 2 (some of their routines rewritten to run faster on the core's CPU, with the same
+results).
 
 ## Install
 

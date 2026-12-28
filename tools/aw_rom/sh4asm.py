@@ -68,6 +68,7 @@ def _fpu(op, a):
     if op in FRR: return FRR[op] | (_fr(a[1]) << 8) | (_fr(a[0]) << 4)
     if op in FONE: return FONE[op] | (_fr(a[0]) << 8)
     if op == 'fschg': return 0xF3FD
+    if op == 'frchg': return 0xFBFD                      # FRCHG (2026-12-29)
     if op == 'float' and a[0] == 'fpul': return 0xF02D | (_fr(a[1]) << 8)
     if op == 'ftrc' and a[1] == 'fpul': return 0xF03D | (_fr(a[0]) << 8)
     if op == 'flds' and a[1] == 'fpul': return 0xF01D | (_fr(a[0]) << 8)
