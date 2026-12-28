@@ -33,9 +33,10 @@ texture decompressors made faster (fotns_dec.py), Dolphin Blue's triangle-strip 
 Fishes and Faster Than Speed, strip_ports.py, and its lit-vertex and vertex-blend routines in all six, strip_v3.py,
 strip_v2.py) Knights of Valour's vertex lighting, colour packing and lit strip senders made faster (kov_light.py,
 kov_send.py), the Rumble Fishes' table scan and list search (rf_flag.py, rf_find.py) and Guilty Gear X ver. 1.5's
-table search (gg_find.py), Demolish Fist's vertex step and shape sender (df_adv.py, df_send.py), Fist of the North
-Star's division by 100 (fotns_div.py), The King of Fighters NeoWave's table search (kofnw_find.py) and Sega Bass
-Fishing Challenge's and Extreme Hunting's vertex lighting and strip sender (bass_light.py, xh_light.py, ff_send.py).
+table search (gg_find.py), Demolish Fist's vertex step, shape sender and vertex-and-normal routine (df_adv.py,
+df_send.py, strip_vn.py), Fist of the North Star's division by 100 (fotns_div.py), The King of Fighters NeoWave's
+table search (kofnw_find.py) and Sega Bass Fishing Challenge's and Extreme Hunting's vertex lighting and strip
+sender (bass_light.py, xh_light.py, ff_send.py).
 
 mkmra.py --check <MAME ROM dir> <game> <image.aw>: loads the game's .mra as Main_MiSTer would (in Python) and compares
 every byte written with an image mkgame.py made.
@@ -59,6 +60,7 @@ import rf_find  # noqa: E402
 import gg_find  # noqa: E402
 import df_adv  # noqa: E402
 import df_send  # noqa: E402
+import strip_vn  # noqa: E402
 import dolphin_clip  # noqa: E402
 import kov_light  # noqa: E402
 import kov_send  # noqa: E402
@@ -322,7 +324,7 @@ CART_PATCHES = {
     # faster in the core's clocks; and its routine that blends weighted vertices into records (2026-12-27,
     # strip_v2.py): 1.17 times faster, a loop for each of its modes, two of them in the clipper's unreached tail
     'demofist': [(_at(0x100, at), words) for at, words in _strips('demofist') + df_adv.patches('demofist')
-                 + df_send.patches('demofist')],
+                 + df_send.patches('demofist') + strip_vn.patches('demofist')],
     'maxspeed': [(_at(0x100, at), words) for at, words in _strips('maxspeed')],
     'rumblef': [(_at(0x100, at), words) for at, words in _strips('rumblef') + _rf('rumblef')],
     'rumblef2': [(_at(0x100, at), words) for at, words in _strips('rumblef2') + _rf('rumblef2')],
@@ -331,7 +333,9 @@ CART_PATCHES = {
     # about 3,300 times a field: its usual mode first, without the chain of compares and taken branches (2026-12-28,
     # df_adv.py); and its shape sender (0x8C11A3B8), a ninth of its work, which tests each triangle's facing and
     # sends the facing runs: each edge's subtractions done once, the next vertex fetched a triangle ahead, the FPU
-    # operations spread among the loads, the same words sent (2026-12-28, df_send.py)
+    # operations spread among the loads, the same words sent (2026-12-28, df_send.py); and the strip library's routine
+    # that takes vertices with normals to screen space (0x8C11CBCC), the division beside the multiplies, the loads, stores
+    # and sends in the FTRVs' shadows: 1.32 times faster in the core's clocks (2026-12-28, strip_vn.py)
     # Guilty Gear X ver. 1.5 searches a table of 68-byte entries for an id one entry at a time, 13 instructions an
     # entry (0x8C0D9082): 56% of its CPU work in its attract's heaviest stretch. Rewritten in its place, the same
     # results and registers, 6 instructions an entry (2026-12-28, gg_find.py)
