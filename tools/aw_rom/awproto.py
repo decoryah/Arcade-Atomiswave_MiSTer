@@ -20,9 +20,10 @@ ROM is on the disc as it was. Every changed place is put back as the cartridge h
 the same Sammy library code in your released games (their cartridges decrypted here; a few addresses in it adjusted),
 the rest are addresses and bit masks. The disc's program, every copied piece and the rebuilt program are checked by
 CRC, so a different disc or set is refused rather than made into a broken game. Kenju, Force Five and Premier Eleven
-then get the core's speed rewrites of their 3D strip library, as the released games' MRAs do, and Force Five a faster
-lighting routine and strip sender (the same results bit for bit, in fewer of the core's clocks). Plain Python 3.5 or
-later (numpy, if present, makes it faster); under a minute a game on a PC.
+then get the core's speed rewrites of their 3D strip library, as the released games' MRAs do, Force Five a faster
+lighting routine and strip sender and Kenju a faster decoder for its packed data (the same results bit for bit, in
+fewer of the core's clocks). Plain Python 3.5 or later (numpy, if present, makes it faster); under a minute a game on
+a PC.
 """
 import io
 import os
@@ -188,6 +189,7 @@ PROTOS = {
         'prog_crc': 0xD9AB1B62,
         'strips': (0x8C107238, 0x8C17FE5C, 0x8C123770),
         'fast_crc': 0x72378092,
+        'huff_crc': 0x7BBEC051,
         'table_from': None,
         'runs': [
             (0x04FF40, 2, [('salmankt', 0x79BB0, 0xD32D4554, ()), ('demofist', 0x8DD54, 0xD32D4554, ()), ('anmlbskt', 0xEBF8, 0xD32D4554, ()), ('blokpong', 0x9294, 0xD32D4554, ())]),
@@ -459,6 +461,16 @@ SEND_RUNS = {
     ],
 }
 
+# Kenju's Huffman decoder rewritten in its place (tools/aw_rom/kj_huff.py, which writes these runs: the same bytes
+# unpacked, the bit reader's state kept in registers), after the strip rewrites, the result checked by CRC
+HUFF_RUNS = {
+    'T0019M': [
+        (0x055482,
+         '862f962fa62fb62f224f19d36369436bd4bf52230365726220733d42017101e41844239816da98290f8953604330088b1041128908400042'
+         '008b8c30ae004330f689002b1049f08f017bff711117264ff66bf66af6690b00f668626308e1346232262c6332272842e4af1842fc07')
+    ],
+}
+
 def strip_rewrites(prog, places, runs=None):
     """the strip library's rewrites written into a program (its bytes from 0x8C010000) whose library is at places"""
     shift = [p - f for p, f in zip(places, STRIP_FROM)]
@@ -532,6 +544,11 @@ def cartridge(disc, sets):
             prog[off:off + len(hx) // 2] = bytes.fromhex(hx)
         if crc(prog) != spec['send_crc']:
             raise ValueError('%s: the program with the sender rewrite does not check out (CRC %08x)' % (name, crc(prog)))
+    if product in HUFF_RUNS:
+        for off, hx in HUFF_RUNS[product]:
+            prog[off:off + len(hx) // 2] = bytes.fromhex(hx)
+        if crc(prog) != spec['huff_crc']:
+            raise ValueError('%s: the program with the decoder rewrite does not check out (CRC %08x)' % (name, crc(prog)))
     # the data ROM: the G1ROM file system to its last file
     head = disc.read(IP_LBA + FS_OFF // 2048, 64)
     if head[:16] != b'G1ROM FILESYSTEM':
