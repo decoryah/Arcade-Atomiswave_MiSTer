@@ -79,6 +79,8 @@ def _fpu(op, a):
     if op == 'ftrv' and a[0] == 'xmtrx':  # FTRV XMTRX,FVn (2026-12-27)
         return 0xF1FD | (int(re.fullmatch(r'fv(0|4|8|12)', a[1]).group(1)) // 4 << 10)
     if op == 'lds' and a[1] == 'fpul': return 0x405A | (_reg(a[0]) << 8)
+    if op == 'fsca' and a[0] == 'fpul':   # FSCA FPUL,DRn: sin to FR(n), cos to FR(n+1) (2026-12-28)
+        return 0xF0FD | (int(re.fullmatch(r'dr(0|2|4|6|8|10|12|14)', a[1]).group(1)) << 8)
     if op == 'sts' and a[0] == 'fpul': return 0x005A | (_reg(a[1]) << 8)
     if op == 'fmov' and re.fullmatch(FR, a[0]) and re.fullmatch(FR, a[1]): return 0xF00C | (_fr(a[1]) << 8) | (_fr(a[0]) << 4)
     if op == 'fmov.s':
