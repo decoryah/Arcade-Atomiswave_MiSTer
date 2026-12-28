@@ -48,8 +48,9 @@ set_global_assignment -name ECO_OPTIMIZE_TIMING ON
 set_global_assignment -name PERIPHERY_TO_CORE_PLACEMENT_AND_ROUTING_OPTIMIZATION ON
 set_global_assignment -name PHYSICAL_SYNTHESIS_ASYNCHRONOUS_SIGNAL_PIPELINING ON
 set_global_assignment -name ALM_REGISTER_PACKING_EFFORT MEDIUM
-# the release's placement (the core fills 93% of the logic: another seed is first run at 115.7 MHz on a MiSTer)
-set_global_assignment -name SEED 2
+# the release's placement (the core fills 89-94% of the logic: another seed is first run at 115.7 MHz on a MiSTer): the
+# release 20261229's DV1 build is seed 1, its HDMI build seed 16 (with the three lines below the other way round)
+set_global_assignment -name SEED 1
 
 
 

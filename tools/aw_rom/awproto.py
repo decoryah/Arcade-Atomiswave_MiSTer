@@ -2,7 +2,7 @@
 """awproto.py: four unreleased Atomiswave games for the MiSTer Atomiswave core, rebuilt from their Dreamcast ports
 and your own MAME ROM sets. No game data is in this file.
 
-    python awproto.py <your MAME ROM folder> <disc> [<disc> ...] [-o Atomiswave_prototypes.zip]
+    python awproto.py <your MAME ROM folder> <disc> [<disc> ...] [-o Atomiswave_prototypes.zip] [--hdmi | --both]
 
   <your MAME ROM folder>  your own MAME 0.289 Atomiswave sets. It reads salmankt.zip and demofist.zip (Salaryman
                           Kintaro, Demolish Fist), and for Force Five also fotns.zip, ggisuka.zip or ggx15.zip (Fist
@@ -10,10 +10,12 @@ and your own MAME ROM sets. No game data is in this file.
                           games can stand in (it says which).
   <disc>                  a Dreamcast port's GD-ROM image: its .gdi file with the track files beside it (.bin or .iso),
                           or a folder holding one. Kenju, Force Five, Premier Eleven and Miracle Stadium.
+  --hdmi                  the MRAs for the core's HDMI build (in _HDMI/, starting AtomiswaveHDMI) instead of the DV1
+                          build's; --both: for both builds. The cartridges are the same for both.
 
 It writes one zip laid out like the MiSTer's SD card: unzip it over the card's root, beside the core's release.
   games/mame/<set>.zip                         the cartridge (128 MB, encrypted as a real one)
-  _Arcade/_Atomiswave/_DV1/<game> (prototype).mra
+  _Arcade/_Atomiswave/_DV1/<game> (prototype).mra   (_HDMI/ with --hdmi, both folders with --both)
 
 How: each port's program is its cartridge's program with the porter's changes for the Dreamcast; the cartridge's data
 ROM is on the disc as it was. Every changed place is put back as the cartridge had it: the original code comes from
@@ -332,7 +334,8 @@ KEY = 0x45                  # the key the rebuilt cartridges are encrypted with 
 CART = 0x8000000            # 128 MB
 IP_LBA = 45000              # the high-density area: IP.BIN, then the ISO 9660 file system
 FS_OFF = 0x96000            # the data ROM (G1ROM FILESYSTEM) in that area: the cartridge's from 16 MB
-MRA_DIR = '_Arcade/_Atomiswave/_DV1/'
+BUILDS = {'DV1': '_Arcade/_Atomiswave/_DV1/', 'HDMI': '_Arcade/_Atomiswave/_HDMI/'}   # the core's two builds: <rbf> name
+                                                                                     # AtomiswaveDV1 / AtomiswaveHDMI
 BIOS = ('bios0.ic23', 0x719B2B0B)
 BIOS_PATCH = (0x7B0, b'\x09\x00')     # as every MRA of the core (tools/aw_rom/mkmra.py)
 
@@ -619,12 +622,12 @@ def cartridge(disc, sets):
     return product, bytes(enc)
 
 
-def mra(product, parts):
+def mra(product, parts, build='DV1'):
     setname, name, maker, title, buttons = META[product]
     hdr = struct.pack('<4I', 0x31475741, KEY, CART, 0) + setname.encode().ljust(32, b'\0')
     hx = lambda b: ' '.join('%02X' % v for v in b)
     L = ['<misterromdescription>', '  <name>%s</name>' % name, '  <setname>%s</setname>' % setname,
-         '  <rbf>AtomiswaveDV1</rbf>', '  <mameversion>0289</mameversion>', '  <buttons %s/>' % buttons,
+         '  <rbf>Atomiswave%s</rbf>' % build, '  <mameversion>0289</mameversion>', '  <buttons %s/>' % buttons,
          '  <!-- made by awproto.py from the Dreamcast port and your own ROM sets: the BIOS (awbios.zip) and the',
          '       rebuilt cartridge (%s.zip) into DDR3, then the header, which starts the machine -->' % setname,
          '  <rom index="2" zip="awbios.zip|rumblef.zip" md5="none" address="0x24020000">',
@@ -666,6 +669,11 @@ def discs(args):
 def main():
     args = sys.argv[1:]
     out = 'Atomiswave_prototypes.zip'
+    builds = ['DV1']
+    for flag, b in (('--hdmi', ['HDMI']), ('--both', ['DV1', 'HDMI'])):
+        if flag in args:
+            builds = b
+            args.remove(flag)
     if '-o' in args:
         i = args.index('-o')
         out = args[i + 1]
@@ -696,7 +704,8 @@ def main():
                     parts.append((pn, crc(b)))
             del enc
             outz.writestr(entry('games/mame/%s.zip' % setname), buf.getvalue(), zipfile.ZIP_STORED)
-            outz.writestr(entry(MRA_DIR + name + '.mra'), mra(product, parts), zipfile.ZIP_DEFLATED)
+            for b in builds:
+                outz.writestr(entry(BUILDS[b] + name + '.mra'), mra(product, parts, b), zipfile.ZIP_DEFLATED)
             made.add(product)
             print('%s: %s' % (gdi, name))
     if not made:

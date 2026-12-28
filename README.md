@@ -2,10 +2,10 @@
 
 > **Work in progress.** This is an early release of a core that is still being developed: 28 games play, nine of them
 > with known faults (below). Four unreleased prototypes play too, built by a converter
-> from their Dreamcast ports and your own sets (below). **Only direct video (DV1) and the analogue output
-> to a 15 kHz CRT are supported at this point**: the core puts out 480i or 240p at 15 kHz and has no HDMI scaler. An
-> HDMI build is planned for later, for HDMI displays only, in a zip of its own. **An SDRAM module is needed** since
-> release 20261213 (any size).
+> from their Dreamcast ports and your own sets (below). **Two builds, each in a zip of its own:** the DV1 build for
+> direct video (DV1) and the analogue output (480i or 240p at 15 kHz for a CRT, or 480p at 31 kHz for VGA monitors and
+> scalers), and, since release 20261229, the HDMI build for HDMI displays only (480p through MiSTer's scaler; Install,
+> below). **An SDRAM module is needed** since release 20261213 (any size).
 
 **Requires an SDRAM module** (any of MiSTer's sizes), since release 20261213: the sound chip's memory is in it. The
 earlier releases needed none.
@@ -137,12 +137,17 @@ To build them, on a PC with Python 3.5 or later (under a minute a game):
 python awproto.py <your MAME 0.289 ROM folder> <disc> [<disc> ...] -o Atomiswave_prototypes.zip
 ```
 
+For the HDMI build add `--hdmi` (its MRAs in `_HDMI/`), or `--both` with both builds on the SD card. The cartridges are
+the same for both. Built with an older `awproto.py`? Build them again with this release's: Force Five, Kenju and Premier
+Eleven get faster code (release 20261229), and its MRAs ask for the new cartridges.
+
 * `awproto.py` comes with the release, beside the core's zip, and is in this repository as `tools/aw_rom/awproto.py`.
 * A disc is a GD-ROM image: its `.gdi` file with the track files beside it, or a folder that holds one. A disc in a CHD
   can be turned into a `.gdi` with MAME's `chdman extractcd`.
 * Unzip `Atomiswave_prototypes.zip` over the root of the SD card. It holds:
   * `games/mame/<set>.zip`, the cartridge (128 MB, encrypted like a real one);
-  * `_Arcade/_Atomiswave/_DV1/<game> (prototype).mra`, in the main folder with the other games.
+  * `_Arcade/_Atomiswave/_DV1/<game> (prototype).mra`, in the main folder with the other games (`_HDMI/` with
+    `--hdmi`, both with `--both`).
 * Each game also needs `awbios.zip` in `games/mame/`, as every Atomiswave game does.
 * Premier Eleven's first start sets up its tournament data (about 100 seconds), then says that no modem was found and
   plays.
@@ -159,7 +164,8 @@ python awproto.py <your MAME 0.289 ROM folder> <disc> [<disc> ...] -o Atomiswave
 ## Status
 
 **Tested on a real MiSTer** by the repository owner (a MiSTer Multisystem 2, a 15 kHz CRT): the games' states above are
-from those tests, in 480i and (on a MiSTercade) 240p, at the 115.7 MHz CPU clock. **Works** means works perfectly as far as tested; otherwise
+from those tests, in 480i and (on a MiSTercade) 240p, at the 115.7 MHz CPU clock, and since release 20261229 in 480p
+too. The HDMI build is run in every game at 115.7 MHz on the same MiSTer before a release. **Works** means works perfectly as far as tested; otherwise
 the state names what is wrong:
 
 | Game | What is wrong |
@@ -209,10 +215,11 @@ results).
 2. Your MAME 0.289 romsets in `/media/fat/games/mame/`: `awbios.zip` and the games' zips (merged or split sets).
 3. Connect the MiSTer by direct video (`direct_video=1` in `MiSTer.ini`, to a 15 kHz-capable display or a scaler such as a
    RetroTINK) or by the analogue output of an I/O board to a 15 kHz CRT. For this core only: `direct_video=1` in a
-   `[AtomiswaveDV1]` section of `MiSTer.ini` (the core's name since 2026-12-27).
+   `[AtomiswaveDV1]` section of `MiSTer.ini` (the core's name since 2026-12-27). For 480p at 31 kHz (a VGA monitor, a
+   scaler, a 31 kHz arcade monitor), set the OSD's **Scan rate** to 31 kHz (OSD, below).
 4. Start a game from the Arcade menu.
 
-**The HDMI build** (in the releases that have it) comes as a zip of its own, `Atomiswave_MiSTer_HDMI_<date>.zip`: the
+**The HDMI build** (since release 20261229) comes as a zip of its own, `Atomiswave_MiSTer_HDMI_<date>.zip`: the
 core `_Arcade/cores/AtomiswaveHDMI_<date>.rbf` and the same games' MRAs in `_Arcade/_Atomiswave/_HDMI/` (`mra/_DV1/`'s,
 asking for `AtomiswaveHDMI` in their `<rbf>` line: the repository has only the one set). **It is for HDMI
 displays only.** It always puts out 480p through MiSTer's scaler on HDMI, at whatever HDMI mode `MiSTer.ini` sets
@@ -265,6 +272,10 @@ Service.
 
 ## OSD
 
+The DV1 build's menu; the HDMI build's is the same but begins with **Aspect ratio** (Original, Full Screen or MiSTer's
+two custom ratios) and **Scale** (Normal or the integer scalings) and has no Scan rate, Video or 480i lines (it is
+always 480p). Both builds keep each game's settings in the same file.
+
 * **Scan rate**: 15 kHz (the default) or 31 kHz. Choosing 31 kHz first shows a warning: 31 kHz is for VGA monitors,
   scalers (RetroTINK 4K, OSSC) and 31 kHz arcade monitors; a 15 kHz-only CRT shows no picture, and some older ones can
   be damaged. **Switch to 31 kHz** then switches, and the switch is kept only if the OSD is opened within 15 seconds (a
@@ -296,20 +307,21 @@ Service.
 The SH-4 on a clock of its own: 73.6 MHz (810 MHz / 11; what timing analysis signs off), 90, 101.25 or 115.7 MHz (810 MHz /
 9, 8 or 7), set while the machine is held in reset. The rest of the machine at 81 MHz. The video: 640 pixels a line at 13.5
 MHz, NTSC line timing (858 samples, 15.73 kHz): 480i at 59.94 fields a second, or 240p at 60.05 Hz (each line the average of
-the game's two). The Atomiswave draws 640 x 480 progressive frames for its own 31 kHz output; the core shows them as 480i or
-240p.
+the game's two), or 480p at 27 MHz (858 samples a line, 31.47 kHz, 525 lines: 59.94 frames a second). The Atomiswave
+draws 640 x 480 progressive frames for its own 31 kHz output; the core shows them as 480i, 240p or 480p.
 
 ## Build
 
 Quartus Prime Lite 17.0.2 (MiSTer's toolchain): open `Atomiswave.qpf` or `quartus_sh --flow compile Atomiswave`. The
-release is the DV1 build (`MISTER_DEBUG_NOHDMI`, set in `Atomiswave.qsf`) with the sound RAM in the SDRAM module
+qsf as it is makes the DV1 build (`MISTER_DEBUG_NOHDMI`, set in `Atomiswave.qsf`) with the sound RAM in the SDRAM module
 (`AW_SND_SDRAM`, set there too; without it the sound RAM is in DDR3, no module is needed and the core is about 1,000
 ALMs larger) and the AICA's effect DSP (`AW_DSP`, reverb and echo: `rtl/aica_dsp.sv`, after skmp's caique), in the
 releases since 20261224; it needs `AW_SND_SDRAM` (with the sound RAM in DDR3 its reads fall behind and it skips samples). The
-core fills 92 to 95% of the FPGA's logic (the release 20261224: 93%), so the
-fitter's seed matters: the release's seed is the one in the qsf (`Atomiswave.sdc` tells the fitter the clocks are a
-little tighter than they are), and a new placement is first tried at 115.7 MHz on a MiSTer (`tools/board/`) before it is
-released. The MRAs are written by `python tools/aw_rom/mkmra.py mra` from the set tables of `tools/aw_rom/mkgame.py`
+HDMI build has the `MISTER_DEBUG_NOHDMI` line commented out and the two lines below it (`AW_HDMI_ONLY`,
+`AW_NO_SHADOWMASK`) in. The core fills 89 to 95% of the FPGA's logic (the release 20261229: the DV1 build 89%, the HDMI
+build 94%), so the fitter's seed matters: the release's seeds are named in the qsf (`Atomiswave.sdc` tells the fitter the
+clocks are a little tighter than they are), and a new placement is first tried at 115.7 MHz on a MiSTer (`tools/board/`)
+before it is released. The MRAs are written by `python tools/aw_rom/mkmra.py mra` from the set tables of `tools/aw_rom/mkgame.py`
 (taken from MAME 0.289's `src/mame/sega/dc_atomiswave.cpp`).
 
 ## Simulation (Verilator 5 in WSL)
@@ -323,7 +335,7 @@ core, `architecture.md`, `workload.md` and `other_games.md`.
 
 ## Release
 
-`python tools/release.py <build dir or RBF> <YYYYMMDDx>` copies a finished build into `releases/` with its fitter and
+`python tools/release.py <build dir or RBF> <YYYYMMDDx> [--hdmi]` copies a finished build into `releases/` with its fitter and
 timing summaries; `python tools/package.py` writes one zip per build in the SD card structure (no ROMs):
 `dist/Atomiswave_MiSTer_DV1_<date>.zip` (`_Arcade/_Atomiswave/_DV1/`, `_Arcade/cores/AtomiswaveDV1_<date>.rbf`) and,
 when `releases/` has an HDMI build, `dist/Atomiswave_MiSTer_HDMI_<date>.zip` (`_Arcade/_Atomiswave/_HDMI/`,
