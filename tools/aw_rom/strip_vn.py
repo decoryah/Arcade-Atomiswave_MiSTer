@@ -16,7 +16,8 @@ the core's single FPU busy: the division starts as the first FTRV's results come
 beside it, the second FTRV starts as it ends, the next vertex's loads, the stores and the sends go in the FTRVs'
 shadows, and the last addition of a vertex runs beside the next vertex's loads; the compare with 1.0 waits for no
 result. The same operations on the same operands in the same order, the same stores at the same addresses, the same
-OCBIs and PREFs in the same order. It reads one vertex past the last (28 bytes, discarded; main RAM, mirrored at its
+OCBIs and PREFs in the same order: 66 clocks a vertex on the same call (55,184 clocks for it where the game takes
+72,615, 1.32 times faster). It reads one vertex past the last (28 bytes, discarded; main RAM, mirrored at its
 end) and starts the first FTRV on it. Its registers after a call are the game's but fr0-fr11; the stack words below
 SP the game's. Checked in work/exp/dfq/vntest.py (the interpreter of work/exp/v3 with the chip's FTRV): random calls,
 special values among them, the same transfers, OCBIs, RAM and registers; Flycast, the game's attract play with and
