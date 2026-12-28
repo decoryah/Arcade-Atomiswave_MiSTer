@@ -21,6 +21,10 @@ It leaves every register as the original does (r0 the output's end, r1 0, r2 and
 original's end loads them, r8-r14, FPUL, fr0-fr15, FPSCR, T = 1) and the totals at 0x8C11FD3C and 0x8C11FD38. It
 writes eight more words below the stack pointer than the original (r13, r14, DR12, DR14), where nothing is kept.
 A strip of fewer than three vertices, which would loop four thousand million times in the original, is not kept.
+
+The same sender, the same bytes but for its two totals' addresses, is in Sega Bass Fishing Challenge (both versions,
+0x8C02F578, 9% of its CPU work in its attract and a fourth in play) and Extreme Hunting (0x8C0301AC, 1-5%): GAMES
+gives each one's place, caller and totals, patches(game) the rewrite for it.
 """
 import os
 import struct
@@ -33,6 +37,16 @@ AT = 0x8C079EB0                         # the original, rewritten in its place
 ROOM_END = 0x8C07A02C                   # its literal pool's end; nothing outside reads inside it
 ORIG_CRC = 0xBD2545D4                   # CRC-32 of 0x8C079EB0-0x8C07A02B as the game loads it (checked by the test)
 CALL_LIT = 0x8C06A424                   # the caller's literal word (0x8C079EB0)
+CNT = (0x8C11FD3C, 0x8C11FD38)          # the totals (the strips' vertices, then their counts)
+
+# each game's sender: its place, the CRC-32 of its room as the game loads it, the caller's literal word, its totals
+GAMES = {
+    'ffivep': (AT, ORIG_CRC, CALL_LIT, CNT),
+    'basschal': (0x8C02F578, 0x5AC14593, 0x8C01E1F8, (0x8C1CF440, 0x8C1CF43C)),
+    'basschalo': (0x8C02F578, 0x9E9F9E2B, 0x8C01E1F8, (0x8C1CD740, 0x8C1CD73C)),
+    'xtrmhunt': (0x8C0301AC, 0x2CB12C72, 0x8C01D48C, (0x8C1EADB4, 0x8C1EADB0)),
+}
+ROOM = ROOM_END - AT                    # 0x17C bytes in each
 
 SRC = """
 entry:
@@ -191,18 +205,29 @@ l_cnt1: .long 0x8C11FD38
 """
 
 
-def patches(src=SRC):
+def game_src(game, src=SRC):
+    """the source with the game's totals"""
+    cnt = GAMES[game][3]
+    for name, old, new in zip(('l_cnt0', 'l_cnt1'), CNT, cnt):
+        a, b = '%s: .long 0x%08X' % (name, old), '%s: .long 0x%08X' % (name, new)
+        assert src.count(a) == 1, a
+        src = src.replace(a, b)
+    return src
+
+
+def patches(game='ffivep', src=SRC):
     """[(RAM address, words)]: the routine in its place, the rest of its old room as NOPs"""
-    w = sh4asm.assemble(src, AT)
-    room = (ROOM_END - AT) // 2
+    at = GAMES[game][0]
+    w = sh4asm.assemble(game_src(game, src), at)
+    room = ROOM // 2
     if len(w) > room:
         raise ValueError('%d words, the room has %d' % (len(w), room))
-    return [(AT, w + [0x0009] * (room - len(w)))]
+    return [(at, w + [0x0009] * (room - len(w)))]
 
 
 def awproto_runs(src=SRC):
     """the patches as awproto.py's runs: (program offset from 0x8C010000, the bytes in hex)"""
-    return [(at - 0x8C010000, b''.join(struct.pack('<H', x) for x in w).hex()) for at, w in patches(src)]
+    return [(at - 0x8C010000, b''.join(struct.pack('<H', x) for x in w).hex()) for at, w in patches('ffivep', src)]
 
 
 if __name__ == '__main__':

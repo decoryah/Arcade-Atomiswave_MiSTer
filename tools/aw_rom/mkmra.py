@@ -35,7 +35,7 @@ strip_v2.py) Knights of Valour's vertex lighting, colour packing and lit strip s
 kov_send.py), the Rumble Fishes' table scan and list search (rf_flag.py, rf_find.py) and Guilty Gear X ver. 1.5's
 table search (gg_find.py), Demolish Fist's vertex step and shape sender (df_adv.py, df_send.py), Fist of the North
 Star's division by 100 (fotns_div.py), The King of Fighters NeoWave's table search (kofnw_find.py) and Sega Bass
-Fishing Challenge's and Extreme Hunting's vertex lighting (bass_light.py, xh_light.py).
+Fishing Challenge's and Extreme Hunting's vertex lighting and strip sender (bass_light.py, xh_light.py, ff_send.py).
 
 mkmra.py --check <MAME ROM dir> <game> <image.aw>: loads the game's .mra as Main_MiSTer would (in Python) and compares
 every byte written with an image mkgame.py made.
@@ -67,6 +67,7 @@ import fotns_div  # noqa: E402
 import kofnw_find  # noqa: E402
 import bass_light  # noqa: E402
 import xh_light  # noqa: E402
+import ff_send  # noqa: E402
 
 NAMES = {
     'anmlbskt': 'Animal Basket', 'ggisuka': 'Guilty Gear Isuka', 'kofnw': 'The King of Fighters NeoWave',
@@ -295,13 +296,19 @@ CART_PATCHES = {
     # work in play): it walks the lamp mask with a branch a lamp and works out each point lamp's 1 / distance whether
     # the lamp reaches the vertex or not, about 325 of the core's clocks a vertex. A routine for the lamp set play uses
     # (0x15B) in the room of two library functions the game never calls, the caller's literal pointed at it; any other
-    # set goes on to the original. The same results bit for bit, 214 clocks a vertex (2026-12-28, bass_light.py)
-    'basschal': [(_at(0x100, at), words) for at, words in bass_light.patches()],
+    # set goes on to the original. The same results bit for bit, 214 clocks a vertex (2026-12-28, bass_light.py).
+    # And its strip sender (0x8C02F578), a tenth to a fourth of its CPU work: the Force Five prototype's, the same
+    # bytes but for its totals' addresses, rewritten in its place the same way (2026-12-28, ff_send.py): each vertex's
+    # additions spread among its store-queue stores, the next one fetched ahead, the same words sent, 1.25 times faster
+    'basschal': [(_at(0x100, at), words) for at, words in bass_light.patches() + ff_send.patches('basschal')],
+    # The first version, the same strip sender (its totals elsewhere)
+    'basschalo': [(_at(0x100, at), words) for at, words in ff_send.patches('basschalo')],
     # Extreme Hunting lights its vertices with the same routine (0x8C030B44, its own lamp table), the biggest piece of
     # its CPU work in play, where the lamps are three point lamps (0x1DB). A routine for that set in the room of a
     # debug function the game never calls, the caller's literal pointed at it; any other set goes on to the original.
-    # The same results bit for bit (2026-12-28, xh_light.py)
-    'xtrmhunt': [(_at(0x100, at), words) for at, words in xh_light.patches()],
+    # The same results bit for bit (2026-12-28, xh_light.py). And the same strip sender as Sega Bass Fishing
+    # Challenge's (0x8C0301AC), the same way (2026-12-28, ff_send.py)
+    'xtrmhunt': [(_at(0x100, at), words) for at, words in xh_light.patches() + ff_send.patches('xtrmhunt')],
     # Dolphin Blue sends its 3D models' triangle strips with a routine (0x8C31AB58) that takes about 100 of the
     # core's clocks a triangle: pair moves after FSCHG, and a branch waiting for T after each of six depth compares.
     # Rewritten in its place, the same results bit for bit (2026-12-22, dolphin_vtx.py). Its near-plane clipper
