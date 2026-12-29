@@ -272,17 +272,51 @@ Service.
 
 ## OSD
 
-The DV1 build's menu; the HDMI build's is the same but begins with **Aspect ratio** (Original, Full Screen or MiSTer's
-two custom ratios) and **Scale** (Normal or the integer scalings) and has no Scan rate, Video or 480i lines (it is
-always 480p). Both builds keep each game's settings in the same file.
+The two builds' menus differ only in their first lines, the video lines: the DV1 build's video mode, the HDMI build's
+scaler. The rest is the same in both. Each game keeps its settings in one file that both builds share, so a line that
+one build doesn't have keeps its setting for the other.
+
+| DV1 build | HDMI build |
+|---|---|
+| **Scan rate** | **Aspect ratio** |
+| **Video** | **Scale** |
+| **480i fields** | |
+| **480i flicker filter** | |
+| Flip screen | Flip screen |
+| Elastic vblank | Elastic vblank |
+| CPU clock (overclock) | CPU clock (overclock) |
+| Autosave NVRAM, Save NVRAM | Autosave NVRAM, Save NVRAM |
+| Service menu | Service menu |
+| Crosshair, P1 stick, P2 stick, Mouse aims (in the games that use them) | the same |
+| Reset | Reset |
+
+### Only in the DV1 build
 
 * **Scan rate**: 15 kHz (the default) or 31 kHz. Choosing 31 kHz first shows a warning: 31 kHz is for VGA monitors,
   scalers (RetroTINK 4K, OSSC) and 31 kHz arcade monitors; a 15 kHz-only CRT shows no picture, and some older ones can
   be damaged. **Switch to 31 kHz** then switches, and the switch is kept only if the OSD is opened within 15 seconds (a
   countdown shows); otherwise the core goes back to 15 kHz by itself. Closing the OSD without switching leaves it at
   15 kHz. A game whose settings were saved at 31 kHz starts at 31 kHz.
-* **Video**: at 15 kHz, 480i (the default) or 240p; at 31 kHz, 480p (greyed out: the only one). **480i fields** (normal
-  or swapped) and **480i flicker filter** (the games' own vertical filter), greyed out unless 480i.
+* **Video**: at 15 kHz, 480i (the default) or 240p; at 31 kHz, 480p (greyed out: the only one).
+* **480i fields** (normal or swapped) and **480i flicker filter** (the games' own vertical filter): greyed out unless
+  480i.
+
+### Only in the HDMI build
+
+The HDMI build is always 480p, so it has none of the lines above.
+
+* **Aspect ratio**: Original (4:3), Full Screen, or MiSTer's two custom ratios (`custom_aspect_ratio_1` and `_2` in
+  `MiSTer.ini`).
+* **Scale**: Normal, V-Integer, HV-Integer, Narrower HV-Integer or HV-Integer+.
+
+### In both builds
+
+* **Flip screen**: the picture turned 180 degrees (the upright games, by how the display is turned).
+* **Elastic vblank** (Auto, On or Off, kept per game): on, the vertical
+  blank interrupt waits while the game is still sending its scene, so a game whose scene takes a little longer than a
+  field draws more pictures a second. Auto has it on in every game but Metal Slug 6, Dirty Pigskin Football and NeoGeo
+  Battle Coliseum, which run slower or stutter with it, and Extreme Hunting, whose gun does not work with it (their
+  MRAs say so); On and Off try a game the other way.
 * **CPU clock (overclock)**, a page of its own: **Clock** 73.6 MHz (No OC, safe: the default), 90 MHz (Min OC), 101 MHz
   (Avg OC) or 115.7 MHz (Max OC), kept per game; **Reset to apply**. Above 73.6 MHz the CPU runs faster than the FPGA
   design is verified for: games may hang, restart or show glitches, and then the clock is lowered for that game.
@@ -291,16 +325,12 @@ always 480p). Both builds keep each game's settings in the same file.
   the FPGA's way into memory stuck, and every core then stops at the BIOS's "MAIN MEMORY ERROR" until a power cycle.
 * **Autosave NVRAM**, **Save NVRAM**: the backup memory (settings, high scores, bookkeeping) to the SD card, as
   `config/nvram/<game>.nvm`; with Autosave on it is saved when the OSD is opened.
-* **Service menu**, **Reset**.
-* **Flip screen**: the picture turned 180 degrees (the upright games, by how the display is turned).
-* **Elastic vblank** (Auto, On or Off, kept per game): on, the vertical
-  blank interrupt waits while the game is still sending its scene, so a game whose scene takes a little longer than a
-  field draws more pictures a second. Auto has it on in every game but Metal Slug 6, Dirty Pigskin Football and NeoGeo
-  Battle Coliseum, which run slower or stutter with it, and Extreme Hunting, whose gun does not work with it (their
-  MRAs say so); On and Off try a game the other way.
-* In the gun games: **Crosshair** (off, P1, P2 or both: a red and a green cross where the guns aim). In the gun games
-  and Block Pong-Pong: **P1 stick** and **P2 stick** (Auto, Aim: the stick's position is the place on the screen, or
-  D-pad: the stick moves the aim) and **Mouse aims** (P1, P2 or off).
+* **Service menu**: the board's test menu (game and coin settings, input tests, bookkeeping).
+* In the gun games: **Crosshair** (off, P1, P2 or both: a red and a green cross where the guns aim). In the gun games,
+  Block Pong-Pong and Victory Furlong: **P1 stick** and **P2 stick** (Auto, Aim: the stick's position is the place on
+  the screen, or D-pad: the stick moves the aim). In those and Sega Bass Fishing Challenge: **Mouse aims** (P1, P2 or
+  off).
+* **Reset**.
 
 ## Timing
 
