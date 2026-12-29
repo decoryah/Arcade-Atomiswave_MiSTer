@@ -204,30 +204,48 @@ results).
 
 ## Install
 
-0. An **SDRAM module** on the MiSTer (any size): required since release 20261213.
-1. Unzip `Atomiswave_MiSTer_DV1_<date>.zip` (from the GitHub release) over the root of the SD card: it puts the core in
-   `_Arcade/cores/AtomiswaveDV1_<date>.rbf` and the MRAs in `_Arcade/_Atomiswave/_DV1/` (with `_alternatives/`).
-   (Up to release 20261224 the zip was `Atomiswave_MiSTer_<date>.zip`.)
-   From the repository instead: `releases/AtomiswaveDV1_<date>.rbf` to `/media/fat/_Arcade/cores/`, the
-   folder `mra/_DV1/` to a folder of `/media/fat/_Arcade/` whose name starts with `_`. Keep the RBF's `AtomiswaveDV1_` name
-   and date: MiSTer finds the core by the MRA's `<rbf>` name plus the date. Use the MRAs of the same release as the RBF, and
-   delete older `AtomiswaveDV1_*.rbf` files.
-2. Your MAME 0.289 romsets in `/media/fat/games/mame/`: `awbios.zip` and the games' zips (merged or split sets).
-3. Connect the MiSTer by direct video (`direct_video=1` in `MiSTer.ini`, to a 15 kHz-capable display or a scaler such as a
-   RetroTINK) or by the analogue output of an I/O board to a 15 kHz CRT. For this core only: `direct_video=1` in a
-   `[AtomiswaveDV1]` section of `MiSTer.ini` (the core's name since 2026-12-27). For 480p at 31 kHz (a VGA monitor, a
-   scaler, a 31 kHz arcade monitor), set the OSD's **Scan rate** to 31 kHz (OSD, below).
-4. Start a game from the Arcade menu.
+**Pick the build for your display.** Each release has two zips, one for each build; take one of them.
 
-**The HDMI build** (since release 20261229) comes as a zip of its own, `Atomiswave_MiSTer_HDMI_<date>.zip`: the
-core `_Arcade/cores/AtomiswaveHDMI_<date>.rbf` and the same games' MRAs in `_Arcade/_Atomiswave/_HDMI/` (`mra/_DV1/`'s,
-asking for `AtomiswaveHDMI` in their `<rbf>` line: the repository has only the one set). **It is for HDMI
-displays only.** It always puts out 480p through MiSTer's scaler on HDMI, at whatever HDMI mode `MiSTer.ini` sets
-(31 kHz or more). It ignores `direct_video` and its analogue output stays off. **Don't install it on a MiSTer that drives
-a CRT**, by direct video through an HDMI-to-VGA converter or by an I/O board: a 15 kHz-only CRT would get 31 kHz or
-more, which it can't show and which can damage some older ones. CRT, VGA, OSSC and RetroTINK users take the DV1 zip
-above, which has 480p too. With both builds on one SD card, the `_HDMI` folder's games start the HDMI build; the two
-share the games' settings and high scores.
+| | DV1 build | HDMI build |
+|---|---|---|
+| For | a 15 kHz CRT, a VGA monitor, a 31 kHz arcade monitor, a scaler (RetroTINK, OSSC) | an HDMI display only |
+| Connection | direct video (DV1) from the HDMI port, or an I/O board's analogue output | HDMI, through MiSTer's scaler |
+| Video | 480i or 240p at 15 kHz, or 480p at 31 kHz (the OSD's Scan rate) | 480p, scaled to the HDMI mode `MiSTer.ini` sets |
+| Zip | `Atomiswave_MiSTer_DV1_<date>.zip` | `Atomiswave_MiSTer_HDMI_<date>.zip` |
+| Core | `_Arcade/cores/AtomiswaveDV1_<date>.rbf` | `_Arcade/cores/AtomiswaveHDMI_<date>.rbf` |
+| Games' MRAs | `_Arcade/_Atomiswave/_DV1/` (with `_alternatives/`) | `_Arcade/_Atomiswave/_HDMI/` (with `_alternatives/`) |
+| `MiSTer.ini` | `direct_video=1` for direct video, in `[MiSTer]` or in a `[AtomiswaveDV1]` section | `direct_video=0`: in a `[AtomiswaveHDMI]` section if `[MiSTer]` has 1 |
+
+**Don't install the HDMI build on a MiSTer that drives a CRT**, by direct video through an HDMI-to-VGA converter or by
+an I/O board. It always puts out 480p, at 31 kHz or more, which a 15 kHz-only CRT can't show and which can damage some
+older ones; its analogue output stays off. CRT, VGA, OSSC and RetroTINK users take the DV1 build, which has 480p too.
+
+### Steps
+
+1. An **SDRAM module** on the MiSTer (any size): both builds need it (since release 20261213).
+2. Unzip your build's zip (from the GitHub release) over the root of the SD card. Delete older `AtomiswaveDV1_*.rbf` or
+   `AtomiswaveHDMI_*.rbf` files from `_Arcade/cores/`, and use the MRAs of the same release as the core. (Up to release
+   20261224 there was only the DV1 build, in `Atomiswave_MiSTer_<date>.zip`.)
+3. Your MAME 0.289 romsets in `/media/fat/games/mame/`: `awbios.zip` and the games' zips (merged or split sets). No ROMs
+   are included.
+4. `MiSTer.ini`, as in the table. The core's name, and so its `MiSTer.ini` section, is `AtomiswaveDV1` or
+   `AtomiswaveHDMI` (since 2026-12-27).
+5. Start a game from the Arcade menu, in `_Atomiswave/_DV1/` or `_Atomiswave/_HDMI/`. DV1 build: for 480p at 31 kHz set
+   the OSD's **Scan rate** to 31 kHz (OSD, below).
+
+### Both builds on one SD card
+
+They can be installed side by side: each folder's games start their own build (`_DV1/` the DV1 build, `_HDMI/` the
+HDMI build), and the two share each game's settings, button maps and high scores. Give each build its own
+`direct_video` in its `MiSTer.ini` section, and start the HDMI build only with an HDMI display connected.
+
+### From the repository instead
+
+The DV1 build: `releases/AtomiswaveDV1_<date>.rbf` to `/media/fat/_Arcade/cores/`, and the folder `mra/_DV1/` to a
+folder of `/media/fat/_Arcade/` whose name starts with `_`. The HDMI build: `releases/AtomiswaveHDMI_<date>.rbf`, and the
+same MRAs with `<rbf>AtomiswaveDV1</rbf>` changed to `<rbf>AtomiswaveHDMI</rbf>` (the repository has only the one set;
+`tools/package.py` makes the HDMI zip's that way). Keep the RBF's name and date: MiSTer finds the core by the MRA's
+`<rbf>` name plus the date.
 
 ## Controls
 
