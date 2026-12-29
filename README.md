@@ -4,8 +4,8 @@
 > with known faults (below). Four unreleased prototypes play too, built by a converter
 > from their Dreamcast ports and your own sets (below). **Two builds, each in a zip of its own:** the DV1 build for
 > direct video (DV1) and the analogue output (480i or 240p at 15 kHz for a CRT, or 480p at 31 kHz for VGA monitors and
-> scalers), and, since release 20261229, the HDMI build for HDMI displays only (480p through MiSTer's scaler; Install,
-> below). **An SDRAM module is needed** since release 20261213 (any size).
+> scalers), and, since release 20261229, the HDMI build for HDMI displays only (480p through MiSTer's scaler).
+> **An SDRAM module is needed** since release 20261213 (any size).
 
 **Requires an SDRAM module** (any of MiSTer's sizes), since release 20261213: the sound chip's memory is in it. The
 earlier releases needed none.
