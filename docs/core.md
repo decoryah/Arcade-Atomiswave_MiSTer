@@ -21,11 +21,13 @@ arcade cores load), with nothing converted:
 | `releases/AtomiswaveDV1_<date>.rbf` | `/media/fat/_Arcade/cores/`, its name kept (it must start with `AtomiswaveDV1_`) |
 | (or the release zip, `dist/Atomiswave_MiSTer_DV1_<date>.zip` from `tools/package.py`: unzipped over the SD card's root it puts the core in `_Arcade/cores/` and the MRAs in `_Arcade/_Atomiswave/_DV1/`) | |
 | the folder `mra/_DV1/` (28 games; `_alternatives/` with six clones) | a folder of `/media/fat/_Arcade/` whose name starts with `_`, for example `/media/fat/_Arcade/_Atomiswave/_DV1/` |
+| for the HDMI build: `releases/AtomiswaveHDMI_<date>.rbf` and the folder `mra/_HDMI/` | the same places, for example `/media/fat/_Arcade/_Atomiswave/_HDMI/` |
 | your `kofxi.zip`, `mslug6.zip`, ... and `awbios.zip` | `/media/fat/games/mame/` |
 
 Each build of the core has its own name and its own set of `.mra` files (since 2026-11-30): the DV1 / CRT build is
 `AtomiswaveDV1_<date>.rbf` and its set `_DV1`, whose files ask for that core (`<rbf>AtomiswaveDV1</rbf>`). The HDMI
-build will be `AtomiswaveHDMI_<date>.rbf` with a set `_HDMI`, so both can be installed side by side. Main_MiSTer
+build is `AtomiswaveHDMI_<date>.rbf` with the set `_HDMI` (`mra/_HDMI/`, the same files but for the `<rbf>` line), so
+both can be installed side by side. Main_MiSTer
 starts the core in `_Arcade/cores` whose name is the `.mra`'s `<rbf>` followed by `_` or `.` (any case; of several,
 the one last in alphabetical order: the newest date), wherever under `_Arcade` the `.mra` is. Both sets share each
 game's `.nvm` file and settings (their `.mra` names and set names are the same). Builds before `at` were named

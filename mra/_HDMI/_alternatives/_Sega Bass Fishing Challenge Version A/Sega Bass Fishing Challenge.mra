@@ -1,0 +1,37 @@
+<misterromdescription>
+  <name>Sega Bass Fishing Challenge</name>
+  <setname>basschalo</setname>
+  <rbf>AtomiswaveHDMI</rbf>
+  <mameversion>0289</mameversion>
+  <buttons names="Rotate Left,Rotate Right,Spot Left,Spot Right,-,Start,Coin,Test,Service" default="Y,A,L,R,Start,Select,-,-" count="4"/>
+  <!-- made by tools/aw_rom/mkmra.py: the BIOS and the cartridge into DDR3, then the header, which starts the
+       machine; your own ROM sets in games/mame (basschalo.zip, basschal.zip and awbios.zip) -->
+  <rom index="2" zip="awbios.zip|basschalo.zip|basschal.zip" md5="none" address="0x24020000">
+    <part name="bios0.ic23" crc="719b2b0b" length="0x7B0"/>
+    <part>09 00</part>
+    <part name="bios0.ic23" crc="719b2b0b" offset="0x7B2"/>
+  </rom>
+  <rom index="2" zip="basschalo.zip|basschal.zip" md5="none" address="0x24040000">
+    <part name="610-0811.u3" crc="ef31abe7" length="0x1F678"/>
+    <part>0E 5E 0C 5E 06 5F 04 5F 35 5A 37 5A 3D 5B E8 4C F4 C4 6C 3C D5 C2 A1 A5 22 62 D7 25 3E 0F DE A4 5C 20 B6 0F 5C 20 04 C1 2E 26 C8 8D D5 CC D4 8D 57 91 D1 D0 D9 91 38 B1 0E BC 36 D8 3F B8 3F 5F 35 6E 9E 93 B6 FA 1C 76 8D 90 00 C8 5C 98 8A 06 80 C4 20 59 40 6C DE 12 AB C6 22 7D 46 93 21 14 4F 96 28 11 8F AD 38 60 00 88 10 C8 4C 98 E1 1C F9 58 F9 08 F5 58 DC 64 F1 AC FE C4 FF 85 75 74 F7 80 8E 06 F5 B9 A6 83 31 26 42 0D 7A 53 6F 69 7B 46 40 D8 AA 4B C7 D1 5A BD 9B 8F CF 8C C4 D4 C7 89 02 50 AF DD C0 C0 E6 5F D4 EC 18 34 DC ED 8C CA 1B 19 7E 2C 12 18 BC B7 05 9B A3 E8 C3 15 DB 51 DB 01 D7 51 FE 6D E3 A5 DA 7D E4 8D ED CC 6F 39 E5 C9 1F 4F E7 F0 BE CE 60 0D 4D 29 6A DC ED 91 7A F9 E4 90 EF C8 FA 84 F5 CD 9A A7 FC EC F4 A9 AC 8A A6 DF 5E 6C 4A AD 1B 69 4A AD 0C 09 87 6D 56 CE 5C 66 01 3F B9 7B C1 35 D9 75 4F DD 37 35 33 45 3B 25 7F 55 75 31 25 51 82 AE 2D 71 E3 97 08 6A 00 2A 00 68 1A 2E 5A 6C 7F 2C 02 22 76 61 0A 26 10 6A 10 2A 1A 6E 1A 2E 12 6E 12 2E 1A 6A 1A 2A 12 6A 12 2A 28 6E 28 2E 20 6E 20 2E 28 6A 28 2A 20 6A 20 2A 2A 6E 2A 2E 22 6E 22 2E 2A 6A 2A 2A 22 6A 22 2A 38 6E 38 2E 30 6E 30 2E 38 6A 38 2A 30 6A 30 2A 3A 6E 3A 2E</part>
+    <part name="610-0811.u3" crc="ef31abe7" offset="0x1F7F4"/>
+    <part name="610-0811.u1" crc="44c3cf90"/>
+  </rom>
+  <rom index="2" zip="basschalo.zip|basschal.zip" md5="none" address="0x26040000">
+    <part name="vera.u4" crc="bd1f13aa"/>
+    <part name="610-0811.u2" crc="1c61ed69"/>
+  </rom>
+  <rom index="2" zip="basschalo.zip|basschal.zip" md5="none" address="0x28040000">
+    <part name="610-0811.u15" crc="e8f02238"/>
+    <part name="610-0811.u17" crc="db799f5a"/>
+  </rom>
+  <rom index="2" zip="basschalo.zip|basschal.zip" md5="none" address="0x2A040000">
+    <part name="610-0811.u14" crc="f2769383"/>
+    <part name="vera.u16" crc="3590072d"/>
+  </rom>
+  <!-- the backup SRAM (settings, scores) from and to config/nvram/<this file name>.nvm, before the header -->
+  <nvram index="4" size="131072"/>
+  <rom index="1" md5="none" address="0x24000000">
+    <part>41 57 47 31 2A 00 00 00 00 00 00 08 06 00 00 00 62 61 73 73 63 68 61 6C 6F 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00</part>
+  </rom>
+</misterromdescription>

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """mkmra.py <out dir>: a set of .mra files for each build of the core (SETS: the DV1 build's in <out dir>/_DV1/,
-its <rbf> AtomiswaveDV1), each with an .mra for the 28 games (and the six clones in
+its <rbf> AtomiswaveDV1; the HDMI build's in <out dir>/_HDMI/, its <rbf> AtomiswaveHDMI), each with an .mra for the 28 games (and the six clones in
 _alternatives/_<the parent's name>/; a preliminary game, none since 2026-12-24, in _preliminary/ and its clones in
 _preliminary/_alternatives/), so that Main_MiSTer loads them from your MAME 0.289 zips
 (games/mame/<game>.zip and awbios.zip, merged or split) with no converted image.
 
 Main_MiSTer (support/arcade/mra_loader.cpp, get_rbf) starts the core _Arcade/cores/<rbf>.rbf or <rbf>_<anything>.rbf
-(any case; of several, the alphabetically last): AtomiswaveDV1_<date>.rbf. The HDMI build, later, gets its own name
-(AtomiswaveHDMI) and set (_HDMI), so both can be installed; their sets share each game's .nvm and settings file.
+(any case; of several, the alphabetically last): AtomiswaveDV1_<date>.rbf or AtomiswaveHDMI_<date>.rbf.
+Both can be installed; the two sets differ only in the <rbf> line and share each game's .nvm and settings file.
 
 What Main_MiSTer does with it (support/arcade/mra_loader.cpp): each <rom> is assembled from the zips (every part's CRC
 checked), written straight into DDR3 at its `address`, and freed before the next one, so no more than 32 MB is held
@@ -111,7 +111,7 @@ PRELIM = set()
 
 
 # each build's set: its folder under <out dir> and its core's name (the rbf's name up to "_<date>")
-SETS = {'_DV1': 'AtomiswaveDV1'}
+SETS = {'_DV1': 'AtomiswaveDV1', '_HDMI': 'AtomiswaveHDMI'}
 
 
 def folder(out, game):

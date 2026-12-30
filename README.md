@@ -245,10 +245,9 @@ HDMI build), and the two share each game's settings, button maps and high scores
 ### From the repository instead
 
 The DV1 build: `releases/AtomiswaveDV1_<date>.rbf` to `/media/fat/_Arcade/cores/`, and the folder `mra/_DV1/` to a
-folder of `/media/fat/_Arcade/` whose name starts with `_`. The HDMI build: `releases/AtomiswaveHDMI_<date>.rbf`, and the
-same MRAs with `<rbf>AtomiswaveDV1</rbf>` changed to `<rbf>AtomiswaveHDMI</rbf>` (the repository has only the one set;
-`tools/package.py` makes the HDMI zip's that way). Keep the RBF's name and date: MiSTer finds the core by the MRA's
-`<rbf>` name plus the date.
+folder of `/media/fat/_Arcade/` whose name starts with `_`. The HDMI build: the same with
+`releases/AtomiswaveHDMI_<date>.rbf` and the folder `mra/_HDMI/`. Keep the RBF's name and date: MiSTer finds the core by
+the MRA's `<rbf>` name plus the date.
 
 ## Controls
 
@@ -372,7 +371,8 @@ HDMI build has the `MISTER_DEBUG_NOHDMI` line commented out and the two lines be
 `AW_NO_SHADOWMASK`) in. The core fills 89 to 95% of the FPGA's logic (the release 20261229: the DV1 build 89%, the HDMI
 build 94%), so the fitter's seed matters: the release's seeds are named in the qsf (`Atomiswave.sdc` tells the fitter the
 clocks are a little tighter than they are), and a new placement is first tried at 115.7 MHz on a MiSTer (`tools/board/`)
-before it is released. The MRAs are written by `python tools/aw_rom/mkmra.py mra` from the set tables of `tools/aw_rom/mkgame.py`
+before it is released. The MRAs of both builds (`mra/_DV1/`, `mra/_HDMI/`) are written by
+`python tools/aw_rom/mkmra.py mra` from the set tables of `tools/aw_rom/mkgame.py`
 (taken from MAME 0.289's `src/mame/sega/dc_atomiswave.cpp`).
 
 ## Simulation (Verilator 5 in WSL)
@@ -391,9 +391,10 @@ timing summaries; `python tools/package.py` writes one zip per build in the SD c
 `dist/Atomiswave_MiSTer_DV1_<date>.zip` (`_Arcade/_Atomiswave/_DV1/`, `_Arcade/cores/AtomiswaveDV1_<date>.rbf`) and,
 when `releases/` has an HDMI build, `dist/Atomiswave_MiSTer_HDMI_<date>.zip` (`_Arcade/_Atomiswave/_HDMI/`,
 `_Arcade/cores/AtomiswaveHDMI_<date>.rbf`), each named after its own core's date. Two zips, so that a CRT user never gets
-the HDMI build by accident. Both zips' MRAs come from `mra/_DV1/`: in the HDMI zip only their `<rbf>` line changes, so
-the file and set names (and with them each game's settings and NVRAM) are the same in both. It stops if an MRA does not
-ask for `AtomiswaveDV1` exactly once, copies the prototype converter to
+the HDMI build by accident. Each zip's MRAs come from its own folder, `mra/_DV1/` or `mra/_HDMI/`; the two sets differ
+only in the `<rbf>` line, so the file and set names (and with them each game's settings and NVRAM) are the same in both.
+It stops if an MRA does not ask for its own build's core exactly once or if the sets differ in anything else, copies the
+prototype converter to
 `dist/awproto.py`, and prints the checksums for `dist/RELEASE_NOTES_<date>.md` (the DV1 build's date). `dist/` keeps
 only the latest release and is not in the repository: attach the zips and `awproto.py` to the GitHub release.
 
